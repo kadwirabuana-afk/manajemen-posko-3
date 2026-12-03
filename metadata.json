@@ -1,0 +1,6 @@
+{
+  "name": "PoskoLalin Dishub Banten — Manajemen Posko & Absensi Pengamanan Jalur",
+  "description": "Aplikasi manajemen posko Dinas Perhubungan Provinsi Banten untuk absensi kamera geotag radius 50 meter, rekapitulasi personel real-time, dan pemetaan titik posko.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

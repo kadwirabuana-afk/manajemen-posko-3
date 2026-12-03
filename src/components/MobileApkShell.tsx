@@ -1,0 +1,2857 @@
+import React, {useEffect, useMemo, useState} from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Ban,
+  BarChart3,
+  Bell,
+  Building2,
+  Bus,
+  Camera,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Cloud,
+  CloudUpload,
+  Copy,
+  Download,
+  Edit3,
+  ExternalLink,
+  FileSpreadsheet,
+  FileText,
+  LocateFixed,
+  LogOut,
+  Map as MapIcon,
+  MapPin,
+  Plane,
+  Plus,
+  Power,
+  RefreshCw,
+  Route,
+  ShieldCheck,
+  Ship,
+  Train,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  UserCog,
+  Volume2,
+  VolumeX,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  DUTY_STATUS_OPTIONS,
+  KESATUAN_OPTIONS,
+  PASSENGER_HUB_TYPES,
+  type AdminBroadcast,
+  type Attendance,
+  type AttendanceVerificationStatus,
+  type BroadcastAudience,
+  type BroadcastPriority,
+  type BroadcastReadReceipt,
+  type DutyCategory,
+  type DutyStatus,
+  type Kesatuan,
+  type Operation,
+  type PassengerHubType,
+  type PassengerLog,
+  type Posko,
+  type PoskoAssignment,
+  type PoskoChatMessage,
+  type ShiftScheduleConfig,
+  type UserBadge,
+  type UserRole,
+} from '../types/posko';
+import {
+  DEFAULT_ATTENDANCE_RADIUS_METERS,
+  FIELD_LIMITS,
+  calculateDistanceMeters,
+  clampLat,
+  clampLng,
+  exportPassengerLogsToCsv,
+  formatDistance,
+  getActiveShiftStatusSummary,
+  getTodayDateString,
+  getYesterdayDateString,
+  isActivePresenceStatus,
+  isSafeHttpsUrl,
+  resolveOfficerAssignedPoskoAndShift,
+} from '../lib/validation';
+import {formatTrafficMinutes, type BantenTrafficSnapshot} from '../lib/bantenTraffic';
+import {type LocalActivityPhoto} from '../lib/localActivityGallery';
+import {AdminBroadcastSection} from './AdminBroadcastSection';
+import {BantenRadioMiniStrip, BantenRadioTriggerButton} from './BantenRadioPlayer';
+import {type CheckInModalMode} from './CheckInModal';
+import {EmployeeDirectorySelect} from './EmployeeDirectorySelect';
+import {LocalActivityGalleryCard} from './LocalActivityGalleryCard';
+import {type PoskoChatSendInput} from './PoskoChatPopupPanel';
+import {BantenTrafficHeadlessMonitor, PoskoMap, type MapFocusTarget} from './PoskoMap';
+import {ShiftScheduleEditor} from './ShiftScheduleEditor';
+import {ThemeToggleButton} from './ThemeContext';
+import {PassengerExcelReportModal} from './PassengerExcelReportModal';
+import {NataruComparisonTab} from './NataruComparisonTab';
+import {UserManagementPanel, type UserPrivateContactInfo} from './UserManagementPanel';
+import {ProfilePhotoCaptureBox} from './UserOnboardingGates';
+
+type ApkTab = 'absensi' | 'pengisian' | 'nataru' | 'notifikasi' | 'profil';
+type AdminPreviewMode =
+  | 'auto'
+  | 'admin'
+  | 'petugas_lalin'
+  | 'petugas_penumpang'
+  | 'petugas_luar';
+
+interface MobileApkShellProps {
+  logo: React.ReactNode;
+  userEmail: string;
+  userUid: string;
+  displayName: string;
+  roleSubtitle: string;
+  userBadge: UserBadge | null;
+  effectiveIsAdmin: boolean;
+  isActualAdmin: boolean;
+  isBootstrappedAdmin: boolean;
+  adminPreviewMode: AdminPreviewMode;
+  onChangePreviewMode: (mode: AdminPreviewMode) => void;
+  effectiveDutyCategory: DutyCategory;
+  canAttend: boolean;
+  canViewPassengerData: boolean;
+  operations: Operation[];
+  selectedOperationId: string;
+  onSelectOperation: (id: string) => void;
+  activeOperation: Operation | null;
+  poskos: Posko[];
+  assignments: PoskoAssignment[];
+  poskoChats?: PoskoChatMessage[];
+  onSendPoskoChat?: (input: PoskoChatSendInput) => Promise<void>;
+  onDeletePoskoChat?: (msg: PoskoChatMessage) => Promise<void>;
+  attendances: Attendance[];
+  passengerLogs: PassengerLog[];
+  allUsers: UserBadge[];
+  userPrivateInfoByUid?: Record<string, UserPrivateContactInfo>;
+  dataLoading: boolean;
+  bantenTraffic: BantenTrafficSnapshot;
+  trafficRefreshTrigger: number;
+  onBantenTrafficUpdate: (snapshot: BantenTrafficSnapshot) => void;
+  onRefreshTraffic: () => void;
+  browserNotifPerm: NotificationPermission | 'unsupported';
+  onRequestBrowserNotif: () => void;
+  onOpenCheckIn: (mode: CheckInModalMode) => void;
+  onOpenAddPassenger: () => void;
+  onEditPassengerLog: (log: PassengerLog) => void;
+  onDeletePassengerLog: (log: PassengerLog) => void;
+  onUpdateAttendanceStatus: (att: Attendance, nextStatus: DutyStatus) => Promise<void>;
+  onRefreshGps: (att: Attendance) => Promise<void>;
+  onDeleteAttendance: (att: Attendance) => void;
+  onVerifyAttendance?: (
+    att: Attendance,
+    status: AttendanceVerificationStatus,
+    note: string
+  ) => Promise<void>;
+  onUploadToDrive?: (att: Attendance) => Promise<void>;
+  uploadingDriveId?: string | null;
+  updatingAttendanceId: string | null;
+  onOpenNewPosko: () => void;
+  onEditPosko?: (posko: Posko) => void;
+  onTogglePoskoActive?: (posko: Posko) => Promise<void>;
+  onDeletePosko?: (posko: Posko) => void;
+  onOpenNewOperation: () => void;
+  onEditOperation?: (op: Operation) => void;
+  onDuplicateOperation?: (op: Operation) => Promise<void>;
+  onDeleteOperation?: (op: Operation) => void;
+  onQuickInitialize: () => void;
+  onImportBantenPoskos?: () => Promise<void>;
+  importingPresets?: boolean;
+  onUpdateUserRole: (
+    targetUser: UserBadge,
+    updates: {
+      role: UserRole;
+      dutyCategory: DutyCategory;
+      kesatuan: Kesatuan;
+      pangkat: string;
+      nrp: string;
+    }
+  ) => Promise<void>;
+  onToggleUserDisabled?: (targetUser: UserBadge, disable: boolean) => Promise<void>;
+  onResetUser?: (targetUser: UserBadge) => Promise<void>;
+  onDeleteUser?: (targetUser: UserBadge) => void;
+  profName: string;
+  setProfName: (v: string) => void;
+  profPangkat: string;
+  setProfPangkat: (v: string) => void;
+  profNrp: string;
+  setProfNrp: (v: string) => void;
+  profKesatuan: Kesatuan;
+  setProfKesatuan: (v: Kesatuan) => void;
+  profDutyCategory: DutyCategory;
+  setProfDutyCategory: (v: DutyCategory) => void;
+  profPhotoDataUrl: string;
+  setProfPhotoDataUrl: (v: string) => void;
+  userPhone: string;
+  setUserPhone: (v: string) => void;
+  profSaving: boolean;
+  onSaveProfile: (e: React.FormEvent) => Promise<void>;
+  onSignOut: () => Promise<void>;
+  toastMessage: string | null;
+  onDismissToast: () => void;
+  confirmDelete:
+    | {kind: 'attendance'; item: Attendance}
+    | {kind: 'posko'; item: Posko}
+    | {kind: 'passengerLog'; item: PassengerLog}
+    | {kind: 'operation'; item: Operation}
+    | {kind: 'user'; item: UserBadge}
+    | null;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => Promise<void>;
+  quotaBanner?: React.ReactNode;
+  localGalleryPhotos: LocalActivityPhoto[];
+  localGalleryLoading: boolean;
+  onDeleteLocalPhoto: (id: string) => Promise<void>;
+  adminSyncSection?: React.ReactNode;
+  shiftConfig: ShiftScheduleConfig | null;
+  shiftOptions: [string, string];
+  onSaveShiftConfig: (payload: {
+    shift1Name: string;
+    shift1Start: string;
+    shift1End: string;
+    shift2Name: string;
+    shift2Start: string;
+    shift2End: string;
+  }) => Promise<void>;
+  broadcasts?: AdminBroadcast[];
+  readReceiptsByBroadcast?: Record<string, BroadcastReadReceipt[]>;
+  onSendBroadcast?: (payload: {
+    id: string;
+    title: string;
+    message: string;
+    priority: BroadcastPriority;
+    targetAudience: BroadcastAudience;
+  }) => Promise<void>;
+  onDeleteBroadcast?: (broadcastId: string) => Promise<void>;
+  onMarkBroadcastRead?: (broadcastId: string) => Promise<void>;
+  onOpenLeadershipReport?: () => void;
+  onSwitchToDesktopMap?: () => void;
+  sfxMuted?: boolean;
+  onToggleSfxMute?: () => void;
+  onTestSfx?: () => void;
+  allPassengerLogs?: PassengerLog[];
+  allPoskos?: Posko[];
+}
+
+function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'DB';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getHubCardStyle(hubType: PassengerHubType): {
+  icon: React.ReactNode;
+  boxClass: string;
+  accentClass: string;
+} {
+  switch (hubType) {
+    case 'Stasiun':
+      return {
+        icon: <Train className="w-5 h-5" />,
+        boxClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800',
+        accentClass: 'text-indigo-700 dark:text-indigo-400',
+      };
+    case 'Terminal':
+      return {
+        icon: <Bus className="w-5 h-5" />,
+        boxClass: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-100 dark:border-amber-800',
+        accentClass: 'text-amber-800 dark:text-amber-400',
+      };
+    case 'Pelabuhan':
+      return {
+        icon: <Ship className="w-5 h-5" />,
+        boxClass: 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300 border border-cyan-100 dark:border-cyan-800',
+        accentClass: 'text-cyan-800 dark:text-cyan-400',
+      };
+    case 'Bandara':
+      return {
+        icon: <Plane className="w-5 h-5" />,
+        boxClass: 'bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 border border-violet-100 dark:border-violet-800',
+        accentClass: 'text-violet-700 dark:text-violet-400',
+      };
+    case 'Toll':
+      return {
+        icon: <Route className="w-5 h-5" />,
+        boxClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-100 dark:border-emerald-800',
+        accentClass: 'text-emerald-700 dark:text-emerald-400',
+      };
+  }
+}
+
+export function MobileApkShell({
+  logo,
+  userEmail,
+  userUid,
+  displayName,
+  roleSubtitle,
+  userBadge,
+  effectiveIsAdmin,
+  isActualAdmin,
+  isBootstrappedAdmin,
+  adminPreviewMode,
+  onChangePreviewMode,
+  effectiveDutyCategory,
+  canAttend,
+  canViewPassengerData,
+  operations,
+  selectedOperationId,
+  onSelectOperation,
+  activeOperation,
+  poskos,
+  assignments,
+  poskoChats = [],
+  onSendPoskoChat,
+  onDeletePoskoChat,
+  attendances,
+  passengerLogs,
+  allUsers,
+  userPrivateInfoByUid = {},
+  dataLoading,
+  bantenTraffic,
+  trafficRefreshTrigger,
+  onBantenTrafficUpdate,
+  onRefreshTraffic,
+  browserNotifPerm,
+  onRequestBrowserNotif,
+  onOpenCheckIn,
+  onOpenAddPassenger,
+  onEditPassengerLog,
+  onDeletePassengerLog,
+  onUpdateAttendanceStatus,
+  onRefreshGps,
+  onDeleteAttendance,
+  onVerifyAttendance,
+  onUploadToDrive,
+  uploadingDriveId = null,
+  updatingAttendanceId,
+  onOpenNewPosko,
+  onEditPosko,
+  onTogglePoskoActive,
+  onDeletePosko,
+  onOpenNewOperation,
+  onEditOperation,
+  onDuplicateOperation,
+  onDeleteOperation,
+  onQuickInitialize,
+  onImportBantenPoskos,
+  importingPresets = false,
+  onUpdateUserRole,
+  onToggleUserDisabled,
+  onResetUser,
+  onDeleteUser,
+  profName,
+  setProfName,
+  profPangkat,
+  setProfPangkat,
+  profNrp,
+  setProfNrp,
+  profKesatuan,
+  setProfKesatuan,
+  profDutyCategory,
+  setProfDutyCategory,
+  profPhotoDataUrl,
+  setProfPhotoDataUrl,
+  userPhone,
+  setUserPhone,
+  profSaving,
+  onSaveProfile,
+  onSignOut,
+  toastMessage,
+  onDismissToast,
+  confirmDelete,
+  onCancelDelete,
+  onConfirmDelete,
+  quotaBanner,
+  localGalleryPhotos,
+  localGalleryLoading,
+  onDeleteLocalPhoto,
+  adminSyncSection,
+  shiftConfig,
+  onSaveShiftConfig,
+  broadcasts = [],
+  readReceiptsByBroadcast = {},
+  onSendBroadcast,
+  onDeleteBroadcast,
+  onMarkBroadcastRead,
+  onOpenLeadershipReport,
+  onSwitchToDesktopMap,
+  sfxMuted = false,
+  onToggleSfxMute,
+  allPassengerLogs,
+  allPoskos,
+}: MobileApkShellProps) {
+  const [activeTab, setActiveTab] = useState<ApkTab>('absensi');
+  const [previewPhotoAtt, setPreviewPhotoAtt] = useState<(Attendance & {resolvedPhotoUrl?: string}) | null>(null);
+  const [mapSheetOpen, setMapSheetOpen] = useState(false);
+  const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
+  const [userMgmtOpen, setUserMgmtOpen] = useState(false);
+  const [verifyingAttId, setVerifyingAttId] = useState<string | null>(null);
+  const [verifyDraftStatus, setVerifyDraftStatus] =
+    useState<AttendanceVerificationStatus>('Disetujui');
+  const [verifyDraftNote, setVerifyDraftNote] = useState('');
+  const [duplicatingOpId, setDuplicatingOpId] = useState<string | null>(null);
+  const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
+
+  const isExternalOfficer = !effectiveIsAdmin && effectiveDutyCategory === 'Petugas Luar Dishub';
+
+  useEffect(() => {
+    if (isExternalOfficer && activeTab === 'notifikasi') {
+      setActiveTab('absensi');
+    }
+    if (isExternalOfficer && mapSheetOpen) {
+      setMapSheetOpen(false);
+    }
+  }, [isExternalOfficer, activeTab, mapSheetOpen]);
+
+  // Live GPS coordinates for "Posko terdekat" distance card on Absensi tab
+  const [gpsCoords, setGpsCoords] = useState<{lat: number; lng: number} | null>(null);
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockNow(new Date());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsCoords({
+          lat: clampLat(pos.coords.latitude),
+          lng: clampLng(pos.coords.longitude),
+        });
+      },
+      () => {
+        // Keep null if GPS unavailable
+      },
+      {enableHighAccuracy: true, timeout: 10000, maximumAge: 15000}
+    );
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGpsCoords({
+          lat: clampLat(pos.coords.latitude),
+          lng: clampLng(pos.coords.longitude),
+        });
+      },
+      () => {
+        // Ignore transient watch error
+      },
+      {enableHighAccuracy: true, maximumAge: 10000, timeout: 15000}
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, []);
+
+  const assignedInfo = useMemo(
+    () =>
+      resolveOfficerAssignedPoskoAndShift({
+        userBadge,
+        poskos,
+        assignments,
+        shiftConfig,
+        gpsLat: gpsCoords?.lat ?? null,
+        gpsLng: gpsCoords?.lng ?? null,
+      }),
+    [userBadge, poskos, assignments, shiftConfig, gpsCoords]
+  );
+
+  // Nearest Posko purely by GPS coordinates (for "Posko terdekat" card)
+  const nearestPoskoInfo = useMemo(() => {
+    if (poskos.length === 0) return {posko: null, distanceMeters: null as number | null};
+    if (!gpsCoords) {
+      return {posko: assignedInfo.posko || poskos[0], distanceMeters: null as number | null};
+    }
+    let nearest = poskos[0];
+    let minDist = calculateDistanceMeters(gpsCoords.lat, gpsCoords.lng, nearest.lat, nearest.lng);
+    for (let i = 1; i < poskos.length; i++) {
+      const d = calculateDistanceMeters(gpsCoords.lat, gpsCoords.lng, poskos[i].lat, poskos[i].lng);
+      if (d < minDist) {
+        minDist = d;
+        nearest = poskos[i];
+      }
+    }
+    return {posko: nearest, distanceMeters: minDist};
+  }, [poskos, gpsCoords, assignedInfo.posko]);
+
+  const targetDistanceMeters = useMemo(() => {
+    const target = assignedInfo.posko || nearestPoskoInfo.posko;
+    if (!target || !gpsCoords) return null;
+    return calculateDistanceMeters(gpsCoords.lat, gpsCoords.lng, target.lat, target.lng);
+  }, [assignedInfo.posko, nearestPoskoInfo.posko, gpsCoords]);
+
+  const shiftSummary = useMemo(
+    () => getActiveShiftStatusSummary(shiftConfig, clockNow),
+    [shiftConfig, clockNow]
+  );
+
+  const localPhotoById = useMemo(() => {
+    const map = new Map<string, LocalActivityPhoto>();
+    for (const p of localGalleryPhotos) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [localGalleryPhotos]);
+
+  const todayDate = getTodayDateString();
+  const yesterdayDate = getYesterdayDateString();
+
+  const todayAttendances = useMemo(
+    () => attendances.filter((a) => a.checkInDate === todayDate),
+    [attendances, todayDate]
+  );
+
+  // Officer presence metrics for Shift Header & Per-Posko "Posko lainnya" rows
+  const shiftAttendanceMetrics = useMemo(() => {
+    const activeAssignments = assignments.filter((a) => a.isActive);
+    const totalFromAssignments = activeAssignments.length;
+    const totalFromPoskos = poskos.reduce((sum, p) => sum + (p.targetPersonnel || 0), 0);
+    const totalPersonnel =
+      totalFromAssignments > 0 ? totalFromAssignments : Math.max(totalFromPoskos, poskos.length);
+
+    const presentKeys = new Set<string>();
+    for (const att of todayAttendances) {
+      if (!isActivePresenceStatus(att.dutyStatus)) continue;
+      const key =
+        (att.userId && att.userId.trim()) ||
+        (att.nrp && att.nrp.trim().toLowerCase()) ||
+        att.officerName.trim().toLowerCase();
+      if (key) presentKeys.add(key);
+    }
+
+    const presentCount = presentKeys.size;
+    const progressPct =
+      totalPersonnel > 0 ? Math.min(100, Math.round((presentCount / totalPersonnel) * 100)) : 0;
+    return {presentCount, totalPersonnel, progressPct};
+  }, [assignments, poskos, todayAttendances]);
+
+  const poskoStatsMap = useMemo(() => {
+    const map = new Map<string, {present: number; target: number}>();
+    for (const p of poskos) {
+      const assignedCount = assignments.filter((a) => a.isActive && a.poskoId === p.id).length;
+      const target = assignedCount > 0 ? assignedCount : Math.max(1, p.targetPersonnel || 1);
+      const presentSet = new Set<string>();
+      for (const att of todayAttendances) {
+        if (att.poskoId !== p.id || !isActivePresenceStatus(att.dutyStatus)) continue;
+        const key =
+          (att.userId && att.userId.trim()) ||
+          (att.nrp && att.nrp.trim().toLowerCase()) ||
+          att.officerName.trim().toLowerCase();
+        if (key) presentSet.add(key);
+      }
+      map.set(p.id, {present: presentSet.size, target});
+    }
+    return map;
+  }, [poskos, assignments, todayAttendances]);
+
+  const myTodayAttendances = useMemo(
+    () =>
+      todayAttendances.filter(
+        (a) => a.userId === userUid || a.recordedByUid === userUid
+      ),
+    [todayAttendances, userUid]
+  );
+  const visibleAttendances = useMemo(
+    () =>
+      effectiveIsAdmin
+        ? attendances
+        : myTodayAttendances.length > 0
+          ? myTodayAttendances
+          : attendances,
+    [effectiveIsAdmin, myTodayAttendances, attendances]
+  );
+
+  const todayPassengerLogs = useMemo(
+    () => passengerLogs.filter((l) => l.logDate === todayDate),
+    [passengerLogs, todayDate]
+  );
+  const yesterdayPassengerLogs = useMemo(
+    () => passengerLogs.filter((l) => l.logDate === yesterdayDate),
+    [passengerLogs, yesterdayDate]
+  );
+  const totalPassengersToday = useMemo(
+    () => todayPassengerLogs.reduce((s, l) => s + l.totalPassengers, 0),
+    [todayPassengerLogs]
+  );
+  const totalPassengersYesterday = useMemo(
+    () => yesterdayPassengerLogs.reduce((s, l) => s + l.totalPassengers, 0),
+    [yesterdayPassengerLogs]
+  );
+  const totalVehiclesToday = useMemo(
+    () => todayPassengerLogs.reduce((s, l) => s + l.vehicleCount, 0),
+    [todayPassengerLogs]
+  );
+
+  const passengerDelta = useMemo(() => {
+    if (totalPassengersYesterday <= 0) {
+      return {hasYesterday: false, diff: 0, pctLabel: 'Belum ada data kemarin'};
+    }
+    const diff = totalPassengersToday - totalPassengersYesterday;
+    const pct = Math.round((Math.abs(diff) / totalPassengersYesterday) * 100);
+    if (diff > 0) {
+      return {
+        hasYesterday: true,
+        diff,
+        pctLabel: `+${pct}% (+${diff.toLocaleString('id-ID')}) vs kemarin`,
+      };
+    }
+    if (diff < 0) {
+      return {
+        hasYesterday: true,
+        diff,
+        pctLabel: `-${pct}% (${diff.toLocaleString('id-ID')}) vs kemarin`,
+      };
+    }
+    return {
+      hasYesterday: true,
+      diff: 0,
+      pctLabel: `Sama seperti kemarin (${totalPassengersYesterday.toLocaleString('id-ID')})`,
+    };
+  }, [totalPassengersToday, totalPassengersYesterday]);
+
+  const hubSummaryToday = useMemo(() => {
+    const map = new Map<PassengerHubType, {passengers: number; vehicles: number; logs: number}>();
+    for (const t of PASSENGER_HUB_TYPES) {
+      map.set(t, {passengers: 0, vehicles: 0, logs: 0});
+    }
+    for (const log of todayPassengerLogs) {
+      const curr = map.get(log.hubType) || {passengers: 0, vehicles: 0, logs: 0};
+      curr.passengers += log.totalPassengers;
+      curr.vehicles += log.vehicleCount;
+      curr.logs += 1;
+      map.set(log.hubType, curr);
+    }
+    return PASSENGER_HUB_TYPES.map((hubType) => ({
+      hubType,
+      ...(map.get(hubType) || {passengers: 0, vehicles: 0, logs: 0}),
+    }));
+  }, [todayPassengerLogs]);
+
+  const macetCount = useMemo(
+    () => bantenTraffic.corridors.filter((c) => c.level === 'Macet').length,
+    [bantenTraffic.corridors]
+  );
+  const padatCount = useMemo(
+    () => bantenTraffic.corridors.filter((c) => c.level === 'Padat').length,
+    [bantenTraffic.corridors]
+  );
+  const pendingUserCount = useMemo(
+    () => allUsers.filter((u) => u.dutyCategory === 'Menunggu Penetapan').length,
+    [allUsers]
+  );
+
+  const unreadBroadcasts = useMemo(() => {
+    return broadcasts.filter((b) => {
+      const audienceMatch =
+        effectiveIsAdmin ||
+        b.targetAudience === 'Semua Petugas' ||
+        b.targetAudience === effectiveDutyCategory;
+      if (!audienceMatch) return false;
+      const receipts = readReceiptsByBroadcast[b.id] || [];
+      return !receipts.some((r) => r.uid === userUid);
+    });
+  }, [broadcasts, readReceiptsByBroadcast, effectiveIsAdmin, effectiveDutyCategory, userUid]);
+
+  const notifBadgeCount =
+    macetCount + unreadBroadcasts.length + (effectiveIsAdmin ? pendingUserCount : 0);
+  const userInitials = useMemo(() => getInitials(displayName), [displayName]);
+
+  const tabTitle: Record<ApkTab, string> = {
+    absensi: 'PoskoLalin Dishub',
+    pengisian: isExternalOfficer
+      ? 'Pengisian Data'
+      : canViewPassengerData
+        ? 'Pengisian Simpul'
+        : 'Laporan Kegiatan',
+    nataru: isExternalOfficer ? 'Rekap Data' : 'Data Penumpang & Tol Nataru 2026',
+    notifikasi: 'Notifikasi & Siaga',
+    profil: 'Profil Petugas',
+  };
+
+  // Keep headless traffic monitor alive whenever full map sheet is closed (skip for external officers).
+  const needHeadlessTrafficMonitor = !mapSheetOpen && !isExternalOfficer;
+
+  const cardDisplayPosko = nearestPoskoInfo.posko || assignedInfo.posko;
+  const cardDistanceMeters = nearestPoskoInfo.distanceMeters ?? targetDistanceMeters;
+
+  const otherPoskos = useMemo(() => {
+    if (!cardDisplayPosko) return poskos;
+    const others = poskos.filter((p) => p.id !== cardDisplayPosko.id);
+    return others.length > 0 ? others : poskos;
+  }, [poskos, cardDisplayPosko]);
+
+  const cardRadius =
+    cardDisplayPosko?.radiusMeters ??
+    assignedInfo.posko?.radiusMeters ??
+    DEFAULT_ATTENDANCE_RADIUS_METERS;
+  const isCardWithinRadius = cardDistanceMeters !== null && cardDistanceMeters <= cardRadius;
+
+  return (
+    <div className="min-h-[100dvh] dishub-warm-canvas text-[#2B1D18] dark:text-slate-100 flex flex-col">
+      {quotaBanner}
+      <BantenRadioMiniStrip />
+
+      {needHeadlessTrafficMonitor && (
+        <BantenTrafficHeadlessMonitor
+          refreshNonce={trafficRefreshTrigger}
+          onSnapshot={onBantenTrafficUpdate}
+        />
+      )}
+
+      {/* Compact Sticky Sub-Header only on inner tabs (Beranda keeps airy open layout like mockup) */}
+      {activeTab !== 'absensi' && (
+        <header className="sticky top-0 z-30 bg-[#FFFDF9]/95 dark:bg-[#16161B]/95 border-b border-[#EADFD7] dark:border-slate-800 px-5 pb-2.5 pt-safe backdrop-blur-md">
+          <div className={`${activeTab === 'nataru' ? 'max-w-none' : 'max-w-lg'} mx-auto flex items-center justify-between gap-2.5`}>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-8 max-w-[130px] flex items-center shrink-0 [&_img]:max-h-8 [&_img]:w-auto">{logo}</div>
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold text-[#2B1D18] dark:text-slate-100 leading-tight truncate">
+                  {tabTitle[activeTab]}
+                </div>
+                <div className="text-[11px] text-[#6B574E] dark:text-slate-400 font-medium truncate">
+                  {displayName} · {roleSubtitle}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeToggleButton variant="icon" />
+              {!isExternalOfficer && onToggleSfxMute && (
+                <button
+                  type="button"
+                  onClick={onToggleSfxMute}
+                  title={sfxMuted ? 'Aktifkan suara laporan Pos' : 'Bisukan suara laporan Pos'}
+                  aria-label={sfxMuted ? 'Aktifkan suara laporan Pos' : 'Bisukan suara laporan Pos'}
+                  className={`min-h-[40px] min-w-[40px] rounded-full border flex items-center justify-center shrink-0 cursor-pointer ${
+                    sfxMuted
+                      ? 'border-[#EADFD7] dark:border-slate-700 bg-white dark:bg-[#24242C] text-stone-400 dark:text-slate-500'
+                      : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {sfxMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              )}
+              <BantenRadioTriggerButton variant="desktop" />
+              {onSwitchToDesktopMap && !isExternalOfficer && (
+                <button
+                  type="button"
+                  onClick={onSwitchToDesktopMap}
+                  className="min-h-[40px] px-2.5 rounded-full border border-[#EADFD7] dark:border-slate-700 bg-white dark:bg-[#24242C] text-[11px] font-bold text-[#6B574E] dark:text-slate-200 hover:text-[#2B1D18] dark:hover:text-white cursor-pointer"
+                >
+                  Peta Web
+                </button>
+              )}
+              {!isExternalOfficer && (
+                <button
+                  type="button"
+                  onClick={() => setMapSheetOpen(true)}
+                  aria-label="Buka Peta Posko Banten"
+                  className="min-h-[44px] min-w-[44px] rounded-full border-[1.5px] border-[#2B1D18] dark:border-slate-600 bg-white dark:bg-[#24242C] text-[#2B1D18] dark:text-slate-100 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <MapIcon className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* Main Scrollable Content */}
+      <main className={`flex-1 w-full ${activeTab === 'nataru' ? 'max-w-none px-3 sm:px-5' : 'max-w-lg px-6'} mx-auto pt-5 pb-safe-nav space-y-5`}>
+        {toastMessage && (
+          <div className="px-4 py-3 bg-[#2B1D18] dark:bg-slate-800 text-white border border-transparent dark:border-slate-700 text-xs rounded-[20px] flex items-center justify-between gap-3 shadow-sm">
+            <span className="leading-snug">{toastMessage}</span>
+            <button
+              type="button"
+              onClick={onDismissToast}
+              aria-label="Tutup notifikasi"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center text-stone-300 hover:text-white shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {confirmDelete && (
+          <div className="p-4 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-[20px] space-y-2.5">
+            <div className="text-xs font-semibold text-red-950 dark:text-red-100 leading-snug">
+              {confirmDelete.kind === 'attendance'
+                ? `Hapus catatan atas nama ${confirmDelete.item.officerName}?`
+                : confirmDelete.kind === 'passengerLog'
+                  ? `Hapus laporan penumpang ${confirmDelete.item.hubName}?`
+                  : confirmDelete.kind === 'operation'
+                    ? `Hapus kegiatan "${confirmDelete.item.name}" beserta seluruh Posko dan penugasannya?`
+                    : confirmDelete.kind === 'user'
+                      ? `Hapus akun petugas "${confirmDelete.item.displayName}" dari daftar pengguna?`
+                      : `Hapus Pos Pam ${confirmDelete.item.code} — ${confirmDelete.item.name}?`}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onCancelDelete}
+                className="flex-1 min-h-[44px] px-3 text-xs font-semibold text-stone-700 dark:text-slate-200 bg-white dark:bg-[#24242C] border border-stone-300 dark:border-slate-700 rounded-xl"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => void onConfirmDelete()}
+                className="flex-1 min-h-[44px] px-3 text-xs font-semibold text-white bg-[#C23B26] hover:bg-[#A9311E] rounded-xl"
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
+        )}
+
+        {userBadge?.isDisabled && !isBootstrappedAdmin && (
+          <div className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-[20px] p-4 flex items-start gap-3 text-xs text-red-950 dark:text-red-100">
+            <div className="w-10 h-10 rounded-2xl bg-red-100 dark:bg-red-900/60 text-red-700 dark:text-red-300 flex items-center justify-center shrink-0">
+              <Ban className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="font-bold">Akun Petugas Dinonaktifkan oleh Admin</div>
+              <p className="text-red-800 dark:text-red-200 leading-relaxed">
+                Akses pengisian absensi dan data lapangan Anda saat ini ditangguhkan oleh Koordinator
+                Admin Posko Dishub Provinsi Banten. Hubungi Posko Induk untuk aktivasi kembali.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!userBadge?.isDisabled && !effectiveIsAdmin && effectiveDutyCategory === 'Menunggu Penetapan' && (
+          <div className="bg-white/85 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-[20px] p-4 flex items-start gap-3 text-xs text-[#2B1D18] dark:text-slate-100">
+            <div className="w-10 h-10 rounded-2xl bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="font-bold">Menunggu Penetapan Peran oleh Admin</div>
+              <p className="text-[#6B574E] dark:text-slate-400 leading-relaxed">
+                Lengkapi biodata Anda di tab Profil sementara Admin menetapkan tugas Anda sebagai
+                Pengatur Lalu Lintas atau Pendataan Penumpang.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!dataLoading && operations.length === 0 && (
+          <div className="dishub-apk-card p-5 space-y-3">
+            <div className="text-sm font-bold text-[#2B1D18] dark:text-slate-100">Belum Ada Operasi Posko Aktif</div>
+            <p className="text-xs text-[#6B574E] dark:text-slate-400 leading-relaxed">
+              {effectiveIsAdmin
+                ? 'Buat Pos Pam awal (radius 100m) atau tambahkan kegiatan operasi terlebih dahulu.'
+                : 'Menunggu Admin Posko Dishub Banten mengaktifkan operasi dan lokasi Pos Pam.'}
+            </p>
+            {effectiveIsAdmin && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onQuickInitialize}
+                  className="min-h-[44px] px-3 py-2 text-xs font-bold text-white bg-[#C23B26] rounded-full cursor-pointer"
+                >
+                  Buat Pos Awal
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenNewOperation}
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold text-[#2B1D18] dark:text-slate-200 bg-white dark:bg-[#24242C] border border-[#EADFD7] dark:border-slate-700 rounded-full cursor-pointer"
+                >
+                  + Kegiatan
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 1: ABSENSI (BERANDA — MATCHING POSKOLALIN MOCKUP) */}
+        {activeTab === 'absensi' && (
+          <div className="space-y-6">
+
+            {/* 1. Top Logo + Operation Switch + Open Shift Counter Hero */}
+            <section className="pt-safe space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-10 max-w-[155px] flex items-center">{logo}</div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ThemeToggleButton variant="icon" />
+                  {!isExternalOfficer && onToggleSfxMute && (
+                    <button
+                      type="button"
+                      onClick={onToggleSfxMute}
+                      title={sfxMuted ? 'Aktifkan suara laporan Pos' : 'Bisukan suara laporan Pos'}
+                      aria-label={sfxMuted ? 'Aktifkan suara laporan Pos' : 'Bisukan suara laporan Pos'}
+                      className={`min-h-[38px] min-w-[38px] rounded-full border flex items-center justify-center shrink-0 cursor-pointer ${
+                        sfxMuted
+                          ? 'border-[#EADFD7] dark:border-slate-700 bg-white/85 dark:bg-[#24242C] text-stone-400 dark:text-slate-500'
+                          : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {sfxMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                  )}
+                  <BantenRadioTriggerButton variant="desktop" />
+                  {onSwitchToDesktopMap && !isExternalOfficer && (
+                    <button
+                      type="button"
+                      onClick={onSwitchToDesktopMap}
+                      className="min-h-[38px] px-3 rounded-full border border-[#EADFD7] dark:border-slate-700 bg-white/85 dark:bg-[#24242C] text-[11px] font-bold text-[#6B574E] dark:text-slate-200 hover:text-[#2B1D18] dark:hover:text-white cursor-pointer"
+                    >
+                      Peta Web
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {operations.length > 1 && (
+                <select
+                  aria-label="Pilih Operasi Aktif"
+                  value={selectedOperationId}
+                  onChange={(e) => onSelectOperation(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs font-bold text-[#2B1D18] dark:text-slate-100 bg-white/75 dark:bg-[#24242C] border border-[#EADFD7] dark:border-slate-700 rounded-xl truncate"
+                >
+                  {operations.map((op) => (
+                    <option key={op.id} value={op.id}>
+                      {op.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="pt-1">
+                <div className="text-[13px] font-bold text-[#6B574E] dark:text-slate-400">
+                  {shiftSummary.shortName} · {shiftSummary.remainingLabel}
+                </div>
+
+                <div className="flex items-end gap-3 mt-2">
+                  <div className="text-[60px] leading-[0.95] font-extrabold tabular-nums text-[#C23B26] dark:text-[#FF785E]">
+                    {shiftAttendanceMetrics.presentCount}
+                  </div>
+                  <div className="min-w-0 pb-1">
+                    <div className="font-bebas text-[21px] leading-none tracking-wide text-[#C23B26] dark:text-[#FF785E] truncate">
+                      {displayName}
+                    </div>
+                    <div className="text-[16px] sm:text-[18px] font-medium text-[#6B574E] dark:text-slate-400 leading-snug mt-0.5">
+                      dari {shiftAttendanceMetrics.totalPersonnel} petugas hadir
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="mt-4 h-1 rounded-full bg-[#E8DFD8] dark:bg-slate-800 overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={shiftAttendanceMetrics.progressPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className="h-full rounded-full bg-[#2B1D18] dark:bg-[#FF785E] transition-all duration-300"
+                    style={{width: `${shiftAttendanceMetrics.progressPct}%`}}
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Unread Siaga Broadcast Alert Strip */}
+            {!isExternalOfficer && unreadBroadcasts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('notifikasi')}
+                className="w-full text-left rounded-[20px] border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 p-3.5 flex items-center justify-between gap-3 cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#C23B26] text-white flex items-center justify-center shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-red-950 dark:text-red-100 truncate">
+                      {unreadBroadcasts[0].priority}: {unreadBroadcasts[0].title}
+                    </div>
+                    <div className="text-[11px] text-red-800 dark:text-red-200 truncate">
+                      {unreadBroadcasts.length} instruksi siaga belum dibaca · Ketuk untuk lihat
+                    </div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-[#C23B26] text-white text-[10px] font-bold shrink-0">
+                  Buka
+                </span>
+              </button>
+            )}
+
+            {/* 2. "Posko terdekat" Minimal Bordered Card + #C23B26 Full-Width Absen Pill Button */}
+            <section className="rounded-[20px] border border-[#EADFD7] dark:border-slate-800 bg-white/70 dark:bg-[#1E1E24] p-5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[13px] font-bold text-[#6B574E] dark:text-slate-400">Posko terdekat</div>
+                  <div
+                    className={`text-[14px] font-bold mt-0.5 ${
+                      cardDistanceMeters === null
+                        ? 'text-[#6B574E] dark:text-slate-400'
+                        : isCardWithinRadius
+                          ? 'text-[#17692F] dark:text-emerald-400'
+                          : 'text-[#C23B26] dark:text-[#FF785E]'
+                    }`}
+                  >
+                    {cardDistanceMeters === null
+                      ? 'Mencari GPS…'
+                      : isCardWithinRadius
+                        ? `${formatDistance(cardDistanceMeters)} · dalam radius`
+                        : `${formatDistance(cardDistanceMeters)} · di luar radius`}
+                  </div>
+                </div>
+                {cardDisplayPosko && (
+                  <span className="text-[11px] font-bold text-[#6B574E] dark:text-slate-400">
+                    {cardDisplayPosko.type}
+                  </span>
+                )}
+              </div>
+
+              <div className="text-[20px] font-extrabold text-[#2B1D18] dark:text-slate-100 leading-tight">
+                {cardDisplayPosko ? cardDisplayPosko.name : 'Menunggu Pos Aktif'}
+              </div>
+
+              {assignedInfo.posko &&
+                cardDisplayPosko &&
+                assignedInfo.posko.id !== cardDisplayPosko.id && (
+                  <div className="text-xs text-[#6B574E] dark:text-slate-400">
+                    Penempatan: {assignedInfo.posko.code} — {assignedInfo.posko.name}
+                  </div>
+                )}
+
+              {canAttend ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={poskos.length === 0}
+                    onClick={() => onOpenCheckIn('attendance')}
+                    className="w-full h-[50px] mt-1 rounded-[24px] bg-[#C23B26] hover:bg-[#A9311E] active:scale-[0.98] disabled:opacity-50 text-white text-base font-extrabold shadow-xs cursor-pointer transition-all"
+                  >
+                    Absen
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={poskos.length === 0}
+                    onClick={() => onOpenCheckIn('activity_report')}
+                    className="w-full h-[44px] rounded-[20px] border border-[#C23B26]/35 dark:border-[#FF785E]/40 bg-[#FDF0EC] dark:bg-red-950/40 hover:bg-[#FADFD7] dark:hover:bg-red-950/70 disabled:opacity-50 text-[#C23B26] dark:text-[#FF785E] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>Kirim Foto Kegiatan</span>
+                  </button>
+
+                  <div className="pt-0.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#6B574E] dark:text-slate-400 font-medium truncate">
+                      {assignedInfo.shift} · Radius {cardRadius} m
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-[#6B574E] dark:text-slate-400 pt-1">
+                  Mode pantau posko &amp; pengisian data simpul.
+                </div>
+              )}
+            </section>
+
+            {/* 3. "Posko lainnya" Clean Hairline List */}
+            {!isExternalOfficer && otherPoskos.length > 0 && (
+              <section>
+                <div className="text-[13px] font-bold text-[#6B574E] dark:text-slate-400 mb-1">Posko lainnya</div>
+                <div>
+                  {otherPoskos.slice(0, 6).map((p) => {
+                    const stats = poskoStatsMap.get(p.id) || {
+                      present: 0,
+                      target: Math.max(1, p.targetPersonnel || 1),
+                    };
+                    const dotColor =
+                      stats.present >= stats.target
+                        ? '#17692F'
+                        : stats.present > 0
+                          ? '#E59A12'
+                          : '#C23B26';
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setMapFocus({
+                            lat: p.lat,
+                            lng: p.lng,
+                            zoom: 15,
+                            label: p.name,
+                          });
+                          setMapSheetOpen(true);
+                        }}
+                        className="w-full flex items-center py-3.5 border-b border-[#EADFD7] dark:border-slate-800 text-left hover:bg-white/35 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2 h-2 rounded-full mr-3 shrink-0"
+                          style={{backgroundColor: dotColor}}
+                        />
+                        <span className="flex-1 text-[16px] font-bold text-[#2B1D18] dark:text-slate-100 truncate pr-3">
+                          {p.name}
+                        </span>
+                        <span className="text-[15px] font-medium text-[#6B574E] dark:text-slate-400 font-mono tabular-nums shrink-0">
+                          {stats.present}/{stats.target}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 4. Circular Outline Map Button (Mockup Signature Element) */}
+            {!isExternalOfficer && (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMapSheetOpen(true)}
+                  aria-label="Buka peta"
+                  className="w-11 h-11 rounded-full border-[1.5px] border-[#2B1D18] dark:border-slate-600 bg-white dark:bg-[#24242C] hover:bg-[#FAF4EB] dark:hover:bg-slate-800 flex items-center justify-center shrink-0 cursor-pointer shadow-2xs transition-colors"
+                >
+                  <svg
+                    width="22"
+                    height="22"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="text-[#2B1D18] dark:text-slate-100"
+                  >
+                    <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" />
+                    <path d="M9 4v14M15 6v14" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMapSheetOpen(true)}
+                  className="text-xs font-bold text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Lihat peta posko ({poskos.length} titik aktif)
+                </button>
+              </div>
+            )}
+
+            {/* 5. "Informasi lalu lintas" Clean Hairline List */}
+            {!isExternalOfficer && (
+              <section>
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-[13px] font-bold text-[#6B574E] dark:text-slate-400">
+                  Informasi lalu lintas
+                </span>
+                <button
+                  type="button"
+                  onClick={onRefreshTraffic}
+                  className="text-[11px] font-bold text-[#C23B26] dark:text-[#FF785E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${bantenTraffic.loading ? 'animate-spin' : ''}`}
+                  />
+                  <span>Perbarui</span>
+                </button>
+              </div>
+              {bantenTraffic.corridors.length === 0 ? (
+                <div className="py-3 border-b border-[#EADFD7] dark:border-slate-800 text-xs text-[#6B574E] dark:text-slate-400">
+                  {bantenTraffic.loading
+                    ? 'Memuat kondisi arus lalu lintas Banten...'
+                    : 'Memantau jalur utama Provinsi Banten'}
+                </div>
+              ) : (
+                <div>
+                  {bantenTraffic.corridors.slice(0, 4).map((c) => {
+                    const isMacet = c.level === 'Macet';
+                    const isPadat = c.level === 'Padat';
+                    const dotColor = isMacet ? '#C23B26' : isPadat ? '#E59A12' : '#17692F';
+                    const textColorClass = isMacet
+                      ? 'text-[#C23B26] dark:text-[#FF785E]'
+                      : isPadat
+                        ? 'text-[#8A5A00] dark:text-amber-400'
+                        : 'text-[#17692F] dark:text-emerald-400';
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setMapFocus({
+                            lat: c.focus.lat,
+                            lng: c.focus.lng,
+                            zoom: 12,
+                            label: c.name,
+                          });
+                          setMapSheetOpen(true);
+                        }}
+                        className="w-full flex items-center py-2.5 border-b border-[#EADFD7] dark:border-slate-800 text-left hover:bg-white/35 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2 h-2 rounded-full mr-3 shrink-0"
+                          style={{backgroundColor: dotColor}}
+                        />
+                        <span className="flex-1 text-[15px] font-bold text-[#2B1D18] dark:text-slate-100 truncate pr-3">
+                          {c.name}
+                        </span>
+                        <span className={`text-[14px] font-bold shrink-0 ${textColorClass}`}>
+                          {c.level}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              </section>
+            )}
+
+            {/* 4. Galeri Kegiatan Lokal (Tersimpan di perangkat masing-masing tanpa beban ke server) */}
+            <LocalActivityGalleryCard
+              compact
+              photos={localGalleryPhotos}
+              isLoading={localGalleryLoading}
+              onDeletePhoto={onDeleteLocalPhoto}
+            />
+
+            {/* 5. Recent Attendance & Activity Feed */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-xs font-bold text-[#7C5C50] dark:text-slate-400">
+                  {effectiveIsAdmin
+                    ? `Log Absensi & Bukti Kegiatan (${visibleAttendances.length})`
+                    : `Catatan & Bukti Kegiatan Anda (${visibleAttendances.length})`}
+                </h3>
+              </div>
+
+              {visibleAttendances.length === 0 ? (
+                <div className="dishub-apk-card p-5 text-center space-y-1.5">
+                  <Camera className="w-7 h-7 text-stone-400 dark:text-slate-500 mx-auto" />
+                  <div className="text-xs font-semibold text-stone-700 dark:text-slate-200">
+                    Belum ada foto geotag absensi atau laporan kegiatan
+                  </div>
+                  <p className="text-[11px] text-stone-500 dark:text-slate-400">
+                    Ketuk tombol Absen di atas untuk langsung membuka kamera geotag penuh.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {visibleAttendances.slice(0, 15).map((att) => {
+                    const isUpdating = updatingAttendanceId === att.id;
+                    const updatedLabel = att.updatedAt?.toDate
+                      ? att.updatedAt.toDate().toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : att.checkInDate;
+                    const localMatch = localPhotoById.get(att.id);
+                    const displayPhotoUrl = att.photoDataUrl || localMatch?.photoDataUrl || '';
+                    return (
+                      <div key={att.id} className="dishub-apk-card p-4 space-y-3">
+                        <div className="flex items-start gap-3">
+                          {displayPhotoUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewPhotoAtt({...att, resolvedPhotoUrl: displayPhotoUrl})
+                              }
+                              className="w-16 h-16 rounded-2xl overflow-hidden border border-[#E5D4C8] dark:border-slate-700 shrink-0 bg-stone-900 cursor-pointer"
+                            >
+                              <img
+                                src={displayPhotoUrl}
+                                alt={`Bukti ${att.officerName}`}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          ) : isSafeHttpsUrl(att.driveFileUrl) ? (
+                            <a
+                              href={att.driveFileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex flex-col items-center justify-center shrink-0 text-emerald-800 dark:text-emerald-300"
+                              title="Foto tersimpan di Google Drive Pusat"
+                            >
+                              <Cloud className="w-5 h-5" />
+                              <span className="text-[10px] font-bold mt-0.5">Drive</span>
+                            </a>
+                          ) : (
+                            <div className="w-16 h-16 rounded-2xl bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 flex items-center justify-center shrink-0">
+                              <Camera className="w-6 h-6 text-stone-400 dark:text-slate-500" />
+                            </div>
+                          )}
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                                {att.officerName}
+                              </span>
+                              <span className="text-xs font-mono tabular-nums text-stone-500 dark:text-slate-400 shrink-0">
+                                {updatedLabel}
+                              </span>
+                            </div>
+                            <div className="text-xs font-semibold text-[#C23B26] dark:text-[#FF785E] truncate">
+                              {att.dutyStatus} · {att.poskoName}
+                            </div>
+                            <div className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-slate-400">
+                              {att.lat.toFixed(5)}, {att.lng.toFixed(5)} ·{' '}
+                              <span
+                                className={
+                                  att.geofenceValid
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                    : 'text-sky-700 dark:text-sky-400'
+                                }
+                              >
+                                {att.geofenceValid
+                                  ? `Radius ${formatDistance(att.distanceFromPoskoMeters)}`
+                                  : `Jarak ${formatDistance(att.distanceFromPoskoMeters)}`}
+                              </span>
+                            </div>
+                            {att.notes && (
+                              <p className="text-xs text-stone-700 dark:text-slate-300 bg-[#FBF7F4] dark:bg-[#24242C] rounded-xl px-2.5 py-1.5 leading-snug">
+                                {att.notes}
+                              </p>
+                            )}
+
+                            {(() => {
+                              const needsReview = !att.geofenceValid || att.dutyStatus === 'Izin';
+                              const verifyStatus: AttendanceVerificationStatus =
+                                att.verificationStatus === 'Ditolak' ? 'Ditolak' : 'Disetujui';
+                              const hasDrive = isSafeHttpsUrl(att.driveFileUrl);
+                              const canUploadDrive =
+                                effectiveIsAdmin &&
+                                Boolean(onUploadToDrive) &&
+                                Boolean(displayPhotoUrl) &&
+                                !hasDrive;
+
+                              return (
+                                <div className="space-y-1.5 pt-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                                    {(needsReview || att.verificationStatus) && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                          verifyStatus === 'Ditolak'
+                                            ? 'bg-red-100 text-red-800'
+                                            : 'bg-emerald-100 text-emerald-800'
+                                        }`}
+                                      >
+                                        {verifyStatus === 'Ditolak' ? (
+                                          <XCircle className="w-3 h-3" />
+                                        ) : (
+                                          <CheckCircle2 className="w-3 h-3" />
+                                        )}
+                                        {needsReview
+                                          ? `Verifikasi: ${verifyStatus}`
+                                          : verifyStatus}
+                                      </span>
+                                    )}
+
+                                    {effectiveIsAdmin && (displayPhotoUrl || hasDrive) && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                                          hasDrive
+                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                        }`}
+                                      >
+                                        <Cloud className="w-2.5 h-2.5" />
+                                        {hasDrive ? 'Drive OK' : 'Belum di Drive'}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {att.verificationNote && (
+                                    <div className="text-[11px] text-stone-600 dark:text-slate-300 bg-stone-50 dark:bg-[#24242C] border border-stone-200 dark:border-slate-700 rounded-lg px-2 py-1">
+                                      Catatan Admin: {att.verificationNote}
+                                    </div>
+                                  )}
+
+                                  {canUploadDrive && onUploadToDrive && (
+                                    <button
+                                      type="button"
+                                      disabled={uploadingDriveId === att.id}
+                                      onClick={() => void onUploadToDrive(att)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/70 hover:bg-amber-200 dark:hover:bg-amber-900/70 text-amber-950 dark:text-amber-200 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                    >
+                                      <CloudUpload className="w-3 h-3" />
+                                      {uploadingDriveId === att.id
+                                        ? 'Mengunggah...'
+                                        : 'Simpan ke Google Drive'}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        </div>
+
+                        {effectiveIsAdmin && verifyingAttId === att.id && onVerifyAttendance && (
+                          <div className="p-3 bg-[#FAF4EB] dark:bg-[#24242C] border border-[#EADFD7] dark:border-slate-700 rounded-2xl space-y-2">
+                            <div className="text-[11px] font-bold text-[#2B1D18] dark:text-slate-100">
+                              Verifikasi Absensi Luar Radius / Izin (Default: Disetujui)
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setVerifyDraftStatus('Disetujui')}
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                                  verifyDraftStatus === 'Disetujui'
+                                    ? 'bg-emerald-700 text-white border-emerald-700'
+                                    : 'bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border-stone-300 dark:border-slate-700'
+                                }`}
+                              >
+                                Disetujui
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setVerifyDraftStatus('Ditolak')}
+                                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                                  verifyDraftStatus === 'Ditolak'
+                                    ? 'bg-red-700 text-white border-red-700'
+                                    : 'bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border-stone-300 dark:border-slate-700'
+                                }`}
+                              >
+                                Ditolak
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={FIELD_LIMITS.notesMax}
+                              value={verifyDraftNote}
+                              onChange={(e) => setVerifyDraftNote(e.target.value)}
+                              placeholder="Catatan verifikasi (mis: Sedang patroli jalur / dinas luar)"
+                              className="w-full px-3 py-2 text-xs bg-white dark:bg-[#18181D] text-slate-900 dark:text-slate-100 border border-[#EADFD7] dark:border-slate-700 rounded-xl"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setVerifyingAttId(null)}
+                                className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border border-stone-300 dark:border-slate-700 rounded-xl"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void onVerifyAttendance(att, verifyDraftStatus, verifyDraftNote);
+                                  setVerifyingAttId(null);
+                                }}
+                                className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-bold text-white bg-[#2B1D18] dark:bg-sky-700 rounded-xl"
+                              >
+                                Simpan Verifikasi
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800">
+                          {att.dutyStatus !== 'Selesai Tugas' && (
+                            <select
+                              aria-label={`Ubah status tugas ${att.officerName}`}
+                              disabled={isUpdating}
+                              value={att.dutyStatus}
+                              onChange={(e) =>
+                                void onUpdateAttendanceStatus(att, e.target.value as DutyStatus)
+                              }
+                              className="flex-1 min-h-[44px] px-2.5 py-1.5 text-xs font-semibold bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl text-[#1C1917] dark:text-slate-100"
+                            >
+                              {DUTY_STATUS_OPTIONS.map((st) => (
+                                <option key={st} value={st}>
+                                  Status: {st}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {effectiveIsAdmin && onVerifyAttendance && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (verifyingAttId === att.id) {
+                                  setVerifyingAttId(null);
+                                } else {
+                                  setVerifyDraftStatus(
+                                    att.verificationStatus === 'Ditolak' ? 'Ditolak' : 'Disetujui'
+                                  );
+                                  setVerifyDraftNote(att.verificationNote || '');
+                                  setVerifyingAttId(att.id);
+                                }
+                              }}
+                              className="min-h-[44px] px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Verifikasi</span>
+                            </button>
+                          )}
+
+                          {isSafeHttpsUrl(att.driveFileUrl) && effectiveIsAdmin && (
+                            <a
+                              href={att.driveFileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl inline-flex items-center gap-1.5"
+                            >
+                              <Cloud className="w-3.5 h-3.5" />
+                              <span>Drive Admin</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={() => void onRefreshGps(att)}
+                            title="Perbarui Lokasi GPS"
+                            aria-label="Perbarui Lokasi GPS"
+                            className="min-h-[44px] px-3 py-2 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 rounded-xl inline-flex items-center gap-1.5"
+                          >
+                            <LocateFixed className="w-4 h-4" />
+                            <span>GPS</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onDeleteAttendance(att)}
+                            aria-label="Hapus catatan"
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-stone-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 border border-stone-200 dark:border-slate-700 rounded-xl"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: PENGISIAN DATA PENUMPANG / LAPORAN KEGIATAN */}
+        {activeTab === 'pengisian' && (
+          <div className="space-y-4">
+            {canViewPassengerData ? (
+              <>
+                {/* Large Total Passenger Hero Card + Comparison vs Yesterday */}
+                <section className="dishub-apk-card p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold text-[#7C5C50] dark:text-slate-400">
+                        Total Penumpang Hari Ini
+                      </div>
+                      <div className="text-4xl font-bold font-mono tabular-nums text-[#1C1917] dark:text-slate-100 tracking-tight">
+                        {totalPassengersToday.toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-xs font-medium text-stone-500 dark:text-slate-400">Armada / Kendaraan</div>
+                      <div className="text-xl font-bold font-mono tabular-nums text-[#1C1917] dark:text-slate-100">
+                        {totalVehiclesToday.toLocaleString('id-ID')}
+                      </div>
+                      <div className="text-[11px] text-stone-500 dark:text-slate-400">
+                        {todayPassengerLogs.length} laporan
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800 flex items-center gap-2 text-xs">
+                    {passengerDelta.hasYesterday && passengerDelta.diff > 0 ? (
+                      <TrendingUp className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                    ) : passengerDelta.hasYesterday && passengerDelta.diff < 0 ? (
+                      <TrendingDown className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E] shrink-0" />
+                    ) : (
+                      <Clock className="w-4 h-4 text-[#7C5C50] dark:text-slate-400 shrink-0" />
+                    )}
+                    <span
+                      className={
+                        passengerDelta.hasYesterday && passengerDelta.diff > 0
+                          ? 'font-semibold text-emerald-800 dark:text-emerald-300'
+                          : passengerDelta.hasYesterday && passengerDelta.diff < 0
+                            ? 'font-semibold text-[#C23B26] dark:text-[#FF785E]'
+                            : 'text-stone-600 dark:text-slate-400'
+                      }
+                    >
+                      {passengerDelta.pctLabel}
+                    </span>
+                  </div>
+                </section>
+
+                {/* Hub Cards Grid (Stasiun, Terminal, Pelabuhan, Bandara, Toll) */}
+                <section className="grid grid-cols-2 gap-3">
+                  {hubSummaryToday.map((hub) => {
+                    const style = getHubCardStyle(hub.hubType);
+                    return (
+                      <div key={hub.hubType} className="dishub-apk-card p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div
+                            className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${style.boxClass}`}
+                          >
+                            {style.icon}
+                          </div>
+                          <span className="text-[11px] font-medium text-stone-500 dark:text-slate-400 font-mono tabular-nums">
+                            {hub.logs} lap
+                          </span>
+                        </div>
+                        <div>
+                          <div className={`text-xs font-bold ${style.accentClass}`}>
+                            {hub.hubType}
+                          </div>
+                          <div className="text-xl font-bold font-mono tabular-nums text-[#1C1917] dark:text-slate-100">
+                            {hub.passengers.toLocaleString('id-ID')}
+                          </div>
+                          <div className="text-[11px] text-stone-500 dark:text-slate-400">
+                            {hub.vehicles.toLocaleString('id-ID')}{' '}
+                            {hub.hubType === 'Toll' ? 'kendaraan' : 'armada'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!activeOperation}
+                    onClick={onOpenAddPassenger}
+                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    <Plus className="w-5 h-5" />
+                    <span>Input Data Penumpang</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsExcelModalOpen(true)}
+                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-5 h-5" />
+                    <span>Rekap &amp; Cetak Excel</span>
+                  </button>
+                </div>
+
+                {effectiveIsAdmin && (
+                  <div className="space-y-3">
+                    {onOpenLeadershipReport && (
+                      <button
+                        type="button"
+                        onClick={onOpenLeadershipReport}
+                        className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#2B1D18] dark:bg-slate-800 hover:bg-stone-800 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4 text-amber-300" />
+                        <span>Laporan Harian Pimpinan (PDF / WhatsApp)</span>
+                      </button>
+                    )}
+
+                    {/* Kelola Kegiatan Hari Besar */}
+                    <div className="dishub-apk-card p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-[#1C1917] dark:text-slate-100">
+                          Kelola Kegiatan Hari Besar ({operations.length})
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onOpenNewOperation}
+                          className="min-h-[36px] px-2.5 py-1 text-[11px] font-bold text-white bg-[#C23B26] rounded-xl inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Kegiatan Baru</span>
+                        </button>
+                      </div>
+
+                      {operations.length === 0 ? (
+                        <div className="text-xs text-stone-500 dark:text-slate-400">Belum ada kegiatan terdaftar.</div>
+                      ) : (
+                        <div className="space-y-2">
+                          {operations.map((op) => {
+                            const statusLabel =
+                              op.status === 'active'
+                                ? 'Aktif'
+                                : op.status === 'planned'
+                                  ? 'Terjadwal'
+                                  : op.status === 'archived'
+                                    ? 'Diarsipkan'
+                                    : 'Selesai';
+                            const statusClass =
+                              op.status === 'active'
+                                ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                                : op.status === 'archived'
+                                  ? 'bg-stone-200 dark:bg-slate-800 text-stone-700 dark:text-slate-300'
+                                  : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300';
+
+                            return (
+                              <div
+                                key={op.id}
+                                className={`p-3 rounded-2xl border space-y-2 ${
+                                  op.id === activeOperation?.id
+                                    ? 'bg-[#FAF4EB] dark:bg-[#24242C] border-[#C23B26]/40 dark:border-sky-500'
+                                    : 'bg-[#FBF7F4] dark:bg-[#1B1B21] border-[#E5D4C8] dark:border-slate-800'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectOperation(op.id)}
+                                    className="text-left min-w-0 flex-1 cursor-pointer"
+                                  >
+                                    <div className="text-xs font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                                      {op.name}
+                                    </div>
+                                    <div className="text-[11px] text-stone-600 dark:text-slate-400">
+                                      {op.holidayType} · {op.startDate} s/d {op.endDate}
+                                    </div>
+                                  </button>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${statusClass}`}
+                                  >
+                                    {statusLabel}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {onEditOperation && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditOperation(op)}
+                                      className="flex-1 min-h-[38px] px-2.5 py-1 text-[11px] font-semibold text-[#1C1917] dark:text-slate-200 bg-white dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1 cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>Ubah / Status</span>
+                                    </button>
+                                  )}
+                                  {onDuplicateOperation && (
+                                    <button
+                                      type="button"
+                                      disabled={duplicatingOpId === op.id}
+                                      onClick={async () => {
+                                        setDuplicatingOpId(op.id);
+                                        try {
+                                          await onDuplicateOperation(op);
+                                        } finally {
+                                          setDuplicatingOpId(null);
+                                        }
+                                      }}
+                                      className="flex-1 min-h-[38px] px-2.5 py-1 text-[11px] font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 rounded-xl inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                      <span>{duplicatingOpId === op.id ? 'Menyalin...' : 'Duplikasi'}</span>
+                                    </button>
+                                  )}
+                                  {onDeleteOperation && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteOperation(op)}
+                                      aria-label={`Hapus kegiatan ${op.name}`}
+                                      className="min-h-[38px] min-w-[38px] flex items-center justify-center text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Kelola Penuh Posko & Daftar Petugas langsung dari APK */}
+                    <div className="dishub-apk-card p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-[#1C1917] dark:text-slate-100">
+                          Kelola Posko &amp; Daftar Petugas ({poskos.length})
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={!activeOperation}
+                          onClick={onOpenNewPosko}
+                          className="min-h-[44px] px-3 py-2 text-xs font-semibold text-[#1C1917] dark:text-slate-200 bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Building2 className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E]" />
+                          <span>+ Pos / Simpul</span>
+                        </button>
+                        {isBootstrappedAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setUserMgmtOpen(true)}
+                            className="min-h-[44px] px-3 py-2 text-xs font-semibold text-[#1C1917] dark:text-slate-200 bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <UserCog className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E]" />
+                            <span>
+                              Petugas {pendingUserCount > 0 ? `(${pendingUserCount})` : ''}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                      {onImportBantenPoskos && (
+                        <button
+                          type="button"
+                          disabled={importingPresets}
+                          onClick={() => void onImportBantenPoskos()}
+                          className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold text-white bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-50 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <MapPin className="w-4 h-4" />
+                          <span>
+                            {importingPresets
+                              ? 'Memasukkan 33 Data Pos Banten...'
+                              : 'Muat 33 Data Pos & Simpul Banten'}
+                          </span>
+                        </button>
+                      )}
+
+                      {poskos.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {poskos.map((p) => {
+                            const assignedCount = assignments.filter(
+                              (a) => a.poskoId === p.id && a.isActive
+                            ).length;
+                            return (
+                              <div
+                                key={p.id}
+                                className="p-3 rounded-2xl bg-[#FBF7F4] dark:bg-[#1B1B21] border border-[#E5D4C8] dark:border-slate-800 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                                      {p.code} — {p.name}
+                                    </div>
+                                    <div className="text-[11px] text-stone-600 dark:text-slate-400 truncate">
+                                      {p.type} · Radius {p.radiusMeters}m · {assignedCount} petugas
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                      p.isActive
+                                        ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                                        : 'bg-stone-200 dark:bg-slate-800 text-stone-700 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {p.isActive ? 'Aktif' : 'Nonaktif'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {onEditPosko && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onEditPosko(p)}
+                                      className="flex-1 min-h-[38px] px-2.5 py-1 text-[11px] font-semibold text-[#1C1917] dark:text-slate-200 bg-white dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1 cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>Ubah &amp; Petugas</span>
+                                    </button>
+                                  )}
+                                  {onTogglePoskoActive && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void onTogglePoskoActive(p)}
+                                      className="min-h-[38px] px-2.5 py-1 text-[11px] font-semibold text-stone-700 dark:text-slate-200 bg-white dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Power className="w-3 h-3" />
+                                      <span>{p.isActive ? 'Nonaktif' : 'Aktifkan'}</span>
+                                    </button>
+                                  )}
+                                  {onDeletePosko && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeletePosko(p)}
+                                      aria-label={`Hapus Posko ${p.code}`}
+                                      className="min-h-[38px] min-w-[38px] flex items-center justify-center text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <ShiftScheduleEditor
+                      compact
+                      shiftConfig={shiftConfig}
+                      onSave={onSaveShiftConfig}
+                    />
+                  </div>
+                )}
+
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="text-xs font-bold text-[#7C5C50] dark:text-slate-400">
+                      Laporan Penumpang ({passengerLogs.length})
+                    </h3>
+                    {passengerLogs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportPassengerLogsToCsv(
+                            passengerLogs,
+                            activeOperation?.name || 'dishub-banten'
+                          )
+                        }
+                        className="min-h-[36px] inline-flex items-center gap-1 text-xs font-bold text-[#C23B26] dark:text-[#FF785E] cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh CSV</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {passengerLogs.length === 0 ? (
+                    <div className="dishub-apk-card p-5 text-center space-y-1.5">
+                      <ClipboardList className="w-7 h-7 text-stone-400 dark:text-slate-500 mx-auto" />
+                      <div className="text-xs font-semibold text-stone-700 dark:text-slate-200">
+                        Belum ada data penumpang tercatat
+                      </div>
+                      <p className="text-[11px] text-stone-500 dark:text-slate-400">
+                        Tekan tombol Input Data Penumpang di atas untuk mengisi laporan
+                        simpul Terminal, Pelabuhan, Stasiun, Bandara, atau Toll.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {passengerLogs.slice(0, 20).map((log) => {
+                        const canModify = effectiveIsAdmin || log.recordedByUid === userUid;
+                        const style = getHubCardStyle(log.hubType);
+                        const labelArr =
+                          log.hubType === 'Toll'
+                            ? 'Keluar'
+                            : log.hubType === 'Pelabuhan'
+                              ? 'Pejalan Kaki'
+                              : 'Turun';
+                        const labelDep =
+                          log.hubType === 'Toll'
+                            ? 'Masuk'
+                            : log.hubType === 'Pelabuhan'
+                              ? 'Dlm Kend.'
+                              : 'Naik';
+                        const thirdMetricLabel =
+                          log.hubType === 'Toll'
+                            ? 'Total'
+                            : log.hubType === 'Pelabuhan'
+                              ? 'R2 / R>=4'
+                              : log.hubType === 'Stasiun'
+                                ? 'KA Dtg/Brkt'
+                                : log.hubType === 'Bandara'
+                                  ? 'Pswt Dtg/Brkt'
+                                  : 'Bus Dtg/Brkt';
+                        const thirdMetricValue =
+                          log.hubType === 'Toll'
+                            ? log.vehicleCount.toLocaleString('id-ID')
+                            : log.hubType === 'Pelabuhan'
+                              ? `${(log.asdpRoda2 ?? 0).toLocaleString('id-ID')} / ${(log.asdpRoda4 ?? log.vehicleCount).toLocaleString('id-ID')}`
+                              : log.vehiclesIn !== undefined || log.vehiclesOut !== undefined
+                                ? `${(log.vehiclesIn ?? 0).toLocaleString('id-ID')} / ${(log.vehiclesOut ?? 0).toLocaleString('id-ID')}`
+                                : log.vehicleCount.toLocaleString('id-ID');
+
+                        return (
+                          <div key={log.id} className="dishub-apk-card p-4 space-y-2.5">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-start gap-3 min-w-0">
+                                <div
+                                  className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${style.boxClass}`}
+                                >
+                                  {style.icon}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className={`text-[11px] font-bold ${style.accentClass}`}>
+                                    {log.hubType} · {log.logDate}
+                                  </div>
+                                  <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                                    {log.hubName}
+                                  </div>
+                                  <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
+                                    {log.shift} · {log.reporterName}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-lg font-bold font-mono tabular-nums text-[#1C1917] dark:text-slate-100">
+                                  {log.totalPassengers.toLocaleString('id-ID')}
+                                </div>
+                                <div className="text-[10px] text-stone-500 dark:text-slate-400">
+                                  {log.hubType === 'Toll' ? 'kend.' : 'jiwa'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800 text-[11px] font-mono tabular-nums">
+                              <div>
+                                <span className="text-stone-500 dark:text-slate-400 block text-[10px]">
+                                  {labelArr}
+                                </span>
+                                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                  {log.arrivals.toLocaleString('id-ID')}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-stone-500 dark:text-slate-400 block text-[10px]">
+                                  {labelDep}
+                                </span>
+                                <span className="font-semibold text-sky-700 dark:text-sky-400">
+                                  {log.departures.toLocaleString('id-ID')}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-stone-500 dark:text-slate-400 block text-[10px]">
+                                  {thirdMetricLabel}
+                                </span>
+                                <span className="font-semibold text-[#1C1917] dark:text-slate-100">
+                                  {thirdMetricValue}
+                                </span>
+                              </div>
+                            </div>
+
+                            {canModify && (
+                              <div className="flex items-center gap-2 pt-2 border-t border-[#EFE5DE] dark:border-slate-800">
+                                <button
+                                  type="button"
+                                  onClick={() => onEditPassengerLog(log)}
+                                  className="flex-1 min-h-[44px] px-3 text-xs font-semibold text-[#1C1917] dark:text-slate-200 bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Ubah</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeletePassengerLog(log)}
+                                  aria-label="Hapus laporan penumpang"
+                                  className="min-h-[44px] min-w-[44px] flex items-center justify-center text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </>
+            ) : (
+              /* Pengatur Lalu Lintas / User Baru: Laporan Kegiatan Lapangan */
+              <div className="space-y-4">
+                <div className="dishub-apk-card p-5 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-[#FDF0EC] dark:bg-red-950/60 text-[#C23B26] dark:text-[#FF785E] flex items-center justify-center shrink-0">
+                      <Camera className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <h2 className="text-sm font-bold text-[#1C1917] dark:text-slate-100">
+                        Pengisian Laporan Kegiatan Lapangan
+                      </h2>
+                      <p className="text-xs text-stone-600 dark:text-slate-400 leading-relaxed">
+                        Rekam bukti dokumentasi pengaturan lalu lintas, patroli jalur, atau kondisi
+                        posko dengan kamera geotag GPS.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!canAttend || poskos.length === 0}
+                    onClick={() => onOpenCheckIn('activity_report')}
+                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-[#231C19] dark:bg-sky-700 hover:bg-stone-800 dark:hover:bg-sky-600 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-sm cursor-pointer"
+                  >
+                    <Camera className="w-5 h-5 text-amber-300" />
+                    <span>Ambil Foto Geotag Bukti Kegiatan</span>
+                  </button>
+                </div>
+
+                {myTodayAttendances.length > 0 && (
+                  <div className="dishub-apk-card p-4 space-y-3">
+                    <h3 className="text-xs font-bold text-[#7C5C50] dark:text-slate-400">
+                      Pembaruan Cepat Status Tugas Hari Ini
+                    </h3>
+                    {myTodayAttendances.map((att) => (
+                      <div
+                        key={att.id}
+                        className="p-3 rounded-2xl bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                            {att.poskoName}
+                          </span>
+                          <span className="text-xs font-semibold text-[#C23B26] dark:text-[#FF785E] shrink-0">
+                            {att.dutyStatus}
+                          </span>
+                        </div>
+                        <select
+                          aria-label={`Ubah status ${att.poskoName}`}
+                          value={att.dutyStatus}
+                          onChange={(e) =>
+                            void onUpdateAttendanceStatus(att, e.target.value as DutyStatus)
+                          }
+                          className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-white dark:bg-[#18181D] text-slate-900 dark:text-slate-100 border border-[#E5D4C8] dark:border-slate-700 rounded-xl"
+                        >
+                          {DUTY_STATUS_OPTIONS.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB NATARU: READ-ONLY DASHBOARD PENUMPANG & JALUR LINTAS TOL NATARU 2026 */}
+        {activeTab === 'nataru' && (
+          <NataruComparisonTab
+            compact
+            poskos={allPoskos ?? poskos}
+            passengerLogs={allPassengerLogs ?? passengerLogs}
+            operations={operations}
+            selectedOperationId={selectedOperationId}
+            onFocusMapPosko={
+              isExternalOfficer
+                ? undefined
+                : (lat, lng, label) => {
+                    setMapFocus({lat, lng, zoom: 15, label});
+                    setMapSheetOpen(true);
+                  }
+            }
+          />
+        )}
+
+        {/* TAB 3: NOTIFIKASI KEMACETAN & INSTRUKSI SIAGA */}
+        {activeTab === 'notifikasi' && !isExternalOfficer && (
+          <div className="space-y-4">
+            {onSendBroadcast && onDeleteBroadcast && onMarkBroadcastRead && (
+              <AdminBroadcastSection
+                compact
+                broadcasts={broadcasts}
+                readReceiptsByBroadcast={readReceiptsByBroadcast}
+                currentUserUid={userUid}
+                isAdmin={effectiveIsAdmin}
+                effectiveDutyCategory={effectiveDutyCategory}
+                onSendBroadcast={onSendBroadcast}
+                onDeleteBroadcast={onDeleteBroadcast}
+                onMarkAsRead={onMarkBroadcastRead}
+              />
+            )}
+
+            {effectiveIsAdmin && onOpenLeadershipReport && (
+              <button
+                type="button"
+                onClick={onOpenLeadershipReport}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#2B1D18] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <FileText className="w-4 h-4 text-amber-300" />
+                <span>Generate Laporan Harian Pimpinan (PDF / WhatsApp)</span>
+              </button>
+            )}
+
+            <div className="dishub-apk-card p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-[#FDF0EC] dark:bg-red-950/60 text-[#C23B26] dark:text-[#FF785E] flex items-center justify-center shrink-0">
+                    <Activity className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                      Pemantauan Lalu Lintas Banten
+                    </h2>
+                    <p className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
+                      {bantenTraffic.lastCheckedAt
+                        ? `Pembaruan pukul ${bantenTraffic.lastCheckedAt} WIB`
+                        : 'Memantau koridor strategis Banten'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={bantenTraffic.loading}
+                  onClick={onRefreshTraffic}
+                  aria-label="Periksa lalu lintas Banten sekarang"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#FBF7F4] dark:bg-[#24242C] hover:bg-[#EFE5DE] dark:hover:bg-slate-800 border border-[#E5D4C8] dark:border-slate-700 text-xs font-bold text-[#1C1917] dark:text-slate-100 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 text-[#C23B26] dark:text-[#FF785E] ${
+                      bantenTraffic.loading ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>{bantenTraffic.loading ? 'Cek...' : 'Cek Lalin'}</span>
+                </button>
+              </div>
+
+              {browserNotifPerm !== 'unsupported' && browserNotifPerm !== 'granted' && (
+                <button
+                  type="button"
+                  onClick={onRequestBrowserNotif}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#C23B26] hover:bg-[#A9311E] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Bell className="w-4 h-4" />
+                  <span>Aktifkan Notifikasi Peringatan Macet</span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 p-2.5 text-center">
+                  <div className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
+                    {macetCount}
+                  </div>
+                  <div className="text-[11px] font-semibold text-red-900 dark:text-red-200">Macet</div>
+                </div>
+                <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 p-2.5 text-center">
+                  <div className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                    {padatCount}
+                  </div>
+                  <div className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">Padat</div>
+                </div>
+                <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 p-2.5 text-center">
+                  <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {Math.max(0, bantenTraffic.corridors.length - macetCount - padatCount)}
+                  </div>
+                  <div className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">Lancar</div>
+                </div>
+              </div>
+            </div>
+
+            {bantenTraffic.error && (
+              <div className="p-3.5 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-[24px] text-xs text-amber-900 dark:text-amber-200">
+                {bantenTraffic.error}
+              </div>
+            )}
+
+            {effectiveIsAdmin && pendingUserCount > 0 && (
+              <div className="dishub-apk-card p-4 bg-amber-50/90 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-amber-950 dark:text-amber-100">
+                    {pendingUserCount} Akun Baru Menunggu Penetapan
+                  </div>
+                  <div className="text-[11px] text-amber-800 dark:text-amber-200">
+                    Tetapkan tugas petugas agar dapat mengisi absensi &amp; data.
+                  </div>
+                </div>
+                {isBootstrappedAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setUserMgmtOpen(true)}
+                    className="min-h-[44px] px-3 py-2 rounded-xl bg-amber-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                  >
+                    Tetapkan
+                  </button>
+                )}
+              </div>
+            )}
+
+            <section className="space-y-3">
+              <h3 className="text-xs font-bold text-[#7C5C50] dark:text-slate-400 px-1">
+                Koridor Strategis Provinsi Banten
+              </h3>
+
+              {bantenTraffic.corridors.length === 0 ? (
+                <div className="dishub-apk-card p-5 text-center space-y-2">
+                  <Activity className="w-7 h-7 text-stone-400 dark:text-slate-500 mx-auto" />
+                  <div className="text-xs font-semibold text-stone-700 dark:text-slate-200">
+                    {bantenTraffic.loading
+                      ? 'Mengambil kondisi arus lalu lintas Banten...'
+                      : 'Data rute lalu lintas belum dimuat'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onRefreshTraffic}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#231C19] dark:bg-sky-700 text-white text-xs font-semibold"
+                  >
+                    Muat Ulang Pantauan Lalin
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {bantenTraffic.corridors.map((c) => {
+                    const isMacet = c.level === 'Macet';
+                    const isPadat = c.level === 'Padat';
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setMapFocus({
+                            lat: c.focus.lat,
+                            lng: c.focus.lng,
+                            zoom: 12,
+                            label: c.name,
+                          });
+                          setMapSheetOpen(true);
+                        }}
+                        className="w-full text-left dishub-apk-card hover:border-[#C23B26] dark:hover:border-[#FF785E] p-4 space-y-2.5 cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div
+                              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                                isMacet
+                                  ? 'bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-400 border border-red-100 dark:border-red-800'
+                                  : isPadat
+                                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-100 dark:border-amber-800'
+                                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800'
+                              }`}
+                            >
+                              {isMacet ? (
+                                <AlertTriangle className="w-5 h-5" />
+                              ) : isPadat ? (
+                                <Activity className="w-5 h-5" />
+                              ) : (
+                                <CheckCircle2 className="w-5 h-5" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 leading-snug">
+                                {c.name}
+                              </div>
+                              <div className="text-xs text-stone-500 dark:text-slate-400">
+                                {c.regencyArea} ·{' '}
+                                <span
+                                  className={
+                                    isMacet
+                                      ? 'text-red-700 dark:text-red-400 font-bold'
+                                      : isPadat
+                                        ? 'text-amber-700 dark:text-amber-400 font-bold'
+                                        : 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                  }
+                                >
+                                  {c.level}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`text-xs font-mono font-bold tabular-nums shrink-0 ${
+                              isMacet
+                                ? 'text-red-700 dark:text-red-400'
+                                : isPadat
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            +{c.delayMinutes} mnt
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs font-mono tabular-nums pt-2 border-t border-[#EFE5DE] dark:border-slate-800 text-stone-600 dark:text-slate-400">
+                          <span>
+                            Tempuh: <strong>{formatTrafficMinutes(c.durationSeconds)}</strong>
+                          </span>
+                          <span>Normal: {formatTrafficMinutes(c.staticDurationSeconds)}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 4: PROFIL PETUGAS & PETA POSKO */}
+        {activeTab === 'profil' && (
+          <div className="space-y-4">
+            <div className="dishub-apk-card p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {profPhotoDataUrl || userBadge?.photoDataUrl ? (
+                    <img
+                      src={profPhotoDataUrl || userBadge?.photoDataUrl}
+                      alt={displayName}
+                      className="w-12 h-12 rounded-2xl object-cover border-2 border-[#C23B26]/40 shrink-0 shadow-xs"
+                    />
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="w-12 h-12 rounded-2xl dishub-coral-header text-white font-bold text-base flex items-center justify-center shrink-0 shadow-xs"
+                    >
+                      {userInitials}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">{displayName}</div>
+                    <div className="text-xs font-semibold text-[#C23B26] dark:text-[#FF785E] inline-flex items-center gap-1 mt-0.5">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{effectiveDutyCategory}</span>
+                    </div>
+                    <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
+                      {roleSubtitle} · {userEmail}
+                    </div>
+                  </div>
+                </div>
+
+                {!isExternalOfficer && (
+                  <button
+                    type="button"
+                    onClick={() => setMapSheetOpen(true)}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#231C19] dark:bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <MapPin className="w-4 h-4 text-[#FF7861]" />
+                    <span>Peta</span>
+                  </button>
+                )}
+              </div>
+
+              {isActualAdmin && (
+                <div className="pt-3 border-t border-[#EFE5DE] dark:border-slate-800 space-y-1.5">
+                  <label
+                    htmlFor="apk-preview-mode"
+                    className="block text-[11px] font-semibold text-stone-600 dark:text-slate-400"
+                  >
+                    Pratinjau Peran Petugas
+                  </label>
+                  <select
+                    id="apk-preview-mode"
+                    value={adminPreviewMode}
+                    onChange={(e) => onChangePreviewMode(e.target.value as AdminPreviewMode)}
+                    className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl text-[#1C1917] dark:text-slate-100"
+                  >
+                    <option value="auto">Admin Posko (Penuh)</option>
+                    <option value="petugas_lalin">Petugas: Pengatur Lalu Lintas</option>
+                    <option value="petugas_penumpang">Petugas: Data Penumpang</option>
+                    <option value="petugas_luar">Petugas Luar Dishub (Terbatas)</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <LocalActivityGalleryCard
+              photos={localGalleryPhotos}
+              isLoading={localGalleryLoading}
+              onDeletePhoto={onDeleteLocalPhoto}
+            />
+
+            {effectiveIsAdmin && adminSyncSection}
+
+            <form
+              onSubmit={(e) => void onSaveProfile(e)}
+              className="dishub-apk-card p-4 space-y-3.5"
+            >
+              <h2 className="text-sm font-bold text-[#1C1917] dark:text-slate-100">Biodata Petugas Dishub Banten</h2>
+
+              <ProfilePhotoCaptureBox
+                photoDataUrl={profPhotoDataUrl}
+                onChangePhoto={setProfPhotoDataUrl}
+                compact
+              />
+
+              {!(isExternalOfficer || userBadge?.employmentType === 'eksternal') && (
+                <EmployeeDirectorySelect
+                  variant="mobile"
+                  selectedName={profName}
+                  selectedNip={profNrp}
+                  onSelectEmployee={(emp) => {
+                    setProfName(emp.name);
+                    setProfNrp(emp.nip);
+                  }}
+                />
+              )}
+
+              <div className="space-y-1">
+                <label htmlFor="apk-prof-name" className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
+                  Nama Lengkap
+                </label>
+                <input
+                  id="apk-prof-name"
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.nameMax}
+                  value={profName}
+                  onChange={(e) => setProfName(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="apk-prof-duty" className="block text-xs font-semibold text-stone-700 dark:text-slate-300">
+                  Jenis Tugas
+                </label>
+                {isActualAdmin ? (
+                  <select
+                    id="apk-prof-duty"
+                    value={profDutyCategory}
+                    onChange={(e) => setProfDutyCategory(e.target.value as DutyCategory)}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
+                  >
+                    <option value="Koordinator Admin">Admin / Koordinator Posko</option>
+                    <option value="Pengatur Lalu Lintas">Petugas Pengatur Lalu Lintas</option>
+                    <option value="Pendataan Penumpang">Petugas Data Penumpang</option>
+                  </select>
+                ) : (
+                  <input
+                    id="apk-prof-duty"
+                    type="text"
+                    disabled
+                    value={userBadge?.dutyCategory || 'Menunggu Penetapan'}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-slate-300 border border-stone-200 dark:border-slate-700 rounded-xl"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="apk-prof-pangkat"
+                    className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                  >
+                    Jabatan
+                  </label>
+                  <input
+                    id="apk-prof-pangkat"
+                    type="text"
+                    maxLength={FIELD_LIMITS.pangkatMax}
+                    value={profPangkat}
+                    onChange={(e) => setProfPangkat(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="apk-prof-nrp"
+                    className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                  >
+                    NIP / No. Pegawai
+                  </label>
+                  <input
+                    id="apk-prof-nrp"
+                    type="text"
+                    maxLength={FIELD_LIMITS.nrpMax}
+                    value={profNrp}
+                    onChange={(e) => setProfNrp(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="apk-prof-kesatuan"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  Bidang Dishub Banten
+                </label>
+                <select
+                  id="apk-prof-kesatuan"
+                  value={profKesatuan}
+                  onChange={(e) => setProfKesatuan(e.target.value as Kesatuan)}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
+                >
+                  {KESATUAN_OPTIONS.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="apk-prof-phone"
+                  className="block text-xs font-semibold text-stone-700 dark:text-slate-300"
+                >
+                  Nomor Telepon / HT
+                </label>
+                <input
+                  id="apk-prof-phone"
+                  type="text"
+                  maxLength={FIELD_LIMITS.phoneMax}
+                  value={userPhone}
+                  onChange={(e) => setUserPhone(e.target.value)}
+                  placeholder="08xxxxxxxxxx"
+                  className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={profSaving}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
+              >
+                {profSaving ? 'Menyimpan...' : 'Simpan Profil Petugas'}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="w-full min-h-[48px] px-4 py-3 rounded-[24px] bg-white dark:bg-[#1E1E24] hover:bg-red-50 dark:hover:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Keluar dari Akun</span>
+            </button>
+          </div>
+        )}
+        <footer className="pt-3 pb-1 text-center text-[11px] font-medium text-[#6B574E]/90 dark:text-slate-400 tracking-wide">
+          © Copyright Diky Wirabuana
+        </footer>
+      </main>
+
+      {/* Crisp White / Night Bottom Navigation Bar Matching PoskoLalin Mockup */}
+      <nav
+        aria-label="Navigasi Utama APK"
+        className="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-[#16161B] border-t border-[#EADFD7] dark:border-slate-800 pb-safe"
+      >
+        <div className={`max-w-lg mx-auto grid ${isExternalOfficer ? 'grid-cols-4' : 'grid-cols-5'} h-[68px] items-center`}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('absensi')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+              activeTab === 'absensi'
+                ? 'text-[#C23B26] dark:text-[#FF785E]'
+                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+            }`}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
+            </svg>
+            <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">Absensi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('pengisian')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+              activeTab === 'pengisian'
+                ? 'text-[#C23B26] dark:text-[#FF785E]'
+                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+            }`}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke={activeTab === 'pengisian' ? '#FF785E' : '#C23B26'}
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+              className={activeTab === 'pengisian' ? 'opacity-100' : 'opacity-80'}
+            >
+              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            </svg>
+            <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">
+              Pengisian
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('nataru')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 px-0.5 cursor-pointer transition-colors ${
+              activeTab === 'nataru'
+                ? 'text-[#C23B26] dark:text-[#FF785E]'
+                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+            }`}
+          >
+            <BarChart3 className="w-5 h-5 shrink-0" />
+            <span className="text-[10px] font-bold tracking-tight leading-tight text-center truncate max-w-full">
+              {isExternalOfficer ? 'Rekap Data' : 'Penumpang & Tol'}
+            </span>
+          </button>
+
+          {!isExternalOfficer && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('notifikasi')}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'notifikasi'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
+            >
+              <div className="relative">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke={activeTab === 'notifikasi' ? '#FF785E' : '#C23B26'}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                  className={activeTab === 'notifikasi' ? 'opacity-100' : 'opacity-80'}
+                >
+                  <path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16zM10 21h4" />
+                </svg>
+                {notifBadgeCount > 0 && (
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#C23B26] text-white text-[9px] font-bold flex items-center justify-center">
+                    {notifBadgeCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">
+                Notifikasi
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('profil')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+              activeTab === 'profil'
+                ? 'text-[#C23B26] dark:text-[#FF785E]'
+                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+            }`}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke={activeTab === 'profil' ? '#FF785E' : '#17692F'}
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6" />
+            </svg>
+            <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">Profil</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Geotag Photo Fullscreen Preview Modal */}
+      {previewPhotoAtt && (
+        <div className="fixed inset-0 z-50 bg-slate-950/92 flex flex-col justify-between p-4 pt-safe pb-safe">
+          <div className="flex items-center justify-between text-white">
+            <div className="min-w-0 pr-3">
+              <div className="text-sm font-bold truncate">{previewPhotoAtt.officerName}</div>
+              <div className="text-xs text-stone-300 truncate">
+                {previewPhotoAtt.dutyStatus} · {previewPhotoAtt.poskoName}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreviewPhotoAtt(null)}
+              aria-label="Tutup pratinjau foto"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-white/15 flex items-center justify-center text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="flex-1 flex items-center justify-center py-4 min-h-0">
+            <img
+              src={previewPhotoAtt.resolvedPhotoUrl || previewPhotoAtt.photoDataUrl}
+              alt={`Foto geotag ${previewPhotoAtt.officerName}`}
+              referrerPolicy="no-referrer"
+              className="max-h-full max-w-full object-contain rounded-2xl border border-white/20"
+            />
+          </div>
+          {previewPhotoAtt.notes && (
+            <div className="bg-white/10 text-white text-xs rounded-2xl p-3">
+              {previewPhotoAtt.notes}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Fullscreen Mobile Posko Map Sheet */}
+      {mapSheetOpen && !isExternalOfficer && (
+        <div className="fixed inset-0 z-50 bg-white dark:bg-[#141418] flex flex-col">
+          <div className="px-4 pb-3 pt-safe border-b border-stone-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-[#16161B] shrink-0">
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                Peta Titik Posko &amp; Lalin Banten
+              </div>
+              <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
+                {poskos.length} Posko aktif · Pantauan arus real-time
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMapSheetOpen(false)}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#231C19] dark:bg-slate-800 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              Tutup Peta
+            </button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <PoskoMap
+              fullBleed
+              poskos={poskos}
+              attendances={attendances}
+              assignments={assignments}
+              poskoChats={poskoChats}
+              isAuthenticated
+              currentUserUid={userUid}
+              isAdmin={effectiveIsAdmin}
+              onSendPoskoChat={onSendPoskoChat}
+              onDeletePoskoChat={onDeletePoskoChat}
+              focusTarget={mapFocus}
+              trafficRefreshTrigger={trafficRefreshTrigger}
+              onBantenTrafficUpdate={onBantenTrafficUpdate}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Admin User Management Sheet */}
+      {userMgmtOpen && isBootstrappedAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 dark:bg-black/75 flex flex-col justify-end">
+          <div className="bg-white dark:bg-[#1E1E24] rounded-t-3xl h-[88dvh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-stone-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+              <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100">Penetapan Jenis Petugas</div>
+              <button
+                type="button"
+                onClick={() => setUserMgmtOpen(false)}
+                aria-label="Tutup manajemen pengguna"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 pb-safe">
+              <UserManagementPanel
+                users={allUsers}
+                privateInfoByUid={userPrivateInfoByUid}
+                currentUserUid={userUid}
+                isLoading={dataLoading}
+                onUpdateUserRole={onUpdateUserRole}
+                onToggleDisable={onToggleUserDisabled}
+                onResetUser={onResetUser}
+                onDeleteUser={async (u) => {
+                  setUserMgmtOpen(false);
+                  onDeleteUser?.(u);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {canViewPassengerData && (
+        <PassengerExcelReportModal
+          isOpen={isExcelModalOpen}
+          onClose={() => setIsExcelModalOpen(false)}
+          logs={passengerLogs}
+          operation={activeOperation}
+          poskos={poskos}
+        />
+      )}
+    </div>
+  );
+}

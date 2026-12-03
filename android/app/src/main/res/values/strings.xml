@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PoskoLalin Dishub Banten</string>
+    <string name="title_activity_main">PoskoLalin Dishub Banten</string>
+    <string name="package_name">id.go.bantenprov.dishub.poskolalin</string>
+    <string name="custom_url_scheme">id.go.bantenprov.dishub.poskolalin</string>
+</resources>

@@ -1,0 +1,1095 @@
+{
+  "entities": {
+    "UserBadge": {
+      "title": "UserBadge",
+      "description": "Public operational badge for a Dishub Banten officer or admin (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "nrp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "pangkat": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 50
+        },
+        "kesatuan": {
+          "type": "string",
+          "maxLength": 50,
+          "enum": [
+            "Bidang Lalu Lintas (LLAJ)",
+            "Bidang Angkutan & Terminal",
+            "Pengawasan & Pengendalian (Wasdal)",
+            "Unit Reaksi Cepat (URC)",
+            "Teknis Perlengkapan Jalan",
+            "Sekretariat / Posko Induk"
+          ]
+        },
+        "dutyCategory": {
+          "type": "string",
+          "maxLength": 40,
+          "enum": [
+            "Menunggu Penetapan",
+            "Pengatur Lalu Lintas",
+            "Pendataan Penumpang",
+            "Petugas Luar Dishub",
+            "Koordinator Admin"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 20,
+          "enum": ["petugas", "komandan"]
+        },
+        "employmentType": {
+          "type": "string",
+          "maxLength": 20,
+          "enum": ["dishub_banten", "eksternal"]
+        },
+        "externalInstitution": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "identitySubmitted": {
+          "type": "boolean"
+        },
+        "isDisabled": {
+          "type": "boolean"
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200000
+        },
+        "profileCompleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "nrp",
+        "pangkat",
+        "kesatuan",
+        "dutyCategory",
+        "role",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record for officer email and phone.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "phone", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted administrator marker document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "Operation": {
+      "title": "Operation",
+      "description": "Dishub Banten traffic security operation for a major holiday period.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "holidayType": {
+          "type": "string",
+          "maxLength": 50,
+          "enum": [
+            "Idul Fitri / Mudik",
+            "Natal & Tahun Baru",
+            "Libur Nasional",
+            "Arus Balik",
+            "Kegiatan Khusus"
+          ]
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 20,
+          "enum": ["active", "completed", "planned", "archived"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "holidayType",
+        "startDate",
+        "endDate",
+        "status",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Posko": {
+      "title": "Posko",
+      "description": "Dishub Banten Pos Pam / Posko placed by admin at any chosen coordinates with configurable geofence radius (default 100m).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 30,
+          "enum": [
+            "Pos Pam",
+            "Pos Yan",
+            "Pos Terpadu",
+            "Pos Pantau",
+            "Terminal",
+            "Bandara",
+            "Pelabuhan",
+            "Toll",
+            "Stasiun"
+          ]
+        },
+        "corridor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "radiusMeters": {
+          "type": "number"
+        },
+        "targetPersonnel": {
+          "type": "number"
+        },
+        "commanderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operationId",
+        "code",
+        "name",
+        "type",
+        "corridor",
+        "lat",
+        "lng",
+        "radiusMeters",
+        "targetPersonnel",
+        "commanderName",
+        "isActive",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PoskoAssignment": {
+      "title": "PoskoAssignment",
+      "description": "Assigned Dishub Banten traffic control officers for a specific Pos Pam / Posko.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "officerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "nip": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "officerRole": {
+          "type": "string",
+          "maxLength": 40,
+          "enum": ["Pengatur Lalu Lintas", "Pendataan Penumpang"]
+        },
+        "hubCategory": {
+          "type": "string",
+          "maxLength": 30,
+          "enum": ["Jalur Lalu Lintas", "Stasiun", "Terminal", "Pelabuhan", "Bandara", "Toll"]
+        },
+        "shift": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 50
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operationId",
+        "poskoId",
+        "poskoName",
+        "officerName",
+        "nip",
+        "officerRole",
+        "hubCategory",
+        "shift",
+        "isActive",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PassengerLog": {
+      "title": "PassengerLog",
+      "description": "Daily passenger count entry for Stasiun, Terminal, Pelabuhan, and Bandara submitted exclusively by Petugas Pengambil Data.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "hubType": {
+          "type": "string",
+          "maxLength": 20,
+          "enum": ["Stasiun", "Terminal", "Pelabuhan", "Bandara", "Toll"]
+        },
+        "hubName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "logDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "shift": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 50
+        },
+        "arrivals": {
+          "type": "number"
+        },
+        "departures": {
+          "type": "number"
+        },
+        "totalPassengers": {
+          "type": "number"
+        },
+        "vehicleCount": {
+          "type": "number"
+        },
+        "vehiclesIn": {
+          "type": "number"
+        },
+        "vehiclesOut": {
+          "type": "number"
+        },
+        "asdpRoda2": {
+          "type": "number"
+        },
+        "asdpRoda4": {
+          "type": "number"
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "sheetSynced": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operationId",
+        "poskoId",
+        "poskoName",
+        "hubType",
+        "hubName",
+        "logDate",
+        "shift",
+        "arrivals",
+        "departures",
+        "totalPassengers",
+        "vehicleCount",
+        "reporterName",
+        "recordedByUid",
+        "isPublished",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Real-time Dishub Banten officer attendance record with camera geotag photo and 100m radius verification.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "officerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "nrp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "pangkat": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 50
+        },
+        "kesatuan": {
+          "type": "string",
+          "maxLength": 50,
+          "enum": [
+            "Bidang Lalu Lintas (LLAJ)",
+            "Bidang Angkutan & Terminal",
+            "Pengawasan & Pengendalian (Wasdal)",
+            "Unit Reaksi Cepat (URC)",
+            "Teknis Perlengkapan Jalan",
+            "Sekretariat / Posko Induk"
+          ]
+        },
+        "shift": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 50
+        },
+        "dutyStatus": {
+          "type": "string",
+          "maxLength": 30,
+          "enum": [
+            "Hadir",
+            "Patroli Jalur",
+            "Pengaturan Lalin",
+            "Istirahat",
+            "Izin",
+            "Selesai Tugas"
+          ]
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "accuracyMeters": {
+          "type": "number"
+        },
+        "coordSource": {
+          "type": "string",
+          "maxLength": 20,
+          "enum": ["gps_camera", "gps", "manual_map"]
+        },
+        "distanceFromPoskoMeters": {
+          "type": "number"
+        },
+        "geofenceValid": {
+          "type": "boolean"
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250000
+        },
+        "driveFileUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "capturedAtIso": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "checkInDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["Disetujui", "Ditolak"]
+        },
+        "verificationNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "sheetSynced": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operationId",
+        "poskoId",
+        "poskoName",
+        "userId",
+        "recordedByUid",
+        "officerName",
+        "nrp",
+        "pangkat",
+        "kesatuan",
+        "shift",
+        "dutyStatus",
+        "lat",
+        "lng",
+        "accuracyMeters",
+        "coordSource",
+        "distanceFromPoskoMeters",
+        "geofenceValid",
+        "photoDataUrl",
+        "capturedAtIso",
+        "notes",
+        "checkInDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShiftScheduleConfig": {
+      "title": "ShiftScheduleConfig",
+      "description": "Global 2-shift schedule hours editable by Admin and synced in real time across Web and APK.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shift1Name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30
+        },
+        "shift1Start": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "shift1End": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "shift2Name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30
+        },
+        "shift2Start": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "shift2End": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "shift1Name",
+        "shift1Start",
+        "shift1End",
+        "shift2Name",
+        "shift2Start",
+        "shift2End",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "IntegrationConfig": {
+      "title": "IntegrationConfig",
+      "description": "Central Admin Google Drive and Google Sheets sync configuration for auto-routing officer photos and submissions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bridgeWebhookUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "driveFolderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "spreadsheetUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "autoSendPhotosToDrive": {
+          "type": "boolean"
+        },
+        "autoSendDataToSheet": {
+          "type": "boolean"
+        },
+        "stripPhotoFromFirestoreWhenUploaded": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "bridgeWebhookUrl",
+        "driveFolderName",
+        "spreadsheetId",
+        "spreadsheetTitle",
+        "spreadsheetUrl",
+        "autoSendPhotosToDrive",
+        "autoSendDataToSheet",
+        "stripPhotoFromFirestoreWhenUploaded",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "AdminBroadcast": {
+      "title": "AdminBroadcast",
+      "description": "Emergency instructions and announcements broadcast by Admin to Dishub Banten officers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Siaga", "Penting", "Info"]
+        },
+        "targetAudience": {
+          "type": "string",
+          "enum": ["Semua Petugas", "Pengatur Lalu Lintas", "Pendataan Penumpang"]
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "message", "priority", "targetAudience", "senderName", "senderUid", "createdAt"]
+    },
+    "BroadcastReadReceipt": {
+      "title": "BroadcastReadReceipt",
+      "description": "Officer acknowledgement receipt for an AdminBroadcast.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "broadcastId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "officerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "officerName", "readAt"]
+    },
+    "PoskoChatMessage": {
+      "title": "PoskoChatMessage",
+      "description": "Real-time templated traffic situation chat report tied to a specific Pos Pam / Posko location marker.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "poskoName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "condition": {
+          "type": "string",
+          "maxLength": 30,
+          "enum": [
+            "Lancar",
+            "Ramai Lancar",
+            "Padat",
+            "Macet",
+            "Rekayasa Lalin",
+            "Kejadian Darurat"
+          ]
+        },
+        "templateLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "senderRoleLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operationId",
+        "poskoId",
+        "poskoCode",
+        "poskoName",
+        "condition",
+        "templateLabel",
+        "message",
+        "senderUid",
+        "senderName",
+        "senderRoleLabel",
+        "isActive",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserBadge"
+      },
+      "description": "Operational badge profiles for signed-in Dishub Banten personnel."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrivateInfo"
+      },
+      "description": "Isolated PII (email, phone) strictly accessible by owner or admin."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminMarker"
+      },
+      "description": "Trusted Dishub Banten Posko administrator markers."
+    },
+    "/operations/{operationId}": {
+      "schema": {
+        "$ref": "#/entities/Operation"
+      },
+      "description": "Major holiday traffic security operations."
+    },
+    "/poskos/{poskoId}": {
+      "schema": {
+        "$ref": "#/entities/Posko"
+      },
+      "description": "Dishub Banten Pos Pam / command posts placed anywhere on traffic corridors."
+    },
+    "/poskoAssignments/{assignmentId}": {
+      "schema": {
+        "$ref": "#/entities/PoskoAssignment"
+      },
+      "description": "Assigned officers per Pos Pam (Pengatur Lalu Lintas or Pendataan Penumpang)."
+    },
+    "/passengerLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/PassengerLog"
+      },
+      "description": "Daily passenger counts across Stasiun, Terminal, Pelabuhan, and Bandara."
+    },
+    "/attendances/{attendanceId}": {
+      "schema": {
+        "$ref": "#/entities/Attendance"
+      },
+      "description": "Real-time officer camera geotag attendance and 100m radius verification records."
+    },
+    "/shiftConfigs/{configId}": {
+      "schema": {
+        "$ref": "#/entities/ShiftScheduleConfig"
+      },
+      "description": "Real-time Admin-configured 2-shift operational schedule hours (default 09:00-21:00 and 21:00-09:00)."
+    },
+    "/integrationConfigs/{configId}": {
+      "schema": {
+        "$ref": "#/entities/IntegrationConfig"
+      },
+      "description": "Admin-managed central Google Drive & Google Sheets auto-sync endpoint configuration."
+    },
+    "/adminBroadcasts/{broadcastId}": {
+      "schema": {
+        "$ref": "#/entities/AdminBroadcast"
+      },
+      "description": "Siaga instructions and alerts broadcast by Admin to officers."
+    },
+    "/adminBroadcasts/{broadcastId}/reads/{userId}": {
+      "schema": {
+        "$ref": "#/entities/BroadcastReadReceipt"
+      },
+      "description": "Officer read-receipt acknowledgements for Admin broadcasts."
+    },
+    "/poskoChats/{chatId}": {
+      "schema": {
+        "$ref": "#/entities/PoskoChatMessage"
+      },
+      "description": "Per-Posko real-time templated traffic situation reports shown inside Posko location marker popups."
+    }
+  }
+}

@@ -1,0 +1,737 @@
+import React, {useEffect, useState} from 'react';
+import {Bus, Plane, Route, ShieldAlert, Ship, Train, X} from 'lucide-react';
+import {
+  BANTEN_HUB_PRESETS,
+  PASSENGER_HUB_TYPES,
+  SHIFT_OPTIONS,
+  type PassengerHubType,
+  type PassengerLog,
+  type Posko,
+  type ShiftKerja,
+} from '../types/posko';
+import {
+  FIELD_LIMITS,
+  generateSafeId,
+  getCurrentShiftDefault,
+  getTodayDateString,
+  sanitizeText,
+  validatePassengerLogPayload,
+} from '../lib/validation';
+
+export interface PassengerLogFormPayload {
+  id: string;
+  operationId: string;
+  poskoId: string;
+  poskoName: string;
+  hubType: PassengerHubType;
+  hubName: string;
+  logDate: string;
+  shift: ShiftKerja;
+  arrivals: number;
+  departures: number;
+  totalPassengers: number;
+  vehicleCount: number;
+  vehiclesIn?: number;
+  vehiclesOut?: number;
+  asdpRoda2?: number;
+  asdpRoda4?: number;
+  reporterName: string;
+  isPublished: boolean;
+  notes: string;
+}
+
+interface PassengerModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  activeOperationId: string;
+  defaultReporterName: string;
+  registeredLocations?: Posko[];
+  shiftOptions?: string[];
+  defaultShift?: string;
+  editingLog?: PassengerLog | null;
+  onSave: (payload: PassengerLogFormPayload, isEdit: boolean) => Promise<void>;
+}
+
+function HubIcon({type}: {type: PassengerHubType}) {
+  switch (type) {
+    case 'Stasiun':
+      return <Train className="w-4 h-4 shrink-0" />;
+    case 'Terminal':
+      return <Bus className="w-4 h-4 shrink-0" />;
+    case 'Pelabuhan':
+      return <Ship className="w-4 h-4 shrink-0" />;
+    case 'Bandara':
+      return <Plane className="w-4 h-4 shrink-0" />;
+    case 'Toll':
+      return <Route className="w-4 h-4 shrink-0" />;
+  }
+}
+
+export function PassengerModal({
+  isOpen,
+  onClose,
+  activeOperationId,
+  defaultReporterName,
+  registeredLocations = [],
+  shiftOptions = SHIFT_OPTIONS,
+  defaultShift,
+  editingLog,
+  onSave,
+}: PassengerModalProps) {
+  const [hubType, setHubType] = useState<PassengerHubType>('Terminal');
+  const [hubName, setHubName] = useState('');
+  const [linkedPoskoId, setLinkedPoskoId] = useState('simpul-mandiri');
+  const [linkedPoskoName, setLinkedPoskoName] = useState('Pendataan Simpul Mandiri');
+  const [logDate, setLogDate] = useState(getTodayDateString());
+  const [shift, setShift] = useState<ShiftKerja>(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
+  const [arrivals, setArrivals] = useState<number>(0);
+  const [departures, setDepartures] = useState<number>(0);
+  const [vehiclesIn, setVehiclesIn] = useState<number>(0);
+  const [vehiclesOut, setVehiclesOut] = useState<number>(0);
+  const [asdpRoda2, setAsdpRoda2] = useState<number>(0);
+  const [asdpRoda4, setAsdpRoda4] = useState<number>(0);
+  const [reporterName, setReporterName] = useState(defaultReporterName);
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    if (editingLog) {
+      setHubType(editingLog.hubType);
+      setHubName(editingLog.hubName);
+      setLinkedPoskoId(editingLog.poskoId || 'simpul-mandiri');
+      setLinkedPoskoName(editingLog.poskoName || 'Pendataan Simpul Mandiri');
+      setLogDate(editingLog.logDate);
+      setShift(editingLog.shift);
+      setArrivals(editingLog.arrivals);
+      setDepartures(editingLog.departures);
+
+      const hasExplicitVeh =
+        editingLog.vehiclesIn !== undefined || editingLog.vehiclesOut !== undefined;
+      setVehiclesIn(hasExplicitVeh ? (editingLog.vehiclesIn ?? 0) : editingLog.vehicleCount);
+      setVehiclesOut(hasExplicitVeh ? (editingLog.vehiclesOut ?? 0) : 0);
+
+      const hasExplicitAsdp =
+        editingLog.asdpRoda2 !== undefined || editingLog.asdpRoda4 !== undefined;
+      setAsdpRoda2(editingLog.asdpRoda2 ?? 0);
+      setAsdpRoda4(hasExplicitAsdp ? (editingLog.asdpRoda4 ?? 0) : editingLog.vehicleCount);
+
+      setReporterName(editingLog.reporterName);
+      setNotes(editingLog.notes);
+    } else {
+      setHubType('Terminal');
+      setHubName('');
+      setLinkedPoskoId('simpul-mandiri');
+      setLinkedPoskoName('Pendataan Simpul Mandiri');
+      setLogDate(getTodayDateString());
+      setShift(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
+      setArrivals(0);
+      setDepartures(0);
+      setVehiclesIn(0);
+      setVehiclesOut(0);
+      setAsdpRoda2(0);
+      setAsdpRoda4(0);
+      setReporterName(defaultReporterName || '');
+      setNotes('');
+    }
+    // Initialize form fields only when modal opens or editing item changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, editingLog?.id]);
+
+  if (!isOpen) return null;
+
+  const safeArrivals = Math.max(0, Math.round(Number(arrivals) || 0));
+  const safeDepartures = Math.max(0, Math.round(Number(departures) || 0));
+  const safeVehIn = Math.max(0, Math.round(Number(vehiclesIn) || 0));
+  const safeVehOut = Math.max(0, Math.round(Number(vehiclesOut) || 0));
+  const safeRoda2 = Math.max(0, Math.round(Number(asdpRoda2) || 0));
+  const safeRoda4 = Math.max(0, Math.round(Number(asdpRoda4) || 0));
+
+  const totalPassengers = safeArrivals + safeDepartures;
+  const computedVehicleCount =
+    hubType === 'Toll'
+      ? totalPassengers
+      : hubType === 'Pelabuhan'
+        ? safeRoda2 + safeRoda4
+        : safeVehIn + safeVehOut;
+
+  const matchingAdminLocations = registeredLocations.filter((loc) => loc.type === hubType);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOperationId && !editingLog?.operationId) {
+      setError('Belum ada kegiatan operasi yang aktif.');
+      return;
+    }
+
+    const cleanHubName = sanitizeText(hubName, FIELD_LIMITS.nameMax);
+    const matchedLocation = matchingAdminLocations.find(
+      (loc) => loc.name.trim().toLowerCase() === cleanHubName.toLowerCase()
+    );
+
+    const payload: PassengerLogFormPayload = {
+      id: editingLog ? editingLog.id : generateSafeId('pax'),
+      operationId: activeOperationId || editingLog?.operationId || '',
+      poskoId: matchedLocation?.id || linkedPoskoId || 'simpul-mandiri',
+      poskoName: matchedLocation?.name || linkedPoskoName || 'Pendataan Simpul Mandiri',
+      hubType,
+      hubName: cleanHubName,
+      logDate,
+      shift,
+      arrivals: safeArrivals,
+      departures: safeDepartures,
+      totalPassengers,
+      vehicleCount: computedVehicleCount,
+      vehiclesIn: hubType === 'Terminal' || hubType === 'Stasiun' || hubType === 'Bandara' ? safeVehIn : 0,
+      vehiclesOut: hubType === 'Terminal' || hubType === 'Stasiun' || hubType === 'Bandara' ? safeVehOut : 0,
+      asdpRoda2: hubType === 'Pelabuhan' ? safeRoda2 : 0,
+      asdpRoda4: hubType === 'Pelabuhan' ? safeRoda4 : 0,
+      reporterName: sanitizeText(reporterName, FIELD_LIMITS.nameMax),
+      isPublished: true,
+      notes: sanitizeText(notes, FIELD_LIMITS.notesMax),
+    };
+
+    const validationError = validatePassengerLogPayload(payload);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await onSave(payload, Boolean(editingLog));
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan data penumpang.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const presets = BANTEN_HUB_PRESETS[hubType] || [];
+  const inputCls =
+    'w-full px-3 py-2.5 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600';
+  const numInputCls =
+    'w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600';
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/55 dark:bg-black/70 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white dark:bg-[#1E1E24] border-0 sm:border sm:border-slate-200 dark:sm:border-slate-700/80 rounded-none sm:rounded-2xl w-full max-w-xl h-[100dvh] sm:h-auto sm:max-h-[90vh] shadow-xl flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-4 sm:px-6 pb-3.5 pt-safe sm:py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1E1E24] shrink-0">
+          <div className="min-w-0 pr-2">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
+              {editingLog ? 'Perbarui Data Penumpang' : 'Pengisian Data Penumpang'}
+            </h2>
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+              Format input sesuai standar rekap resmi Dishub Provinsi Banten (per Shift).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup formulir penumpang"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+            {error && (
+              <div className="p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/70 rounded-lg text-sm text-red-800 dark:text-red-200 flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {/* Hub Type Selector */}
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Jenis Simpul / Lokasi
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {PASSENGER_HUB_TYPES.map((t) => {
+                  const active = hubType === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        setHubType(t);
+                        setLinkedPoskoId('simpul-mandiri');
+                        setLinkedPoskoName('Pendataan Simpul Mandiri');
+                      }}
+                      className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#1C1917] dark:bg-sky-600 text-white border-[#1C1917] dark:border-sky-500'
+                          : 'bg-white dark:bg-[#24242C] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <HubIcon type={t} />
+                      <span>{t}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pax-hub-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Nama Lokasi {hubType}
+              </label>
+              <input
+                id="pax-hub-name"
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.nameMax}
+                value={hubName}
+                onChange={(e) => {
+                  setHubName(e.target.value);
+                  setLinkedPoskoId('simpul-mandiri');
+                  setLinkedPoskoName('Pendataan Simpul Mandiri');
+                }}
+                placeholder={`Contoh: ${matchingAdminLocations[0]?.name || presets[0] || `${hubType} Utama Banten`}`}
+                className={inputCls}
+              />
+              {matchingAdminLocations.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {matchingAdminLocations.map((loc) => (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      onClick={() => {
+                        setHubName(loc.name);
+                        setLinkedPoskoId(loc.id);
+                        setLinkedPoskoName(loc.name);
+                      }}
+                      className="px-2 py-1 text-[11px] font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 rounded border border-sky-200 dark:border-sky-800 cursor-pointer"
+                    >
+                      {loc.code} · {loc.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {presets.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {presets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setHubName(preset);
+                        setLinkedPoskoId('simpul-mandiri');
+                        setLinkedPoskoName('Pendataan Simpul Mandiri');
+                      }}
+                      className="px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pax-reporter" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Nama Petugas Pengambil Data
+              </label>
+              <input
+                id="pax-reporter"
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.nameMax}
+                value={reporterName}
+                onChange={(e) => setReporterName(e.target.value)}
+                placeholder="Nama petugas pendataan"
+                className={inputCls}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <label htmlFor="pax-date" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Tanggal Laporan
+                </label>
+                <input
+                  id="pax-date"
+                  type="date"
+                  required
+                  value={logDate}
+                  onChange={(e) => setLogDate(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2.5 text-sm font-mono bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="pax-shift" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Shift Tugas
+                </label>
+                <select
+                  id="pax-shift"
+                  value={shift}
+                  onChange={(e) => setShift(e.target.value as ShiftKerja)}
+                  className="w-full min-h-[44px] px-3 py-2.5 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl"
+                >
+                  {shiftOptions.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Hub-Specific Official Format Inputs */}
+            {(hubType === 'Terminal' || hubType === 'Bandara') && (
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    1. Kolom Kendaraan ({hubType === 'Bandara' ? 'Pesawat' : 'Bus'})
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="pax-veh-in" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        {hubType === 'Bandara' ? 'Pesawat Datang' : 'Bus Datang'}
+                      </label>
+                      <input
+                        id="pax-veh-in"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.vehicleMax}
+                        required
+                        value={vehiclesIn}
+                        onChange={(e) => setVehiclesIn(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="pax-veh-out" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        {hubType === 'Bandara' ? 'Pesawat Berangkat' : 'Bus Berangkat'}
+                      </label>
+                      <input
+                        id="pax-veh-out"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.vehicleMax}
+                        required
+                        value={vehiclesOut}
+                        onChange={(e) => setVehiclesOut(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    2. Kolom Penumpang
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="pax-arrivals" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Penumpang Turun
+                      </label>
+                      <input
+                        id="pax-arrivals"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.passengerMax}
+                        required
+                        value={arrivals}
+                        onChange={(e) => setArrivals(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="pax-departures" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Penumpang Naik
+                      </label>
+                      <input
+                        id="pax-departures"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.passengerMax}
+                        required
+                        value={departures}
+                        onChange={(e) => setDepartures(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {hubType === 'Stasiun' && (
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    1. Jumlah Kereta
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="pax-veh-in" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Kereta Datang
+                      </label>
+                      <input
+                        id="pax-veh-in"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.vehicleMax}
+                        required
+                        value={vehiclesIn}
+                        onChange={(e) => setVehiclesIn(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="pax-veh-out" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Kereta Berangkat
+                      </label>
+                      <input
+                        id="pax-veh-out"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.vehicleMax}
+                        required
+                        value={vehiclesOut}
+                        onChange={(e) => setVehiclesOut(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    2. Jumlah Penumpang
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="pax-departures" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Penumpang Naik
+                      </label>
+                      <input
+                        id="pax-departures"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.passengerMax}
+                        required
+                        value={departures}
+                        onChange={(e) => setDepartures(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="pax-arrivals" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Penumpang Turun
+                      </label>
+                      <input
+                        id="pax-arrivals"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.passengerMax}
+                        required
+                        value={arrivals}
+                        onChange={(e) => setArrivals(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {hubType === 'Toll' && (
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Arus Lalu Lintas Kendaraan Jalan Tol ({shift})
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="pax-arrivals" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Kendaraan Keluar
+                    </label>
+                    <input
+                      id="pax-arrivals"
+                      type="number"
+                      min={0}
+                      max={FIELD_LIMITS.passengerMax}
+                      required
+                      value={arrivals}
+                      onChange={(e) => setArrivals(Number(e.target.value))}
+                      className={numInputCls}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="pax-departures" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Kendaraan Masuk
+                    </label>
+                    <input
+                      id="pax-departures"
+                      type="number"
+                      min={0}
+                      max={FIELD_LIMITS.passengerMax}
+                      required
+                      value={departures}
+                      onChange={(e) => setDepartures(Number(e.target.value))}
+                      className={numInputCls}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {hubType === 'Pelabuhan' && (
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    1. Pejalan Kaki dan Dalam Kendaraan (ASDP)
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="pax-arrivals" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Pejalan Kaki
+                      </label>
+                      <input
+                        id="pax-arrivals"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.passengerMax}
+                        required
+                        value={arrivals}
+                        onChange={(e) => setArrivals(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="pax-departures" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Penumpang Dalam Kendaraan
+                      </label>
+                      <input
+                        id="pax-departures"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.passengerMax}
+                        required
+                        value={departures}
+                        onChange={(e) => setDepartures(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                    2. Kendaraan Penyeberangan (Roda 2 & Roda &gt;= 4)
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="pax-asdp-r2" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Kendaraan Roda - 2
+                      </label>
+                      <input
+                        id="pax-asdp-r2"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.vehicleMax}
+                        required
+                        value={asdpRoda2}
+                        onChange={(e) => setAsdpRoda2(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="pax-asdp-r4" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Kendaraan Roda &gt;= 4
+                      </label>
+                      <input
+                        id="pax-asdp-r4"
+                        type="number"
+                        min={0}
+                        max={FIELD_LIMITS.vehicleMax}
+                        required
+                        value={asdpRoda4}
+                        onChange={(e) => setAsdpRoda4(Number(e.target.value))}
+                        className={numInputCls}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Totals Summary Box */}
+            <div className="bg-slate-50 dark:bg-[#16161B] border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                  {hubType === 'Toll'
+                    ? 'Jumlah Kendaraan Shift Ini'
+                    : hubType === 'Pelabuhan'
+                      ? 'Total Penumpang ASDP'
+                      : 'Total Penumpang (Naik + Turun)'}
+                </span>
+                <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {totalPassengers.toLocaleString('id-ID')}{' '}
+                  {hubType === 'Toll' ? 'kendaraan' : 'jiwa'}
+                </span>
+              </div>
+              {hubType !== 'Toll' && (
+                <div className="sm:text-right">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                    {hubType === 'Pelabuhan'
+                      ? 'Total Kendaraan (R2 + R>=4)'
+                      : hubType === 'Stasiun'
+                        ? 'Total Kereta (Datang + Berangkat)'
+                        : hubType === 'Bandara'
+                          ? 'Total Pesawat (Datang + Berangkat)'
+                          : 'Total Bus (Datang + Berangkat)'}
+                  </span>
+                  <span className="text-lg font-bold font-mono tabular-nums text-sky-700 dark:text-sky-400">
+                    {computedVehicleCount.toLocaleString('id-ID')} unit
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="pax-notes" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Keterangan Tambahan (Opsional)
+              </label>
+              <textarea
+                id="pax-notes"
+                rows={2}
+                maxLength={FIELD_LIMITS.notesMax}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Contoh: Arus keberangkatan penumpang padat namun terkendali."
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
+              />
+            </div>
+          </div>
+
+          <div className="px-4 sm:px-6 pt-3 pb-safe sm:py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1E1E24] flex items-center justify-end gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="flex-1 sm:flex-initial min-h-[44px] px-5 py-2 text-sm font-semibold text-white bg-[#E55039] hover:bg-[#D1412A] disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isSubmitting ? 'Menyimpan...' : 'Simpan Data Penumpang'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

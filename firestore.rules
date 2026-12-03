@@ -1,0 +1,932 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Hardened Primitive Helpers
+    // ---------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped admin check using verified auth token only (safe inside allow list)
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kadwirabuana@gmail.com';
+    }
+
+    // Full admin check for single-document ops (may read /admins/{uid})
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Check if user is designated as Petugas Pengambil Data Penumpang or Petugas Luar Dishub
+    function isPassengerDataOfficer() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.dutyCategory in [
+          'Pendataan Penumpang',
+          'Petugas Luar Dishub'
+        ];
+    }
+
+    // Active (non-disabled) user check for operational writes
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || !('isDisabled' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isDisabled != true
+        )
+      );
+    }
+
+    function isValidKesatuan(val) {
+      return val is string && val.size() >= 2 && val.size() <= 50 && val in [
+        'Bidang Lalu Lintas (LLAJ)',
+        'Bidang Angkutan & Terminal',
+        'Pengawasan & Pengendalian (Wasdal)',
+        'Unit Reaksi Cepat (URC)',
+        'Teknis Perlengkapan Jalan',
+        'Sekretariat / Posko Induk'
+      ];
+    }
+
+    function isValidDutyCategory(val) {
+      return val is string && val.size() >= 5 && val.size() <= 40 && val in [
+        'Menunggu Penetapan',
+        'Pengatur Lalu Lintas',
+        'Pendataan Penumpang',
+        'Petugas Luar Dishub',
+        'Koordinator Admin'
+      ];
+    }
+
+    function isValidOfficerRole(val) {
+      return val is string && val.size() >= 5 && val.size() <= 40 && val in [
+        'Pengatur Lalu Lintas',
+        'Pendataan Penumpang'
+      ];
+    }
+
+    function isValidHubCategory(val) {
+      return val is string && val.size() >= 4 && val.size() <= 30 && val in [
+        'Jalur Lalu Lintas',
+        'Stasiun',
+        'Terminal',
+        'Pelabuhan',
+        'Bandara',
+        'Toll'
+      ];
+    }
+
+    function isValidPassengerHubType(val) {
+      return val is string && val.size() >= 4 && val.size() <= 20 && val in [
+        'Stasiun',
+        'Terminal',
+        'Pelabuhan',
+        'Bandara',
+        'Toll'
+      ];
+    }
+
+    function isValidShift(val) {
+      return val is string && val.size() >= 5 && val.size() <= 50;
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^[0-2][0-9]:[0-5][0-9]$');
+    }
+
+    function isValidDutyStatus(val) {
+      return val is string && val.size() >= 4 && val.size() <= 30 && val in [
+        'Hadir',
+        'Patroli Jalur',
+        'Pengaturan Lalin',
+        'Istirahat',
+        'Izin',
+        'Selesai Tugas'
+      ];
+    }
+
+    function isValidLatLng(lat, lng) {
+      return (lat is int || lat is float) && lat >= -90 && lat <= 90
+        && (lng is int || lng is float) && lng >= -180 && lng <= 180;
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidUserBadge(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'nrp', 'pangkat', 'kesatuan', 'dutyCategory', 'role', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'nrp', 'pangkat', 'kesatuan', 'dutyCategory', 'role',
+          'employmentType', 'externalInstitution', 'identitySubmitted',
+          'isDisabled', 'photoDataUrl', 'profileCompleted', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.nrp is string && data.nrp.size() <= 40
+        && data.pangkat is string && data.pangkat.size() <= 50
+        && isValidKesatuan(data.kesatuan)
+        && isValidDutyCategory(data.dutyCategory)
+        && data.role is string && data.role in ['petugas', 'komandan']
+        && (!('employmentType' in data) || (data.employmentType is string && data.employmentType in ['dishub_banten', 'eksternal']))
+        && (!('externalInstitution' in data) || (data.externalInstitution is string && data.externalInstitution.size() <= 100))
+        && (!('identitySubmitted' in data) || data.identitySubmitted is bool)
+        && (!('isDisabled' in data) || data.isDisabled is bool)
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 200000))
+        && (!('profileCompleted' in data) || data.profileCompleted is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 30
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOperation(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'holidayType', 'startDate', 'endDate', 'status', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'holidayType', 'startDate', 'endDate', 'status', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 120
+        && data.holidayType is string && data.holidayType.size() <= 50
+        && data.holidayType in ['Idul Fitri / Mudik', 'Natal & Tahun Baru', 'Libur Nasional', 'Arus Balik', 'Kegiatan Khusus']
+        && data.startDate is string && data.startDate.size() >= 10 && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() >= 10 && data.endDate.size() <= 20
+        && data.status is string && data.status in ['active', 'completed', 'planned', 'archived']
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPosko(data) {
+      return data.keys().hasAll([
+          'id', 'operationId', 'code', 'name', 'type', 'corridor', 'lat', 'lng',
+          'radiusMeters', 'targetPersonnel', 'commanderName', 'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operationId', 'code', 'name', 'type', 'corridor', 'lat', 'lng',
+          'radiusMeters', 'targetPersonnel', 'commanderName', 'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.operationId)
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 100
+        && data.type is string && data.type in [
+          'Pos Pam', 'Pos Yan', 'Pos Terpadu', 'Pos Pantau',
+          'Terminal', 'Bandara', 'Pelabuhan', 'Toll', 'Stasiun'
+        ]
+        && data.corridor is string && data.corridor.size() >= 2 && data.corridor.size() <= 120
+        && isValidLatLng(data.lat, data.lng)
+        && (data.radiusMeters is int || data.radiusMeters is float) && data.radiusMeters >= 10 && data.radiusMeters <= 10000
+        && (data.targetPersonnel is int || data.targetPersonnel is float) && data.targetPersonnel >= 1 && data.targetPersonnel <= 500
+        && data.commanderName is string && data.commanderName.size() >= 2 && data.commanderName.size() <= 100
+        && data.isActive is bool
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPoskoAssignment(data) {
+      return data.keys().hasAll([
+          'id', 'operationId', 'poskoId', 'poskoName', 'officerName', 'nip',
+          'officerRole', 'hubCategory', 'shift', 'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operationId', 'poskoId', 'poskoName', 'officerName', 'nip',
+          'officerRole', 'hubCategory', 'shift', 'isActive', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.operationId)
+        && isValidId(data.poskoId)
+        && data.poskoName is string && data.poskoName.size() >= 2 && data.poskoName.size() <= 100
+        && data.officerName is string && data.officerName.size() >= 2 && data.officerName.size() <= 100
+        && data.nip is string && data.nip.size() <= 40
+        && isValidOfficerRole(data.officerRole)
+        && isValidHubCategory(data.hubCategory)
+        && isValidShift(data.shift)
+        && data.isActive is bool
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPassengerLog(data) {
+      return data.keys().hasAll([
+          'id', 'operationId', 'poskoId', 'poskoName', 'hubType', 'hubName',
+          'logDate', 'shift', 'arrivals', 'departures', 'totalPassengers',
+          'vehicleCount', 'reporterName', 'recordedByUid', 'isPublished',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operationId', 'poskoId', 'poskoName', 'hubType', 'hubName',
+          'logDate', 'shift', 'arrivals', 'departures', 'totalPassengers',
+          'vehicleCount', 'vehiclesIn', 'vehiclesOut', 'asdpRoda2', 'asdpRoda4',
+          'reporterName', 'recordedByUid', 'isPublished',
+          'notes', 'sheetSynced', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.operationId)
+        && isValidId(data.poskoId)
+        && data.poskoName is string && data.poskoName.size() >= 2 && data.poskoName.size() <= 100
+        && isValidPassengerHubType(data.hubType)
+        && data.hubName is string && data.hubName.size() >= 2 && data.hubName.size() <= 100
+        && data.logDate is string && data.logDate.size() >= 10 && data.logDate.size() <= 20
+        && isValidShift(data.shift)
+        && (data.arrivals is int || data.arrivals is float) && data.arrivals >= 0 && data.arrivals <= 1000000
+        && (data.departures is int || data.departures is float) && data.departures >= 0 && data.departures <= 1000000
+        && (data.totalPassengers is int || data.totalPassengers is float) && data.totalPassengers >= 0 && data.totalPassengers <= 2000000
+        && (data.vehicleCount is int || data.vehicleCount is float) && data.vehicleCount >= 0 && data.vehicleCount <= 500000
+        && (!('vehiclesIn' in data) || ((data.vehiclesIn is int || data.vehiclesIn is float) && data.vehiclesIn >= 0 && data.vehiclesIn <= 500000))
+        && (!('vehiclesOut' in data) || ((data.vehiclesOut is int || data.vehiclesOut is float) && data.vehiclesOut >= 0 && data.vehiclesOut <= 500000))
+        && (!('asdpRoda2' in data) || ((data.asdpRoda2 is int || data.asdpRoda2 is float) && data.asdpRoda2 >= 0 && data.asdpRoda2 <= 500000))
+        && (!('asdpRoda4' in data) || ((data.asdpRoda4 is int || data.asdpRoda4 is float) && data.asdpRoda4 >= 0 && data.asdpRoda4 <= 500000))
+        && data.reporterName is string && data.reporterName.size() >= 2 && data.reporterName.size() <= 100
+        && isValidId(data.recordedByUid)
+        && data.isPublished is bool
+        && data.notes is string && data.notes.size() <= 280
+        && (!('sheetSynced' in data) || data.sheetSynced is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll([
+          'id', 'operationId', 'poskoId', 'poskoName', 'userId', 'recordedByUid',
+          'officerName', 'nrp', 'pangkat', 'kesatuan', 'shift', 'dutyStatus',
+          'lat', 'lng', 'accuracyMeters', 'coordSource', 'distanceFromPoskoMeters',
+          'geofenceValid', 'photoDataUrl', 'capturedAtIso',
+          'notes', 'checkInDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operationId', 'poskoId', 'poskoName', 'userId', 'recordedByUid',
+          'officerName', 'nrp', 'pangkat', 'kesatuan', 'shift', 'dutyStatus',
+          'lat', 'lng', 'accuracyMeters', 'coordSource', 'distanceFromPoskoMeters',
+          'geofenceValid', 'photoDataUrl', 'driveFileUrl', 'capturedAtIso',
+          'notes', 'checkInDate', 'verificationStatus', 'verificationNote', 'sheetSynced',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.operationId)
+        && isValidId(data.poskoId)
+        && data.poskoName is string && data.poskoName.size() >= 2 && data.poskoName.size() <= 100
+        && isValidId(data.userId)
+        && isValidId(data.recordedByUid)
+        && data.officerName is string && data.officerName.size() >= 2 && data.officerName.size() <= 100
+        && data.nrp is string && data.nrp.size() <= 40
+        && data.pangkat is string && data.pangkat.size() <= 50
+        && isValidKesatuan(data.kesatuan)
+        && isValidShift(data.shift)
+        && isValidDutyStatus(data.dutyStatus)
+        && isValidLatLng(data.lat, data.lng)
+        && (data.accuracyMeters is int || data.accuracyMeters is float) && data.accuracyMeters >= 0 && data.accuracyMeters <= 50000
+        && data.coordSource is string && data.coordSource in ['gps_camera', 'gps', 'manual_map']
+        && (data.distanceFromPoskoMeters is int || data.distanceFromPoskoMeters is float) && data.distanceFromPoskoMeters >= 0 && data.distanceFromPoskoMeters <= 1000000
+        && data.geofenceValid is bool
+        && data.photoDataUrl is string && data.photoDataUrl.size() <= 250000
+        && (!('driveFileUrl' in data) || (
+          data.driveFileUrl is string
+          && data.driveFileUrl.size() <= 500
+          && (data.driveFileUrl == '' || data.driveFileUrl.matches('^https://.*'))
+        ))
+        && data.capturedAtIso is string && data.capturedAtIso.size() <= 40
+        && data.notes is string && data.notes.size() <= 280
+        && data.checkInDate is string && data.checkInDate.size() >= 10 && data.checkInDate.size() <= 20
+        && (!('verificationStatus' in data) || (
+          data.verificationStatus is string && data.verificationStatus in ['Disetujui', 'Ditolak']
+        ))
+        && (!('verificationNote' in data) || (
+          data.verificationNote is string && data.verificationNote.size() <= 280
+        ))
+        && (!('sheetSynced' in data) || data.sheetSynced is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminBroadcast(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'message', 'priority', 'targetAudience', 'senderName', 'senderUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'message', 'priority', 'targetAudience', 'senderName', 'senderUid', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 3 && data.message.size() <= 500
+        && data.priority is string && data.priority in ['Siaga', 'Penting', 'Info']
+        && data.targetAudience is string && data.targetAudience in ['Semua Petugas', 'Pengatur Lalu Lintas', 'Pendataan Penumpang']
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100
+        && isValidId(data.senderUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBroadcastReadReceipt(data) {
+      return data.keys().hasAll(['uid', 'officerName', 'readAt'])
+        && data.keys().hasOnly(['uid', 'broadcastId', 'officerName', 'readAt'])
+        && isValidId(data.uid)
+        && (!('broadcastId' in data) || isValidId(data.broadcastId))
+        && data.officerName is string && data.officerName.size() >= 2 && data.officerName.size() <= 100
+        && data.readAt is timestamp;
+    }
+
+    function isValidShiftConfig(data) {
+      return data.keys().hasAll([
+          'id', 'shift1Name', 'shift1Start', 'shift1End',
+          'shift2Name', 'shift2Start', 'shift2End', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'shift1Name', 'shift1Start', 'shift1End',
+          'shift2Name', 'shift2Start', 'shift2End', 'updatedByUid', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == 'global'
+        && data.shift1Name is string && data.shift1Name.size() >= 2 && data.shift1Name.size() <= 30
+        && isValidTimeHHMM(data.shift1Start)
+        && isValidTimeHHMM(data.shift1End)
+        && data.shift2Name is string && data.shift2Name.size() >= 2 && data.shift2Name.size() <= 30
+        && isValidTimeHHMM(data.shift2Start)
+        && isValidTimeHHMM(data.shift2End)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIntegrationConfig(data) {
+      return data.keys().hasAll([
+          'id', 'bridgeWebhookUrl', 'driveFolderName',
+          'spreadsheetId', 'spreadsheetTitle', 'spreadsheetUrl',
+          'autoSendPhotosToDrive', 'autoSendDataToSheet',
+          'stripPhotoFromFirestoreWhenUploaded', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'bridgeWebhookUrl', 'driveFolderName',
+          'spreadsheetId', 'spreadsheetTitle', 'spreadsheetUrl',
+          'autoSendPhotosToDrive', 'autoSendDataToSheet',
+          'stripPhotoFromFirestoreWhenUploaded', 'updatedByUid', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == 'global'
+        && data.bridgeWebhookUrl is string
+        && data.bridgeWebhookUrl.size() <= 500
+        && (data.bridgeWebhookUrl == '' || data.bridgeWebhookUrl.matches('^https://script\\.google\\.com/macros/.*'))
+        && data.driveFolderName is string
+        && data.driveFolderName.size() >= 2
+        && data.driveFolderName.size() <= 120
+        && data.spreadsheetId is string
+        && data.spreadsheetId.size() <= 160
+        && data.spreadsheetTitle is string
+        && data.spreadsheetTitle.size() <= 160
+        && data.spreadsheetUrl is string
+        && data.spreadsheetUrl.size() <= 500
+        && (data.spreadsheetUrl == '' || data.spreadsheetUrl.matches('^https://docs\\.google\\.com/spreadsheets/.*'))
+        && data.autoSendPhotosToDrive is bool
+        && data.autoSendDataToSheet is bool
+        && data.stripPhotoFromFirestoreWhenUploaded is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrafficCondition(val) {
+      return val is string && val.size() >= 5 && val.size() <= 30 && val in [
+        'Lancar',
+        'Ramai Lancar',
+        'Padat',
+        'Macet',
+        'Rekayasa Lalin',
+        'Kejadian Darurat'
+      ];
+    }
+
+    function isValidPoskoChat(data) {
+      return data.keys().hasAll([
+          'id', 'operationId', 'poskoId', 'poskoCode', 'poskoName',
+          'condition', 'templateLabel', 'message',
+          'senderUid', 'senderName', 'senderRoleLabel', 'isActive', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'operationId', 'poskoId', 'poskoCode', 'poskoName',
+          'condition', 'templateLabel', 'message',
+          'senderUid', 'senderName', 'senderRoleLabel', 'isActive', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.operationId)
+        && isValidId(data.poskoId)
+        && data.poskoCode is string && data.poskoCode.size() >= 2 && data.poskoCode.size() <= 24
+        && data.poskoName is string && data.poskoName.size() >= 2 && data.poskoName.size() <= 100
+        && isValidTrafficCondition(data.condition)
+        && data.templateLabel is string && data.templateLabel.size() <= 80
+        && data.message is string && data.message.size() >= 3 && data.message.size() <= 400
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100
+        && data.senderRoleLabel is string && data.senderRoleLabel.size() >= 2 && data.senderRoleLabel.size() <= 60
+        && data.isActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    // Admins Marker Collection (Bootstrapped admin only)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isValidId(userId)
+        && isBootstrappedAdmin()
+        && isValidAdminMarker(incoming())
+        && incoming().uid == userId
+        && incoming().grantedAt == request.time;
+      allow delete: if isValidId(userId) && isBootstrappedAdmin();
+    }
+
+    // User Operational Badges (Admin determines role & dutyCategory for new users)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserBadge(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == 'petugas'
+            && incoming().dutyCategory == 'Menunggu Penetapan'
+            && (!('profileCompleted' in incoming()) || incoming().profileCompleted == false)
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserBadge(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'nrp', 'pangkat', 'kesatuan', 'dutyCategory', 'role',
+            'employmentType', 'externalInstitution', 'identitySubmitted',
+            'isDisabled', 'photoDataUrl', 'profileCompleted', 'updatedAt'
+          ])) ||
+          (
+            isOwner(userId)
+            && existing().role == 'petugas'
+            && incoming().role == existing().role
+            && (
+              (
+                existing().dutyCategory == 'Menunggu Penetapan'
+                && incoming().dutyCategory == 'Menunggu Penetapan'
+                && (!('profileCompleted' in incoming()) || incoming().profileCompleted == false)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'nrp', 'employmentType', 'externalInstitution', 'identitySubmitted', 'updatedAt'
+                ])
+              ) ||
+              (
+                existing().dutyCategory == 'Menunggu Penetapan'
+                && incoming().dutyCategory in ['Pengatur Lalu Lintas', 'Pendataan Penumpang']
+                && incoming().employmentType == 'dishub_banten'
+                && incoming().identitySubmitted == true
+                && incoming().nrp.size() >= 8
+                && (!('profileCompleted' in incoming()) || incoming().profileCompleted == false)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'nrp', 'dutyCategory', 'employmentType', 'externalInstitution', 'identitySubmitted', 'updatedAt'
+                ])
+              ) ||
+              (
+                existing().dutyCategory != 'Menunggu Penetapan'
+                && incoming().dutyCategory == existing().dutyCategory
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'nrp', 'pangkat', 'kesatuan', 'externalInstitution',
+                  'photoDataUrl', 'profileCompleted', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Isolated PII Subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+        allow create: if isValidId(userId) && isValidId(docId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Operations Collection (Major Holiday Events - Admin Only Write, Active Event Public Read)
+    match /operations/{operationId} {
+      allow get: if isValidId(operationId) && (isAdmin() || existing().status == 'active' || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || resource.data.status == 'active' || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isValidId(operationId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidOperation(incoming())
+        && incoming().id == operationId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(operationId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidOperation(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'holidayType', 'startDate', 'endDate', 'status', 'updatedAt']);
+
+      allow delete: if isValidId(operationId) && isAdmin();
+    }
+
+    // Posko / Pos Pam Collection (Admin Only Write, Active Posko/Simpul Public Map Read)
+    match /poskos/{poskoId} {
+      allow get: if isValidId(poskoId) && (isAdmin() || existing().isActive == true || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isBootstrappedAdmin() || resource.data.isActive == true || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isValidId(poskoId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidPosko(incoming())
+        && incoming().id == poskoId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update: if isValidId(poskoId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidPosko(incoming())
+        && incoming().id == existing().id
+        && incoming().operationId == existing().operationId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'name', 'type', 'corridor', 'lat', 'lng', 'radiusMeters',
+          'targetPersonnel', 'commanderName', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(poskoId) && isAdmin();
+    }
+
+    // Posko Officer Assignments (Admin Only Write, Signed-in Posko Dashboard Read)
+    match /poskoAssignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && (isAdmin() || (isSignedIn() && (existing().isActive == true || existing().ownerUid == request.auth.uid)));
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && (resource.data.isActive == true || resource.data.ownerUid == request.auth.uid));
+
+      allow create: if isValidId(assignmentId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidPoskoAssignment(incoming())
+        && incoming().id == assignmentId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/operations/$(incoming().operationId))
+        && exists(/databases/$(database)/documents/poskos/$(incoming().poskoId));
+
+      allow update: if isValidId(assignmentId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidPoskoAssignment(incoming())
+        && incoming().id == existing().id
+        && incoming().operationId == existing().operationId
+        && incoming().poskoId == existing().poskoId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'poskoName', 'officerName', 'nip', 'officerRole', 'hubCategory', 'shift', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(assignmentId) && isAdmin();
+    }
+
+    // Daily Passenger Logs (Stasiun, Terminal, Pelabuhan, Bandara — Published Summary Public Read)
+    match /passengerLogs/{logId} {
+      allow get: if isValidId(logId) && (
+        isAdmin() ||
+        existing().isPublished == true ||
+        (isSignedIn() && existing().recordedByUid == request.auth.uid)
+      );
+
+      allow list: if isBootstrappedAdmin() ||
+        resource.data.isPublished == true ||
+        (isSignedIn() && resource.data.recordedByUid == request.auth.uid);
+
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isActiveUser()
+        && (isPassengerDataOfficer() || isAdmin())
+        && isValidPassengerLog(incoming())
+        && incoming().id == logId
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().totalPassengers == incoming().arrivals + incoming().departures
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update: if isValidId(logId)
+        && isVerifiedUser()
+        && isActiveUser()
+        && isValidPassengerLog(incoming())
+        && incoming().id == existing().id
+        && incoming().operationId == existing().operationId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().totalPassengers == incoming().arrivals + incoming().departures
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'poskoId', 'poskoName', 'hubType', 'hubName', 'logDate', 'shift',
+            'arrivals', 'departures', 'totalPassengers', 'vehicleCount',
+            'vehiclesIn', 'vehiclesOut', 'asdpRoda2', 'asdpRoda4',
+            'reporterName', 'isPublished', 'notes', 'sheetSynced', 'updatedAt'
+          ])) ||
+          (isPassengerDataOfficer() && existing().recordedByUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'poskoId', 'poskoName', 'hubType', 'hubName', 'logDate', 'shift',
+            'arrivals', 'departures', 'totalPassengers', 'vehicleCount',
+            'vehiclesIn', 'vehiclesOut', 'asdpRoda2', 'asdpRoda4',
+            'notes', 'sheetSynced', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(logId) && (
+        isAdmin() ||
+        (isPassengerDataOfficer() && isActiveUser() && existing().recordedByUid == request.auth.uid)
+      );
+    }
+
+    // Attendance Collection (Real-Time Camera Geotag Check-In & Coordinate Tracking)
+    match /attendances/{attendanceId} {
+      allow get: if isValidId(attendanceId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().userId == request.auth.uid || existing().recordedByUid == request.auth.uid))
+      );
+
+      allow list: if isBootstrappedAdmin() || (
+        isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.recordedByUid == request.auth.uid)
+      );
+
+      allow create: if isValidId(attendanceId)
+        && isVerifiedUser()
+        && isActiveUser()
+        && isValidAttendance(incoming())
+        && incoming().id == attendanceId
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/operations/$(incoming().operationId))
+        && exists(/databases/$(database)/documents/poskos/$(incoming().poskoId))
+        && (
+          isAdmin() ||
+          (incoming().userId == request.auth.uid && (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'Disetujui'))
+        );
+
+      allow update: if isValidId(attendanceId)
+        && isVerifiedUser()
+        && isActiveUser()
+        && isValidAttendance(incoming())
+        && incoming().id == existing().id
+        && incoming().operationId == existing().operationId
+        && incoming().userId == existing().userId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin override & verification & sync retry
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'poskoId', 'poskoName', 'officerName', 'nrp', 'pangkat', 'kesatuan',
+            'shift', 'dutyStatus', 'lat', 'lng', 'accuracyMeters', 'coordSource',
+            'distanceFromPoskoMeters', 'geofenceValid', 'photoDataUrl', 'driveFileUrl', 'capturedAtIso',
+            'notes', 'verificationStatus', 'verificationNote', 'sheetSynced', 'updatedAt'
+          ])) ||
+          // Tier 2: Officer / Recorder update (blocked if already Selesai Tugas)
+          ((existing().userId == request.auth.uid || existing().recordedByUid == request.auth.uid)
+            && existing().dutyStatus != 'Selesai Tugas'
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['dutyStatus', 'notes', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'lat', 'lng', 'accuracyMeters', 'coordSource', 'distanceFromPoskoMeters', 'geofenceValid', 'notes', 'updatedAt'
+              ]) ||
+              (incoming().dutyStatus == 'Selesai Tugas' && incoming().diff(existing()).affectedKeys().hasOnly([
+                'dutyStatus', 'lat', 'lng', 'accuracyMeters', 'coordSource', 'distanceFromPoskoMeters', 'geofenceValid', 'notes', 'updatedAt'
+              ]))
+            )
+          )
+        );
+
+      allow delete: if isValidId(attendanceId) && (
+        isAdmin() ||
+        (isVerifiedUser() && isActiveUser() && (existing().userId == request.auth.uid || existing().recordedByUid == request.auth.uid))
+      );
+    }
+
+    // Shift Schedule Config (2 Shifts: 09:00-21:00 & 21:00-09:00, Admin editable, real-time sync)
+    match /shiftConfigs/{configId} {
+      allow get: if isValidId(configId) && configId == 'global';
+      allow list: if resource.data.id == 'global';
+
+      allow create: if isValidId(configId)
+        && configId == 'global'
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidShiftConfig(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(configId)
+        && configId == 'global'
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidShiftConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shift1Name', 'shift1Start', 'shift1End',
+          'shift2Name', 'shift2Start', 'shift2End',
+          'updatedByUid', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Central Admin Google Drive & Google Sheets Auto-Sync Config
+    match /integrationConfigs/{configId} {
+      allow get: if isValidId(configId) && configId == 'global' && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.id == 'global';
+
+      allow create: if isValidId(configId)
+        && configId == 'global'
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidIntegrationConfig(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(configId)
+        && configId == 'global'
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidIntegrationConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bridgeWebhookUrl', 'driveFolderName',
+          'spreadsheetId', 'spreadsheetTitle', 'spreadsheetUrl',
+          'autoSendPhotosToDrive', 'autoSendDataToSheet',
+          'stripPhotoFromFirestoreWhenUploaded', 'updatedByUid', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Admin Siaga Broadcasts & Officer Read Receipts
+    match /adminBroadcasts/{broadcastId} {
+      allow get: if isValidId(broadcastId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+
+      allow create: if isValidId(broadcastId)
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidAdminBroadcast(incoming())
+        && incoming().id == broadcastId
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(broadcastId) && isAdmin();
+
+      match /reads/{userId} {
+        allow get: if isValidId(broadcastId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+
+        allow create, update: if isValidId(broadcastId)
+          && isValidId(userId)
+          && isVerifiedUser()
+          && isActiveUser()
+          && isOwner(userId)
+          && isValidBroadcastReadReceipt(incoming())
+          && incoming().uid == userId
+          && incoming().readAt == request.time
+          && exists(/databases/$(database)/documents/adminBroadcasts/$(broadcastId));
+
+        allow delete: if isValidId(broadcastId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // CollectionGroup rule for officer read receipts
+    match /{path=**}/reads/{userId} {
+      allow list: if isBootstrappedAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // Per-Posko Traffic Situation Chat Reports (Visible on Map Marker Popup)
+    match /poskoChats/{chatId} {
+      allow get: if isValidId(chatId) && (
+        isAdmin() ||
+        existing().isActive == true ||
+        (isSignedIn() && existing().senderUid == request.auth.uid)
+      );
+
+      allow list: if isBootstrappedAdmin() ||
+        resource.data.isActive == true ||
+        (isSignedIn() && resource.data.senderUid == request.auth.uid);
+
+      allow create: if isValidId(chatId)
+        && isVerifiedUser()
+        && isActiveUser()
+        && isValidPoskoChat(incoming())
+        && incoming().id == chatId
+        && incoming().senderUid == request.auth.uid
+        && incoming().isActive == true
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.dutyCategory in [
+              'Pengatur Lalu Lintas',
+              'Pendataan Penumpang',
+              'Koordinator Admin'
+            ]
+          )
+        )
+        && exists(/databases/$(database)/documents/operations/$(incoming().operationId))
+        && exists(/databases/$(database)/documents/poskos/$(incoming().poskoId))
+        && get(/databases/$(database)/documents/poskos/$(incoming().poskoId)).data.operationId == incoming().operationId;
+
+      allow update: if false;
+
+      allow delete: if isValidId(chatId) && isVerifiedUser() && (
+        isAdmin() ||
+        (isActiveUser() && existing().senderUid == request.auth.uid)
+      );
+    }
+  }
+}

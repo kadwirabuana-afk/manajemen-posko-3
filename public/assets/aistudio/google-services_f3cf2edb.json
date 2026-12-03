@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "614491699150",
+    "project_id": "braided-raceway-j0z9n",
+    "storage_bucket": "braided-raceway-j0z9n.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:614491699150:android:263a2fd46e79fe95ad9d9f",
+        "android_client_info": {
+          "package_name": "id.go.bantenprov.dishub.poskolalin"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "614491699150-q4afcmtai5c2p0g552rsrj7vf20rln4l.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "id.go.bantenprov.dishub.poskolalin",
+            "certificate_hash": "ce43466513c15fd81a09dd06d61fd904b39e7d07"
+          }
+        },
+        {
+          "client_id": "614491699150-sr7dbjnrqm52rne3oga1qgd7jdrell1h.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAIiclR7Dkpj84jF4aJFSE_jIloBhytdX8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "614491699150-sr7dbjnrqm52rne3oga1qgd7jdrell1h.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
