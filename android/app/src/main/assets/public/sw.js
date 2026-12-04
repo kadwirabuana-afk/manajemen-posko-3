@@ -77,9 +77,6 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
    * See https://goo.gl/S9QRab
    */
   workbox.precacheAndRoute([{
-    "url": "registerSW.js",
-    "revision": "1872c500de691dce40960bb85481de07"
-  }, {
     "url": "pwa-maskable-512x512.png",
     "revision": "2f6cce3a9f057f16169e64be4242379b"
   }, {
@@ -90,7 +87,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "271f41b8f4328f248efe577177e2e36b"
   }, {
     "url": "index.html",
-    "revision": "9556138e3291b94033d3190fb4f4fbb9"
+    "revision": "b78c65118727f2ad5236bc091f5d2521"
   }, {
     "url": "icon.svg",
     "revision": "1d2e760828ea7382d163d8dd4adbca1d"
@@ -101,58 +98,25 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "26ffe762389a82326ee58c6d475c51ad"
   }, {
-    "url": "assets/web-CW_Ece1W.js",
+    "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/index-xQegzIER.css",
+    "url": "assets/web-DEZvvxts.js",
     "revision": null
   }, {
-    "url": "assets/index-4re18j6X.js",
+    "url": "assets/index-D40JiYvI.js",
+    "revision": null
+  }, {
+    "url": "assets/index-BZH4i8Zp.css",
     "revision": null
   }, {
     "url": "assets/dishub-banten-logo.png",
     "revision": null
   }, {
-    "url": "assets/aistudio/image_fe9efcaf.png",
+    "url": "assets/aistudio/Perhubungan_Shield_Emblem_f9b09dd0.png",
     "revision": null
   }, {
-    "url": "assets/aistudio/image_f36bc005.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_de3caee2.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_cb85cb18.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_ac9123f8.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_9a2a9a27.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_6af7cbbe.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_2f0dc8e5.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_2dca4392.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_133ff642.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_0c4effbe.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/image_05d7e3ce.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/WhatsApp_Image_2026-09-23_at_13.16.45_203d906e.png",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/PoskoLalin___Mockup_Beranda___Absen_17411a43.html",
+    "url": "assets/aistudio/Kementerian_Perhubungan__Kemenhub__Logo_-_Colored_-_zonalogo.com_d4b03d08.png",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",

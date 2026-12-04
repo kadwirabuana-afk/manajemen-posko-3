@@ -1,6 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
-  AlertTriangle,
   BarChart3,
   Bell,
   Building2,
@@ -24,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   isPassengerLocationType,
+  type AdminBroadcast,
   type Attendance,
   type DutyCategory,
   type Operation,
@@ -31,16 +31,25 @@ import {
   type Posko,
   type PoskoAssignment,
   type PoskoChatMessage,
+  type UserBadge,
 } from '../types/posko';
 import {
-  formatTrafficMinutes,
   getTomTomApiKey,
   getTomTomLockReason,
   type BantenTrafficSnapshot,
+  type TomTomTrafficIncident,
 } from '../lib/bantenTraffic';
+import {
+  computePrayerScheduleForLocation,
+  DEFAULT_BANTEN_PRAYER_LOCATION,
+  type ComputedPrayerSchedule,
+} from '../lib/prayerSchedule';
 import {hasPoskoAttendanceToday} from '../lib/validation';
 import {type PoskoChatSendInput} from './PoskoChatPopupPanel';
+import {PoskoChatBoxWidget} from './PoskoChatBoxWidget';
 import {PoskoMap, type MapFocusTarget} from './PoskoMap';
+import {PrayerScheduleWidget} from './PrayerScheduleWidget';
+import {RunningHighlightTicker} from './RunningHighlightTicker';
 import {NataruSidebarWidget} from './NataruSidebarWidget';
 import {DashboardBottomAnalytics} from './DashboardBottomAnalytics';
 import {type FormattedAuthError} from '../firebase';
@@ -83,8 +92,13 @@ interface PublicMapDashboardProps {
   assignments?: PoskoAssignment[];
   poskoChats?: PoskoChatMessage[];
   currentUserUid?: string | null;
+  userBadge?: UserBadge | null;
+  driveConnected?: boolean;
+  onConnectDrive?: () => Promise<void>;
   onSendPoskoChat?: (input: PoskoChatSendInput) => Promise<void>;
   onDeletePoskoChat?: (msg: PoskoChatMessage) => Promise<void>;
+  onBackupChatToDrive?: (msg: PoskoChatMessage) => Promise<void>;
+  backingUpChatId?: string | null;
   bantenTraffic: BantenTrafficSnapshot;
   trafficRefreshTrigger: number;
   onBantenTrafficUpdate: (snapshot: BantenTrafficSnapshot) => void;
@@ -125,6 +139,27 @@ interface PublicMapDashboardProps {
   onSwitchToMobileShell?: () => void;
   sfxMuted?: boolean;
   onToggleSfxMute?: () => void;
+  broadcasts?: AdminBroadcast[];
+  unreadBroadcastIds?: Set<string>;
+  onSelectBroadcastHighlight?: (broadcast: AdminBroadcast) => void;
+  tomTomIncidents?: TomTomTrafficIncident[];
+  onTomTomIncidentsUpdate?: (incidents: TomTomTrafficIncident[]) => void;
+  prayerSchedule?: ComputedPrayerSchedule;
+  assignedPosko?: Posko | null;
+  prayerLocationPref?: string;
+  onChangePrayerLocationPref?: (pref: string) => void;
+  gpsLoading?: boolean;
+  gpsAvailable?: boolean;
+  onRequestGpsLocation?: () => void;
+  prayerNotifEnabled?: boolean;
+  onTogglePrayerNotif?: () => void;
+  onTestPrayerAlert?: () => void;
+  activePrayerBanner?: {
+    prayerName: string;
+    time: string;
+    locationLabel: string;
+  } | null;
+  onDismissPrayerBanner?: () => void;
 }
 
 function getNavIcon(id: DashboardNavTab) {
@@ -157,8 +192,13 @@ export function PublicMapDashboard({
   assignments = [],
   poskoChats = [],
   currentUserUid = null,
+  userBadge = null,
+  driveConnected = false,
+  onConnectDrive,
   onSendPoskoChat,
   onDeletePoskoChat,
+  onBackupChatToDrive,
+  backingUpChatId = null,
   bantenTraffic,
   trafficRefreshTrigger,
   onBantenTrafficUpdate,
@@ -199,8 +239,28 @@ export function PublicMapDashboard({
   onSwitchToMobileShell,
   sfxMuted = false,
   onToggleSfxMute,
+  broadcasts = [],
+  unreadBroadcastIds,
+  onSelectBroadcastHighlight,
+  tomTomIncidents: externalTomTomIncidents,
+  onTomTomIncidentsUpdate,
+  prayerSchedule: externalPrayerSchedule,
+  assignedPosko = null,
+  prayerLocationPref = 'auto',
+  onChangePrayerLocationPref,
+  gpsLoading = false,
+  gpsAvailable = false,
+  onRequestGpsLocation,
+  prayerNotifEnabled = true,
+  onTogglePrayerNotif,
+  onTestPrayerAlert,
+  activePrayerBanner = null,
+  onDismissPrayerBanner,
 }: PublicMapDashboardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [chatBoxOpen, setChatBoxOpen] = useState(false);
+  const [prayerOpenNonce, setPrayerOpenNonce] = useState(0);
+  const [internalIncidents, setInternalIncidents] = useState<TomTomTrafficIncident[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedPoskoId, setSelectedPoskoId] = useState<string>('ALL');
   const [showPosGroup, setShowPosGroup] = useState(true);
@@ -211,7 +271,6 @@ export function PublicMapDashboard({
   );
   const tomTomKeyPresent = Boolean(getTomTomApiKey());
   const [focusTarget, setFocusTarget] = useState<MapFocusTarget | null>(externalFocusTarget);
-  const [dismissedAlertKey, setDismissedAlertKey] = useState<string | null>(null);
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString('id-ID', {hour: '2-digit', minute: '2-digit'})
   );
@@ -317,13 +376,12 @@ export function PublicMapDashboard({
     [posPamPoints, attendances]
   );
 
-  const macetCorridors = useMemo(
-    () => bantenTraffic.corridors.filter((c) => c.level === 'Macet'),
-    [bantenTraffic.corridors]
-  );
-  const macetKey = useMemo(
-    () => macetCorridors.map((c) => c.id).sort().join('|'),
-    [macetCorridors]
+  const resolvedIncidents = externalTomTomIncidents ?? internalIncidents;
+  const fallbackPrayerSchedule = useMemo(
+    () =>
+      externalPrayerSchedule ??
+      computePrayerScheduleForLocation(DEFAULT_BANTEN_PRAYER_LOCATION, new Date()),
+    [externalPrayerSchedule]
   );
 
   const visibleMenuNav = navItems.filter((n) => n.visible);
@@ -345,9 +403,12 @@ export function PublicMapDashboard({
           poskoChats={poskoChats}
           isAuthenticated={isAuthenticated}
           currentUserUid={currentUserUid}
+          userBadge={userBadge}
           isAdmin={isEffectiveAdmin}
           onSendPoskoChat={onSendPoskoChat}
           onDeletePoskoChat={onDeletePoskoChat}
+          onBackupChatToDrive={onBackupChatToDrive}
+          backingUpChatId={backingUpChatId}
           focusTarget={focusTarget}
           pickModeLabel={
             mapPickForPosko
@@ -358,9 +419,17 @@ export function PublicMapDashboard({
           onMapPick={mapPickForPosko ? onMapPick : undefined}
           trafficRefreshTrigger={trafficRefreshTrigger}
           onBantenTrafficUpdate={onBantenTrafficUpdate}
+          onTomTomIncidentsUpdate={(incs) => {
+            setInternalIncidents(incs);
+            onTomTomIncidentsUpdate?.(incs);
+          }}
           trafficLayerEnabled={trafficLayerEnabled}
           onTrafficLayerChange={setTrafficLayerEnabled}
-          zoomControlClassName="flex absolute top-[128px] sm:top-[84px] lg:top-[78px] left-3 z-20 flex-col gap-1.5"
+          zoomControlClassName={
+            chatBoxOpen
+              ? 'hidden lg:flex absolute lg:top-[78px] lg:left-[404px] z-20 flex-col gap-1.5'
+              : 'flex absolute top-[172px] sm:top-[128px] lg:top-[124px] left-3 z-20 flex-col gap-1.5'
+          }
         />
       </div>
 
@@ -368,59 +437,21 @@ export function PublicMapDashboard({
       <div className="relative z-10 flex-1 min-h-0 flex flex-col pointer-events-none">
         {quotaBanner && <div className="pointer-events-auto">{quotaBanner}</div>}
 
-        {/* Slim Congestion Alert Marquee (only when active Macet) */}
-        {macetCorridors.length > 0 && dismissedAlertKey !== macetKey && (
-          <div
-            role="alert"
-            className="pointer-events-auto bg-[#B91C1C]/90 backdrop-blur-md text-white border-b border-red-400/50 px-3 py-1 flex items-center gap-2.5 z-40 shrink-0"
-          >
-            <div className="banten-alert-blink inline-flex items-center gap-1 bg-red-950/65 border border-red-300/40 rounded px-2 py-0.5 text-[10px] font-extrabold tracking-wide whitespace-nowrap shrink-0">
-              <AlertTriangle className="w-3 h-3 text-amber-300 shrink-0" />
-              <span>MACET BANTEN ({macetCorridors.length})</span>
-            </div>
-
-            <div className="banten-marquee-wrap flex-1 min-w-0 overflow-hidden">
-              <div className="banten-marquee-track items-center gap-8 text-[11px] font-semibold">
-                {[0, 1].map((dupIdx) => (
-                  <div key={dupIdx} className="inline-flex items-center gap-6 shrink-0 pr-6">
-                    {macetCorridors.map((c) => (
-                      <button
-                        key={`${dupIdx}-${c.id}`}
-                        type="button"
-                        onClick={() =>
-                          setFocusTarget({
-                            lat: c.focus.lat,
-                            lng: c.focus.lng,
-                            zoom: 13,
-                            label: c.name,
-                          })
-                        }
-                        className="inline-flex items-center gap-1.5 hover:underline text-white whitespace-nowrap cursor-pointer"
-                      >
-                        <span className="banten-alert-blink text-amber-200 font-bold">
-                          PERINGATAN:
-                        </span>
-                        <span>{c.name}</span>
-                        <span className="font-mono tabular-nums text-amber-200">
-                          (+{c.delayMinutes} mnt · {formatTrafficMinutes(c.durationSeconds)})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setDismissedAlertKey(macetKey)}
-              aria-label="Tutup running teks kemacetan"
-              className="p-0.5 text-white/80 hover:text-white cursor-pointer shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        {/* Running Text Highlight: Notif, Red/Yellow Map Traffic Icons, & Jadwal Sholat */}
+        <RunningHighlightTicker
+          poskos={activePoskos}
+          poskoChats={poskoChats}
+          bantenTraffic={bantenTraffic}
+          tomTomIncidents={resolvedIncidents}
+          broadcasts={broadcasts}
+          unreadBroadcastIds={unreadBroadcastIds}
+          prayerSchedule={fallbackPrayerSchedule}
+          activePrayerBanner={activePrayerBanner}
+          onDismissPrayerBanner={onDismissPrayerBanner}
+          onFocusMap={(target) => setFocusTarget(target)}
+          onOpenPrayerSchedule={() => setPrayerOpenNonce((n) => n + 1)}
+          onSelectBroadcast={onSelectBroadcastHighlight}
+        />
 
         {/* Optional compact Toast / Radio / Banners */}
         {toastMessage && (
@@ -806,8 +837,29 @@ export function PublicMapDashboard({
             </div>
           </div>
 
-          {/* Right: Audio SFX, Radio Banten, Theme Toggle, Quick Auth */}
+          {/* Right: Jadwal Sholat, Audio SFX, Radio Banten, Theme Toggle, Quick Auth */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <PrayerScheduleWidget
+              variant="header-pill"
+              schedule={fallbackPrayerSchedule}
+              poskos={activePoskos}
+              assignedPosko={assignedPosko}
+              locationPref={prayerLocationPref}
+              onChangeLocationPref={(pref) => onChangePrayerLocationPref?.(pref)}
+              gpsLoading={gpsLoading}
+              gpsAvailable={gpsAvailable}
+              onRequestGpsLocation={onRequestGpsLocation}
+              prayerNotifEnabled={prayerNotifEnabled}
+              onTogglePrayerNotif={() => onTogglePrayerNotif?.()}
+              browserNotifPerm={browserNotifPerm}
+              onRequestBrowserNotif={onRequestBrowserNotif}
+              onTestPrayerAlert={onTestPrayerAlert}
+              onFocusLocationOnMap={(lat, lng, label) =>
+                setFocusTarget({lat, lng, zoom: 14, label})
+              }
+              externalOpenNonce={prayerOpenNonce}
+            />
+
             {showSfxToggle && (
               <button
                 type="button"
@@ -852,8 +904,33 @@ export function PublicMapDashboard({
 
         {/* Middle Stage: Transparent Interactive Map Viewport (Left) + Floating Data Nataru Panel (Right) */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2.5 px-2.5 pt-2 pointer-events-none">
-          {/* Open Interactive Map Window — Transparent so fixed base Google Map captures clicks & pans */}
-          <div className="h-[340px] sm:h-[400px] lg:h-auto lg:flex-1 lg:min-h-0 relative pointer-events-none">
+          {/* Open Interactive Map Window — Transparent so fixed base Leaflet Map captures clicks & pans */}
+          <div className="h-[360px] sm:h-[420px] lg:h-auto lg:flex-1 lg:min-h-0 relative pointer-events-none">
+            {/* Collapsible Translucent WhatsApp-Style Chat Box Directly Below Menu */}
+            <div className="relative z-[25] pointer-events-none">
+              <PoskoChatBoxWidget
+                isOpen={chatBoxOpen}
+                onToggleOpen={() => setChatBoxOpen((v) => !v)}
+                poskos={activePoskos}
+                assignments={assignments}
+                messages={poskoChats}
+                isAuthenticated={isAuthenticated}
+                currentUserUid={currentUserUid}
+                userBadge={userBadge}
+                userDisplayName={userDisplayName}
+                isAdmin={isEffectiveAdmin}
+                driveConnected={driveConnected}
+                onConnectDrive={onConnectDrive}
+                onSendMessage={onSendPoskoChat}
+                onDeleteMessage={onDeletePoskoChat}
+                onBackupChatToDrive={onBackupChatToDrive}
+                backingUpChatId={backingUpChatId}
+                onFocusPosko={(p) =>
+                  setFocusTarget({lat: p.lat, lng: p.lng, zoom: 14, label: p.name})
+                }
+              />
+            </div>
+
             {/* Compact Bottom-Left Map Legend */}
             <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-2.5 absolute bottom-2 left-0 z-10 bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-white/60 dark:border-stone-700/60 rounded-xl px-2 sm:px-2.5 py-1 text-[9px] sm:text-[10px] font-semibold text-slate-800 dark:text-stone-100 shadow-md">
               <span className="inline-flex items-center gap-1">

@@ -2,12 +2,25 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {fileURLToPath} from 'url';
+import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), '');
   if (process.env.GOOGLE_MAPS_API_KEY && !process.env.VITE_GOOGLE_MAPS_API_KEY) {
     process.env.VITE_GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
+  }
+  const resolvedTomTomKey =
+    process.env.VITE_TOMTOM_API_KEY ||
+    process.env.TOMTOM_API_KEY ||
+    env.VITE_TOMTOM_API_KEY ||
+    env.TOMTOM_API_KEY;
+  if (resolvedTomTomKey && !process.env.VITE_TOMTOM_API_KEY) {
+    process.env.VITE_TOMTOM_API_KEY = resolvedTomTomKey;
   }
 
   return {
@@ -51,6 +64,14 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/assets/aistudio/image_*',
+            '**/assets/aistudio/*.html',
+            '**/assets/aistudio/*.txt',
+            '**/assets/aistudio/*.json',
+            '**/assets/aistudio/*.properties',
+            '**/assets/aistudio/WhatsApp_*',
+          ],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/__/, /^\/api/],
           skipWaiting: true,
@@ -124,6 +145,11 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+    },
+    preview: {
+      host: '0.0.0.0',
+      port: 3000,
+      allowedHosts: true as const,
     },
   };
 });

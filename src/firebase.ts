@@ -1,8 +1,11 @@
+import {Capacitor} from '@capacitor/core';
+import {SocialLogin} from '@capgo/capacitor-social-login';
 import {initializeApp} from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
   reauthenticateWithPopup,
+  signInWithCredential,
   signInWithPopup,
   type UserCredential,
 } from 'firebase/auth';
@@ -78,7 +81,67 @@ export function captureDriveTokenFromUserCredential(
   return token;
 }
 
+let nativeSocialLoginInitialized = false;
+
+async function ensureNativeSocialLoginInitialized(): Promise<void> {
+  if (nativeSocialLoginInitialized) return;
+  await SocialLogin.initialize({
+    google: {
+      webClientId: FIREBASE_WEB_CLIENT_ID,
+      mode: 'online',
+    },
+  });
+  nativeSocialLoginInitialized = true;
+}
+
+export async function signInWithGoogleNative(): Promise<UserCredential> {
+  await ensureNativeSocialLoginInitialized();
+  const res = await SocialLogin.login({
+    provider: 'google',
+    options: {
+      scopes: ['email', 'profile'],
+    },
+  });
+  if (res.result.responseType !== 'online' || !res.result.idToken) {
+    throw new Error('Token identitas Google Android tidak diterima. Pastikan akun Google aktif di perangkat.');
+  }
+  const credential = GoogleAuthProvider.credential(res.result.idToken);
+  const userCred = await signInWithCredential(auth, credential);
+  if (res.result.accessToken?.token) {
+    setDriveAccessToken(res.result.accessToken.token);
+  }
+  return userCred;
+}
+
+export async function signOutGoogleNative(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await ensureNativeSocialLoginInitialized();
+    await SocialLogin.logout({provider: 'google'});
+  } catch {
+    // Ignore native logout errors
+  }
+}
+
 export async function connectGoogleDriveAccount(): Promise<string> {
+  if (Capacitor.isNativePlatform()) {
+    await ensureNativeSocialLoginInitialized();
+    const res = await SocialLogin.login({
+      provider: 'google',
+      options: {
+        scopes: ['email', 'profile', ...DRIVE_SCOPES],
+        forceRefreshToken: true,
+      },
+    });
+    if (res.result.responseType === 'online' && res.result.accessToken?.token) {
+      setDriveAccessToken(res.result.accessToken.token);
+      return res.result.accessToken.token;
+    }
+    throw new Error(
+      'Token akses Google Drive Android tidak diterima. Pastikan izin Google Drive disetujui.'
+    );
+  }
+
   const provider = new GoogleAuthProvider();
   for (const scope of DRIVE_SCOPES) {
     provider.addScope(scope);

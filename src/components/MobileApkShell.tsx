@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -23,6 +23,8 @@ import {
   LogOut,
   Map as MapIcon,
   MapPin,
+  MessageCircle,
+  MoonStar,
   Plane,
   Plus,
   Power,
@@ -78,7 +80,12 @@ import {
   isSafeHttpsUrl,
   resolveOfficerAssignedPoskoAndShift,
 } from '../lib/validation';
-import {formatTrafficMinutes, type BantenTrafficSnapshot} from '../lib/bantenTraffic';
+import {formatTrafficMinutes, type BantenTrafficSnapshot, type TomTomTrafficIncident} from '../lib/bantenTraffic';
+import {
+  computePrayerScheduleForLocation,
+  DEFAULT_BANTEN_PRAYER_LOCATION,
+  type ComputedPrayerSchedule,
+} from '../lib/prayerSchedule';
 import {type LocalActivityPhoto} from '../lib/localActivityGallery';
 import {AdminBroadcastSection} from './AdminBroadcastSection';
 import {BantenRadioMiniStrip, BantenRadioTriggerButton} from './BantenRadioPlayer';
@@ -86,7 +93,10 @@ import {type CheckInModalMode} from './CheckInModal';
 import {EmployeeDirectorySelect} from './EmployeeDirectorySelect';
 import {LocalActivityGalleryCard} from './LocalActivityGalleryCard';
 import {type PoskoChatSendInput} from './PoskoChatPopupPanel';
+import {PoskoChatBoxWidget} from './PoskoChatBoxWidget';
 import {BantenTrafficHeadlessMonitor, PoskoMap, type MapFocusTarget} from './PoskoMap';
+import {PrayerScheduleWidget} from './PrayerScheduleWidget';
+import {RunningHighlightTicker} from './RunningHighlightTicker';
 import {ShiftScheduleEditor} from './ShiftScheduleEditor';
 import {ThemeToggleButton} from './ThemeContext';
 import {PassengerExcelReportModal} from './PassengerExcelReportModal';
@@ -126,6 +136,10 @@ interface MobileApkShellProps {
   poskoChats?: PoskoChatMessage[];
   onSendPoskoChat?: (input: PoskoChatSendInput) => Promise<void>;
   onDeletePoskoChat?: (msg: PoskoChatMessage) => Promise<void>;
+  onBackupChatToDrive?: (msg: PoskoChatMessage) => Promise<void>;
+  backingUpChatId?: string | null;
+  driveConnected?: boolean;
+  onConnectDrive?: () => Promise<void>;
   attendances: Attendance[];
   passengerLogs: PassengerLog[];
   allUsers: UserBadge[];
@@ -237,6 +251,22 @@ interface MobileApkShellProps {
   onTestSfx?: () => void;
   allPassengerLogs?: PassengerLog[];
   allPoskos?: Posko[];
+  tomTomIncidents?: TomTomTrafficIncident[];
+  onTomTomIncidentsUpdate?: (incidents: TomTomTrafficIncident[]) => void;
+  prayerSchedule?: ComputedPrayerSchedule;
+  prayerLocationPref?: string;
+  onChangePrayerLocationPref?: (pref: string) => void;
+  gpsLoading?: boolean;
+  onRequestGpsLocation?: () => void;
+  prayerNotifEnabled?: boolean;
+  onTogglePrayerNotif?: () => void;
+  onTestPrayerAlert?: () => void;
+  activePrayerBanner?: {
+    prayerName: string;
+    time: string;
+    locationLabel: string;
+  } | null;
+  onDismissPrayerBanner?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -312,6 +342,8 @@ export function MobileApkShell({
   poskoChats = [],
   onSendPoskoChat,
   onDeletePoskoChat,
+  onBackupChatToDrive,
+  backingUpChatId = null,
   attendances,
   passengerLogs,
   allUsers,
@@ -389,10 +421,28 @@ export function MobileApkShell({
   onToggleSfxMute,
   allPassengerLogs,
   allPoskos,
+  tomTomIncidents = [],
+  onTomTomIncidentsUpdate,
+  prayerSchedule: externalPrayerSchedule,
+  prayerLocationPref = 'auto',
+  onChangePrayerLocationPref,
+  gpsLoading = false,
+  onRequestGpsLocation,
+  prayerNotifEnabled = true,
+  onTogglePrayerNotif,
+  onTestPrayerAlert,
+  activePrayerBanner = null,
+  onDismissPrayerBanner,
+  driveConnected = false,
+  onConnectDrive,
 }: MobileApkShellProps) {
   const [activeTab, setActiveTab] = useState<ApkTab>('absensi');
   const [previewPhotoAtt, setPreviewPhotoAtt] = useState<(Attendance & {resolvedPhotoUrl?: string}) | null>(null);
   const [mapSheetOpen, setMapSheetOpen] = useState(false);
+  const [chatSheetOpen, setChatSheetOpen] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const seenChatIdsRef = useRef<Set<string>>(new Set());
+  const chatUnreadInitRef = useRef(false);
   const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
   const [userMgmtOpen, setUserMgmtOpen] = useState(false);
   const [verifyingAttId, setVerifyingAttId] = useState<string | null>(null);
@@ -405,13 +455,42 @@ export function MobileApkShell({
   const isExternalOfficer = !effectiveIsAdmin && effectiveDutyCategory === 'Petugas Luar Dishub';
 
   useEffect(() => {
+    if (!chatUnreadInitRef.current) {
+      seenChatIdsRef.current = new Set(poskoChats.map((m) => m.id));
+      chatUnreadInitRef.current = true;
+      return;
+    }
+    let newlyArrived = 0;
+    for (const msg of poskoChats) {
+      if (!seenChatIdsRef.current.has(msg.id)) {
+        seenChatIdsRef.current.add(msg.id);
+        if (!chatSheetOpen && msg.senderUid !== userUid) {
+          newlyArrived += 1;
+        }
+      }
+    }
+    if (newlyArrived > 0 && !chatSheetOpen) {
+      setChatUnreadCount((c) => c + newlyArrived);
+    }
+  }, [poskoChats, chatSheetOpen, userUid]);
+
+  useEffect(() => {
+    if (chatSheetOpen) {
+      setChatUnreadCount(0);
+    }
+  }, [chatSheetOpen]);
+
+  useEffect(() => {
     if (isExternalOfficer && activeTab === 'notifikasi') {
       setActiveTab('absensi');
     }
     if (isExternalOfficer && mapSheetOpen) {
       setMapSheetOpen(false);
     }
-  }, [isExternalOfficer, activeTab, mapSheetOpen]);
+    if (isExternalOfficer && chatSheetOpen) {
+      setChatSheetOpen(false);
+    }
+  }, [isExternalOfficer, activeTab, mapSheetOpen, chatSheetOpen]);
 
   // Live GPS coordinates for "Posko terdekat" distance card on Absensi tab
   const [gpsCoords, setGpsCoords] = useState<{lat: number; lng: number} | null>(null);
@@ -700,10 +779,54 @@ export function MobileApkShell({
     DEFAULT_ATTENDANCE_RADIUS_METERS;
   const isCardWithinRadius = cardDistanceMeters !== null && cardDistanceMeters <= cardRadius;
 
+  const unreadBroadcastIdSet = useMemo(
+    () => new Set(unreadBroadcasts.map((b) => b.id)),
+    [unreadBroadcasts]
+  );
+
+  const resolvedPrayerSchedule = useMemo(
+    () =>
+      externalPrayerSchedule ??
+      computePrayerScheduleForLocation(
+        assignedInfo.posko
+          ? {
+              key: `posko-${assignedInfo.posko.id}`,
+              label: `${assignedInfo.posko.code} · ${assignedInfo.posko.name}`,
+              lat: assignedInfo.posko.lat,
+              lng: assignedInfo.posko.lng,
+              source: 'assigned',
+              poskoId: assignedInfo.posko.id,
+            }
+          : DEFAULT_BANTEN_PRAYER_LOCATION,
+        clockNow
+      ),
+    [externalPrayerSchedule, assignedInfo.posko, clockNow]
+  );
+
   return (
     <div className="min-h-[100dvh] dishub-warm-canvas text-[#2B1D18] dark:text-slate-100 flex flex-col">
       {quotaBanner}
       <BantenRadioMiniStrip />
+      {!isExternalOfficer && (
+        <RunningHighlightTicker
+          compact
+          poskos={poskos}
+          poskoChats={poskoChats}
+          bantenTraffic={bantenTraffic}
+          tomTomIncidents={tomTomIncidents}
+          broadcasts={broadcasts}
+          unreadBroadcastIds={unreadBroadcastIdSet}
+          prayerSchedule={resolvedPrayerSchedule}
+          activePrayerBanner={activePrayerBanner}
+          onDismissPrayerBanner={onDismissPrayerBanner}
+          onFocusMap={(target) => {
+            setMapFocus(target);
+            setMapSheetOpen(true);
+          }}
+          onOpenPrayerSchedule={() => setActiveTab('notifikasi')}
+          onSelectBroadcast={() => setActiveTab('notifikasi')}
+        />
+      )}
 
       {needHeadlessTrafficMonitor && (
         <BantenTrafficHeadlessMonitor
@@ -756,14 +879,29 @@ export function MobileApkShell({
                 </button>
               )}
               {!isExternalOfficer && (
-                <button
-                  type="button"
-                  onClick={() => setMapSheetOpen(true)}
-                  aria-label="Buka Peta Posko Banten"
-                  className="min-h-[44px] min-w-[44px] rounded-full border-[1.5px] border-[#2B1D18] dark:border-slate-600 bg-white dark:bg-[#24242C] text-[#2B1D18] dark:text-slate-100 flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <MapIcon className="w-4 h-4" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setChatSheetOpen(true)}
+                    aria-label="Buka Halaman Chat Posko"
+                    className="relative min-h-[40px] min-w-[40px] rounded-full border border-emerald-400/70 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-[#128C7E] dark:text-emerald-300 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    {chatUnreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
+                        {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMapSheetOpen(true)}
+                    aria-label="Buka Peta Posko Banten"
+                    className="min-h-[44px] min-w-[44px] rounded-full border-[1.5px] border-[#2B1D18] dark:border-slate-600 bg-white dark:bg-[#24242C] text-[#2B1D18] dark:text-slate-100 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <MapIcon className="w-4 h-4" />
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -903,6 +1041,22 @@ export function MobileApkShell({
                       {sfxMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                     </button>
                   )}
+                  {!isExternalOfficer && (
+                    <button
+                      type="button"
+                      onClick={() => setChatSheetOpen(true)}
+                      aria-label="Buka Halaman Chat Posko"
+                      title="Buka Chat Posko (Halaman Penuh)"
+                      className="relative min-h-[38px] min-w-[38px] rounded-full border border-emerald-400/70 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-[#128C7E] dark:text-emerald-300 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      {chatUnreadCount > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
+                          {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
                   <BantenRadioTriggerButton variant="desktop" />
                   {onSwitchToDesktopMap && !isExternalOfficer && (
                     <button
@@ -990,6 +1144,32 @@ export function MobileApkShell({
                 </span>
               </button>
             )}
+
+            {/* Compact Location-Based Jadwal Sholat Quick Strip */}
+            <button
+              type="button"
+              onClick={() => setActiveTab(isExternalOfficer ? 'absensi' : 'notifikasi')}
+              className="w-full text-left rounded-[18px] border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/85 dark:bg-emerald-950/45 px-3.5 py-2.5 flex items-center justify-between gap-2.5 cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <MoonStar className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-emerald-950 dark:text-emerald-100 truncate">
+                    {resolvedPrayerSchedule.arrivedPrayer
+                      ? `Waktu Sholat ${resolvedPrayerSchedule.arrivedPrayer.name} (${resolvedPrayerSchedule.arrivedPrayer.time} ${resolvedPrayerSchedule.timeZoneLabel})`
+                      : `Sholat ${resolvedPrayerSchedule.nextPrayer.name} · ${resolvedPrayerSchedule.nextPrayer.time} ${resolvedPrayerSchedule.timeZoneLabel}`}
+                  </div>
+                  <div className="text-[11px] text-emerald-800 dark:text-emerald-300 truncate">
+                    {resolvedPrayerSchedule.location.label} · {resolvedPrayerSchedule.nextPrayer.countdownLabel}
+                  </div>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                Jadwal
+              </span>
+            </button>
 
             {/* 2. "Posko terdekat" Minimal Bordered Card + #C23B26 Full-Width Absen Pill Button */}
             <section className="rounded-[20px] border border-[#EADFD7] dark:border-slate-800 bg-white/70 dark:bg-[#1E1E24] p-5 space-y-2.5">
@@ -2134,6 +2314,27 @@ export function MobileApkShell({
         {/* TAB 3: NOTIFIKASI KEMACETAN & INSTRUKSI SIAGA */}
         {activeTab === 'notifikasi' && !isExternalOfficer && (
           <div className="space-y-4">
+            <PrayerScheduleWidget
+              variant="card"
+              schedule={resolvedPrayerSchedule}
+              poskos={poskos}
+              assignedPosko={assignedInfo.posko}
+              locationPref={prayerLocationPref}
+              onChangeLocationPref={(pref) => onChangePrayerLocationPref?.(pref)}
+              gpsLoading={gpsLoading}
+              gpsAvailable={Boolean(gpsCoords)}
+              onRequestGpsLocation={onRequestGpsLocation}
+              prayerNotifEnabled={prayerNotifEnabled}
+              onTogglePrayerNotif={() => onTogglePrayerNotif?.()}
+              browserNotifPerm={browserNotifPerm}
+              onRequestBrowserNotif={onRequestBrowserNotif}
+              onTestPrayerAlert={onTestPrayerAlert}
+              onFocusLocationOnMap={(lat, lng, label) => {
+                setMapFocus({lat, lng, zoom: 14, label});
+                setMapSheetOpen(true);
+              }}
+            />
+
             {onSendBroadcast && onDeleteBroadcast && onMarkBroadcastRead && (
               <AdminBroadcastSection
                 compact
@@ -2605,7 +2806,7 @@ export function MobileApkShell({
         aria-label="Navigasi Utama APK"
         className="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-[#16161B] border-t border-[#EADFD7] dark:border-slate-800 pb-safe"
       >
-        <div className={`max-w-lg mx-auto grid ${isExternalOfficer ? 'grid-cols-4' : 'grid-cols-5'} h-[68px] items-center`}>
+        <div className={`max-w-lg mx-auto grid ${isExternalOfficer ? 'grid-cols-4' : 'grid-cols-6'} h-[68px] items-center`}>
           <button
             type="button"
             onClick={() => setActiveTab('absensi')}
@@ -2627,7 +2828,7 @@ export function MobileApkShell({
             >
               <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
             </svg>
-            <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">Absensi</span>
+            <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Absensi</span>
           </button>
 
           <button
@@ -2652,7 +2853,7 @@ export function MobileApkShell({
             >
               <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
             </svg>
-            <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">
+            <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
               Pengisian
             </span>
           </button>
@@ -2668,9 +2869,33 @@ export function MobileApkShell({
           >
             <BarChart3 className="w-5 h-5 shrink-0" />
             <span className="text-[10px] font-bold tracking-tight leading-tight text-center truncate max-w-full">
-              {isExternalOfficer ? 'Rekap Data' : 'Penumpang & Tol'}
+              {isExternalOfficer ? 'Rekap Data' : 'Penumpang'}
             </span>
           </button>
+
+          {!isExternalOfficer && (
+            <button
+              type="button"
+              onClick={() => setChatSheetOpen(true)}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                chatSheetOpen
+                  ? 'text-[#128C7E] dark:text-emerald-400'
+                  : 'text-[#128C7E] dark:text-emerald-400 hover:opacity-90'
+              }`}
+            >
+              <div className="relative">
+                <MessageCircle className="w-5 h-5" />
+                {chatUnreadCount > 0 && (
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
+                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                Chat
+              </span>
+            </button>
+          )}
 
           {!isExternalOfficer && (
             <button
@@ -2702,8 +2927,8 @@ export function MobileApkShell({
                   </span>
                 )}
               </div>
-              <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">
-                Notifikasi
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                Notif
               </span>
             </button>
           )}
@@ -2729,7 +2954,7 @@ export function MobileApkShell({
             >
               <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6" />
             </svg>
-            <span className="text-[11px] font-bold tracking-tight whitespace-nowrap">Profil</span>
+            <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Profil</span>
           </button>
         </div>
       </nav>
@@ -2798,15 +3023,47 @@ export function MobileApkShell({
               poskoChats={poskoChats}
               isAuthenticated
               currentUserUid={userUid}
+              userBadge={userBadge}
               isAdmin={effectiveIsAdmin}
               onSendPoskoChat={onSendPoskoChat}
               onDeletePoskoChat={onDeletePoskoChat}
+              onBackupChatToDrive={onBackupChatToDrive}
+              backingUpChatId={backingUpChatId}
               focusTarget={mapFocus}
               trafficRefreshTrigger={trafficRefreshTrigger}
               onBantenTrafficUpdate={onBantenTrafficUpdate}
+              onTomTomIncidentsUpdate={onTomTomIncidentsUpdate}
             />
           </div>
         </div>
+      )}
+
+      {/* Fullscreen Mobile WhatsApp-Style Posko Chat Page */}
+      {!isExternalOfficer && (
+        <PoskoChatBoxWidget
+          fullScreen
+          isOpen={chatSheetOpen}
+          onToggleOpen={() => setChatSheetOpen((v) => !v)}
+          poskos={poskos}
+          assignments={assignments}
+          messages={poskoChats}
+          isAuthenticated
+          currentUserUid={userUid}
+          userBadge={userBadge}
+          userDisplayName={displayName}
+          isAdmin={effectiveIsAdmin}
+          driveConnected={driveConnected}
+          onConnectDrive={onConnectDrive}
+          onSendMessage={onSendPoskoChat}
+          onDeleteMessage={onDeletePoskoChat}
+          onBackupChatToDrive={onBackupChatToDrive}
+          backingUpChatId={backingUpChatId}
+          onFocusPosko={(p) => {
+            setChatSheetOpen(false);
+            setMapFocus({lat: p.lat, lng: p.lng, zoom: 14, label: p.name});
+            setMapSheetOpen(true);
+          }}
+        />
       )}
 
       {/* Admin User Management Sheet */}

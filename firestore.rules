@@ -450,19 +450,45 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'operationId', 'poskoId', 'poskoCode', 'poskoName',
           'condition', 'templateLabel', 'message',
-          'senderUid', 'senderName', 'senderRoleLabel', 'isActive', 'createdAt'
+          'senderUid', 'senderName', 'senderFirstName', 'senderPoskoCode', 'senderRoleLabel',
+          'replyToId', 'replyToSender', 'replyToSnippet',
+          'attachmentName', 'attachmentMimeType', 'attachmentSize', 'attachmentDataUrl',
+          'driveFileUrl', 'driveFileId',
+          'isActive', 'createdAt'
         ])
         && isValidId(data.id)
+        && data.id.size() <= 64
         && isValidId(data.operationId)
+        && data.operationId.size() <= 64
         && isValidId(data.poskoId)
+        && data.poskoId.size() <= 64
         && data.poskoCode is string && data.poskoCode.size() >= 2 && data.poskoCode.size() <= 24
         && data.poskoName is string && data.poskoName.size() >= 2 && data.poskoName.size() <= 100
         && isValidTrafficCondition(data.condition)
         && data.templateLabel is string && data.templateLabel.size() <= 80
-        && data.message is string && data.message.size() >= 3 && data.message.size() <= 400
+        && data.message is string && data.message.size() <= 400
+        && (data.message.size() >= 1 || ('attachmentName' in data && data.attachmentName is string && data.attachmentName.size() >= 1))
         && isValidId(data.senderUid)
         && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100
+        && (!('senderFirstName' in data) || (data.senderFirstName is string && data.senderFirstName.size() >= 1 && data.senderFirstName.size() <= 50))
+        && (!('senderPoskoCode' in data) || (data.senderPoskoCode is string && data.senderPoskoCode.size() >= 2 && data.senderPoskoCode.size() <= 24))
         && data.senderRoleLabel is string && data.senderRoleLabel.size() >= 2 && data.senderRoleLabel.size() <= 60
+        && (!('replyToId' in data) || (data.replyToId is string && (data.replyToId == '' || (isValidId(data.replyToId) && data.replyToId.size() <= 64))))
+        && (!('replyToSender' in data) || (data.replyToSender is string && data.replyToSender.size() <= 60))
+        && (!('replyToSnippet' in data) || (data.replyToSnippet is string && data.replyToSnippet.size() <= 120))
+        && (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 140))
+        && (!('attachmentMimeType' in data) || (data.attachmentMimeType is string && data.attachmentMimeType.size() <= 100))
+        && (!('attachmentSize' in data) || ((data.attachmentSize is int || data.attachmentSize is float) && data.attachmentSize >= 0 && data.attachmentSize <= 26214400))
+        && (!('attachmentDataUrl' in data) || (data.attachmentDataUrl is string && data.attachmentDataUrl.size() <= 220000))
+        && (!('driveFileUrl' in data) || (
+          data.driveFileUrl is string
+          && data.driveFileUrl.size() <= 500
+          && (data.driveFileUrl == '' || data.driveFileUrl.matches('^https://.*'))
+        ))
+        && (!('driveFileId' in data) || (
+          data.driveFileId is string
+          && (data.driveFileId == '' || isValidId(data.driveFileId))
+        ))
         && data.isActive is bool
         && data.createdAt is timestamp;
     }
@@ -921,7 +947,20 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/poskos/$(incoming().poskoId))
         && get(/databases/$(database)/documents/poskos/$(incoming().poskoId)).data.operationId == incoming().operationId;
 
-      allow update: if false;
+      allow update: if isValidId(chatId)
+        && isVerifiedUser()
+        && isActiveUser()
+        && isValidPoskoChat(incoming())
+        && incoming().id == existing().id
+        && incoming().operationId == existing().operationId
+        && incoming().poskoId == existing().poskoId
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['driveFileUrl', 'driveFileId'])
+        && (
+          isAdmin() ||
+          existing().senderUid == request.auth.uid
+        );
 
       allow delete: if isValidId(chatId) && isVerifiedUser() && (
         isAdmin() ||

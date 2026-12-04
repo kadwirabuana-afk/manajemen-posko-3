@@ -176,4 +176,38 @@ export const DIRTY_DOZEN_PAYLOADS = [
     payload: {id: 'chat_ext', poskoId: 'pos_1', senderUid: 'petugas-luar-1', condition: 'Lancar'},
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: 'Unsafe javascript or non-HTTPS Drive URL on Posko chat',
+    collection: 'poskoChats/chat_badurl',
+    operation: 'create',
+    actor: {uid: 'petugas-1', email_verified: true, admin: false},
+    payload: {
+      id: 'chat_badurl',
+      poskoId: 'pos_1',
+      senderUid: 'petugas-1',
+      driveFileUrl: 'javascript:alert(1)',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Oversized chat image preview payload',
+    collection: 'poskoChats/chat_bigimg',
+    operation: 'create',
+    actor: {uid: 'petugas-1', email_verified: true, admin: false},
+    payload: {
+      id: 'chat_bigimg',
+      poskoId: 'pos_1',
+      senderUid: 'petugas-1',
+      attachmentDataUrl: 'x'.repeat(220001),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Tampering chat message text on update',
+    collection: 'poskoChats/chat_1',
+    operation: 'update',
+    actor: {uid: 'petugas-1', email_verified: true, admin: false},
+    payload: {message: 'edited message'},
+    expected: 'PERMISSION_DENIED',
+  },
 ];

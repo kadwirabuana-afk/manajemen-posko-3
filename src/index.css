@@ -204,7 +204,7 @@ html {
 .banten-marquee-track {
   display: inline-flex;
   width: max-content;
-  animation: banten-marquee 26s linear infinite;
+  animation: banten-marquee 60s linear infinite;
 }
 
 .banten-marquee-wrap:hover .banten-marquee-track {
@@ -233,6 +233,10 @@ html {
 
 .dark .leaflet-container {
   background: #121212;
+}
+
+.dishub-osm-dark-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9) saturate(0.85);
 }
 
 .dishub-leaflet-divicon {

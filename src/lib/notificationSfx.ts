@@ -123,3 +123,26 @@ export function playPosReportNotificationSfx(
     fire();
   }
 }
+
+/**
+ * Gentle harmonic 4-note chime when entering a scheduled prayer time.
+ */
+export function playPrayerTimeNotificationSfx(options?: {force?: boolean}): void {
+  if (!options?.force && isPosReportSfxMuted()) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const fire = () => {
+    scheduleTone(ctx, 0.0, 523.25, 0.28, 0.14, 'sine'); // C5
+    scheduleTone(ctx, 0.22, 659.25, 0.28, 0.15, 'sine'); // E5
+    scheduleTone(ctx, 0.44, 783.99, 0.34, 0.16, 'sine'); // G5
+    scheduleTone(ctx, 0.7, 1046.5, 0.55, 0.17, 'sine'); // C6
+  };
+
+  if (ctx.state === 'suspended') {
+    void ctx.resume().then(fire).catch(() => {});
+  } else {
+    fire();
+  }
+}
+

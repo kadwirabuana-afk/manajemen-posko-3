@@ -1,0 +1,1129 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  CloudUpload,
+  ExternalLink,
+  FileText,
+  Image as ImageIcon,
+  Lock,
+  MessageCircle,
+  Paperclip,
+  Reply,
+  Search,
+  Send,
+  Smile,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  TRAFFIC_CHAT_TEMPLATES,
+  type Posko,
+  type PoskoAssignment,
+  type PoskoChatMessage,
+  type TrafficSituationCondition,
+  type UserBadge,
+} from '../types/posko';
+import {
+  FIELD_LIMITS,
+  formatChatSenderLabel,
+  getFirstName,
+  getUserAssignedPoskos,
+  isSafeHttpsUrl,
+  isUserAssignedToPosko,
+} from '../lib/validation';
+import {formatDriveFileSize} from '../lib/googleDrive';
+import {
+  getTrafficConditionBadgeClass,
+  type PoskoChatSendInput,
+} from './PoskoChatPopupPanel';
+
+interface PoskoChatBoxWidgetProps {
+  isOpen: boolean;
+  onToggleOpen: () => void;
+  poskos: Posko[];
+  assignments: PoskoAssignment[];
+  messages: PoskoChatMessage[];
+  isAuthenticated?: boolean;
+  currentUserUid?: string | null;
+  userBadge?: UserBadge | null;
+  userDisplayName?: string;
+  isAdmin?: boolean;
+  driveConnected?: boolean;
+  onConnectDrive?: () => Promise<void>;
+  onSendMessage?: (input: PoskoChatSendInput) => Promise<void>;
+  onDeleteMessage?: (msg: PoskoChatMessage) => Promise<void>;
+  onBackupChatToDrive?: (msg: PoskoChatMessage) => Promise<void>;
+  backingUpChatId?: string | null;
+  onFocusPosko?: (posko: Posko) => void;
+  fullScreen?: boolean;
+}
+
+const QUICK_EMOJIS = ['👍', '✅', '🚦', '⚠️', '🚨', '📍', '📸', '🙏'];
+
+function getDayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function formatDayDividerLabel(date: Date): string {
+  const now = new Date();
+  const todayKey = getDayKey(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const yesterdayKey = getDayKey(yesterday);
+  const key = getDayKey(date);
+  if (key === todayKey) return 'Hari Ini';
+  if (key === yesterdayKey) return 'Kemarin';
+  return date.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function formatBubbleTime(msg: PoskoChatMessage): string {
+  const date = msg.createdAt?.toDate ? msg.createdAt.toDate() : null;
+  if (!date) return 'Baru saja';
+  return date.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function PoskoChatBoxWidget({
+  isOpen,
+  onToggleOpen,
+  poskos,
+  assignments,
+  messages,
+  isAuthenticated = false,
+  currentUserUid = null,
+  userBadge = null,
+  userDisplayName,
+  isAdmin = false,
+  driveConnected = false,
+  onConnectDrive,
+  onSendMessage,
+  onDeleteMessage,
+  onBackupChatToDrive,
+  backingUpChatId = null,
+  onFocusPosko,
+  fullScreen = false,
+}: PoskoChatBoxWidgetProps) {
+  const realPoskos = useMemo(
+    () => poskos.filter((p) => !p.id.startsWith('preview_')),
+    [poskos]
+  );
+
+  const assignedPoskos = useMemo(
+    () =>
+      getUserAssignedPoskos({
+        userBadge,
+        poskos: realPoskos,
+        assignments,
+        isAdmin,
+      }),
+    [userBadge, realPoskos, assignments, isAdmin]
+  );
+
+  // Selected room filter: 'ALL' or specific poskoId
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('ALL');
+  // Target Posko when composer sends from 'ALL' view (Admin picks any; Officer locked to assigned)
+  const [targetPoskoId, setTargetPoskoId] = useState<string>('');
+  const [selectedCondition, setSelectedCondition] =
+    useState<TrafficSituationCondition>('Lancar');
+  const [selectedTemplateLabel, setSelectedTemplateLabel] = useState<string>('');
+  const [draftMessage, setDraftMessage] = useState<string>('');
+  const [replyTarget, setReplyTarget] = useState<{
+    id: string;
+    senderLabel: string;
+    snippet: string;
+    poskoId: string;
+  } | null>(null);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string>('');
+  const [showTemplatesTray, setShowTemplatesTray] = useState(false);
+  const [showEmojiTray, setShowEmojiTray] = useState(false);
+  const [showSearchBar, setShowSearchBar] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    caption: string;
+    driveUrl?: string;
+  } | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const seenMsgIdsRef = useRef<Set<string>>(new Set());
+  const initializedUnreadRef = useRef(false);
+
+  // Sync default room for Posko user on initial load / assignment updates
+  useEffect(() => {
+    if (isAdmin) {
+      if (!targetPoskoId && realPoskos.length > 0) {
+        setTargetPoskoId(realPoskos[0].id);
+      }
+      return;
+    }
+    if (assignedPoskos.length > 0) {
+      setSelectedRoomId((prev) =>
+        prev === 'ALL' || !realPoskos.some((p) => p.id === prev)
+          ? assignedPoskos[0].id
+          : prev
+      );
+      setTargetPoskoId(assignedPoskos[0].id);
+    } else {
+      setTargetPoskoId('');
+    }
+  }, [isAdmin, assignedPoskos, realPoskos, targetPoskoId]);
+
+  // Unread counter while box is collapsed
+  useEffect(() => {
+    if (!initializedUnreadRef.current) {
+      seenMsgIdsRef.current = new Set(messages.map((m) => m.id));
+      initializedUnreadRef.current = true;
+      return;
+    }
+
+    let newlyArrived = 0;
+    for (const msg of messages) {
+      if (!seenMsgIdsRef.current.has(msg.id)) {
+        seenMsgIdsRef.current.add(msg.id);
+        if (!isOpen && msg.senderUid !== currentUserUid) {
+          newlyArrived += 1;
+        }
+      }
+    }
+    if (newlyArrived > 0 && !isOpen) {
+      setUnreadCount((c) => c + newlyArrived);
+    }
+  }, [messages, isOpen, currentUserUid]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setUnreadCount(0);
+    }
+  }, [isOpen]);
+
+  // Create and revoke object preview URL for attached image
+  useEffect(() => {
+    if (!attachmentFile || !attachmentFile.type.startsWith('image/')) {
+      setAttachmentPreviewUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(attachmentFile);
+    setAttachmentPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [attachmentFile]);
+
+  const sortedMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...messages]
+      .filter((msg) => {
+        if (selectedRoomId !== 'ALL' && msg.poskoId !== selectedRoomId) {
+          return false;
+        }
+        if (q) {
+          const sender = formatChatSenderLabel(msg).toLowerCase();
+          const haystack = `${msg.message} ${sender} ${msg.poskoCode} ${msg.poskoName} ${
+            msg.attachmentName || ''
+          }`.toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+  }, [messages, selectedRoomId, searchQuery]);
+
+  useEffect(() => {
+    if (isOpen) {
+      feedEndRef.current?.scrollIntoView({behavior: 'smooth', block: 'end'});
+    }
+  }, [isOpen, sortedMessages.length, selectedRoomId]);
+
+  const activeTemplateGroup = useMemo(
+    () =>
+      TRAFFIC_CHAT_TEMPLATES.find((g) => g.condition === selectedCondition) ||
+      TRAFFIC_CHAT_TEMPLATES[0],
+    [selectedCondition]
+  );
+
+  // Determine which Posko a message will be sent to
+  const activeSendPosko = useMemo(() => {
+    if (selectedRoomId !== 'ALL') {
+      return realPoskos.find((p) => p.id === selectedRoomId) || null;
+    }
+    if (isAdmin) {
+      return realPoskos.find((p) => p.id === targetPoskoId) || realPoskos[0] || null;
+    }
+    return assignedPoskos.find((p) => p.id === targetPoskoId) || assignedPoskos[0] || null;
+  }, [selectedRoomId, realPoskos, isAdmin, targetPoskoId, assignedPoskos]);
+
+  const canSendInActivePosko = useMemo(() => {
+    if (!isAuthenticated || !onSendMessage || !activeSendPosko) return false;
+    if (isAdmin) return true;
+    return isUserAssignedToPosko({
+      poskoId: activeSendPosko.id,
+      userBadge,
+      poskos: realPoskos,
+      assignments,
+      isAdmin: false,
+    });
+  }, [isAuthenticated, onSendMessage, activeSendPosko, isAdmin, userBadge, realPoskos, assignments]);
+
+  // Self display badge formatted as "<Nama Depan> · <Nomor Posko>"
+  const currentUserShortBadge = useMemo(() => {
+    const first = getFirstName(userBadge?.displayName || userDisplayName);
+    if (isAdmin) return `${first} · ADMIN`;
+    if (assignedPoskos.length > 0) return `${first} · ${assignedPoskos[0].code}`;
+    return `${first} · NON-POS`;
+  }, [userBadge?.displayName, userDisplayName, isAdmin, assignedPoskos]);
+
+  const handlePickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > FIELD_LIMITS.chatAttachmentSizeMax) {
+      setSendError('Ukuran file lampiran maksimal 25 MB.');
+      return;
+    }
+    setAttachmentFile(file);
+    setSendError(null);
+  };
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!onSendMessage || sending || !activeSendPosko || !canSendInActivePosko) return;
+
+    const trimmed = draftMessage.trim();
+    if (trimmed.length < FIELD_LIMITS.chatMessageMin && !attachmentFile) {
+      setSendError('Ketik pesan atau lampirkan foto/file terlebih dahulu.');
+      return;
+    }
+
+    setSending(true);
+    setSendError(null);
+    try {
+      await onSendMessage({
+        posko: activeSendPosko,
+        condition: selectedCondition,
+        templateLabel: selectedTemplateLabel || (attachmentFile ? 'Lampiran File' : 'Chat Posko'),
+        message: trimmed,
+        replyTo: replyTarget
+          ? {
+              id: replyTarget.id,
+              senderLabel: replyTarget.senderLabel,
+              snippet: replyTarget.snippet,
+            }
+          : null,
+        attachmentFile,
+      });
+      setDraftMessage('');
+      setSelectedTemplateLabel('');
+      setReplyTarget(null);
+      setAttachmentFile(null);
+      setShowTemplatesTray(false);
+      setShowEmojiTray(false);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Gagal mengirim pesan chat.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleDelete = async (msg: PoskoChatMessage) => {
+    if (!onDeleteMessage || deletingId) return;
+    setDeletingId(msg.id);
+    try {
+      await onDeleteMessage(msg);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const latestMessage = messages[messages.length - 1];
+
+  if (fullScreen && !isOpen) {
+    return null;
+  }
+
+  return (
+    <>
+      <div
+        className={
+          fullScreen
+            ? 'fixed inset-0 z-50 flex flex-col bg-[#ECE5DD] dark:bg-[#0E0D0C]'
+            : 'pointer-events-auto flex flex-col items-start max-w-full'
+        }
+      >
+        {!isOpen ? (
+          /* COLLAPSED COMPACT TRANSLUCENT TRIGGER BAR UNDER MENU */
+          <button
+            type="button"
+            onClick={onToggleOpen}
+            aria-expanded={false}
+            aria-label="Buka kotak chat posko"
+            className="h-9 pl-2.5 pr-3 rounded-2xl bg-white/68 dark:bg-stone-950/68 hover:bg-white/86 dark:hover:bg-stone-900/86 backdrop-blur-md border border-white/65 dark:border-stone-700/65 shadow-lg inline-flex items-center gap-2 text-xs text-slate-900 dark:text-stone-100 transition-all cursor-pointer max-w-[calc(100vw-1.5rem)]"
+          >
+            <span className="relative w-6 h-6 rounded-full bg-[#128C7E] text-white inline-flex items-center justify-center shrink-0 shadow-xs">
+              <MessageCircle className="w-3.5 h-3.5" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold inline-flex items-center justify-center border border-white dark:border-stone-900">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </span>
+
+            <span className="font-bold whitespace-nowrap">Chat Posko</span>
+
+            {isAuthenticated && (
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-500/25 text-[10px] font-bold whitespace-nowrap">
+                {currentUserShortBadge}
+              </span>
+            )}
+
+            {latestMessage && (
+              <span className="hidden md:inline text-[11px] text-slate-600 dark:text-stone-400 truncate max-w-[155px]">
+                {formatChatSenderLabel(latestMessage)}:{' '}
+                {latestMessage.message || latestMessage.attachmentName}
+              </span>
+            )}
+
+            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#128C7E] dark:text-emerald-400 whitespace-nowrap shrink-0 ml-0.5">
+              <span>Buka</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        ) : (
+          /* EXPANDED TRANSLUCENT WHATSAPP-STYLE CHAT BOX OR FULL-PAGE MOBILE CHAT */
+          <section
+            aria-label="Kotak Chat Posko dan Admin"
+            className={
+              fullScreen
+                ? 'flex-1 min-h-0 w-full flex flex-col bg-white/95 dark:bg-stone-950 overflow-hidden'
+                : 'w-[345px] sm:w-[385px] max-w-[calc(100vw-1.25rem)] h-[min(430px,calc(100vh-320px))] min-h-[300px] flex flex-col rounded-2xl bg-white/74 dark:bg-stone-950/76 backdrop-blur-xl border border-white/70 dark:border-stone-700/70 shadow-2xl overflow-hidden'
+            }
+          >
+            {/* Header Bar (WhatsApp-inspired bar) */}
+            <div
+              className={`px-3 ${
+                fullScreen ? 'pt-safe pb-2.5' : 'py-2'
+              } bg-[#075E54]/92 dark:bg-[#0B3B36]/95 backdrop-blur-md text-white flex items-center justify-between gap-2 shrink-0`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {fullScreen && (
+                  <button
+                    type="button"
+                    onClick={onToggleOpen}
+                    aria-label="Kembali dari halaman chat"
+                    className="w-8 h-8 rounded-full hover:bg-white/15 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                )}
+                <div className="w-8 h-8 rounded-full bg-[#25D366] text-slate-950 inline-flex items-center justify-center shrink-0">
+                  <MessageCircle className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="text-xs sm:text-sm font-bold truncate flex items-center gap-1.5">
+                    <span>Chat Posko &amp; Admin</span>
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-white/20 text-white shrink-0">
+                      {sortedMessages.length}
+                    </span>
+                  </div>
+                  <div className="text-[10px] sm:text-[11px] text-emerald-100 truncate">
+                    {isAuthenticated ? currentUserShortBadge : 'Mode Pratinjau'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {isAuthenticated && onConnectDrive && (
+                  <button
+                    type="button"
+                    onClick={() => void onConnectDrive()}
+                    title={
+                      driveConnected
+                        ? 'Google Drive terhubung — lampiran file chat dicadangkan otomatis ke folder absensi'
+                        : 'Hubungkan Google Drive agar file chat otomatis terbackup ke folder dokumentasi & absensi'
+                    }
+                    className={`h-8 px-2.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      driveConnected
+                        ? 'bg-emerald-400/25 text-emerald-100 border border-emerald-300/40'
+                        : 'bg-amber-400/90 hover:bg-amber-400 text-slate-950'
+                    }`}
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span className={fullScreen ? 'inline' : 'hidden sm:inline'}>
+                      {driveConnected ? 'Drive Aktif' : 'Backup Drive'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSearchBar((v) => !v);
+                    if (showSearchBar) setSearchQuery('');
+                  }}
+                  aria-label="Cari pesan chat"
+                  className="w-8 h-8 rounded-full hover:bg-white/15 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleOpen}
+                  aria-label="Tutup halaman chat"
+                  className="h-8 px-2.5 rounded-full bg-white/15 hover:bg-white/25 text-[11px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <span>Tutup</span>
+                  {fullScreen ? (
+                    <X className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Channel Filter + Optional Search Bar */}
+            <div className="px-2.5 py-1.5 bg-white/55 dark:bg-stone-900/55 border-b border-slate-200/60 dark:border-stone-800/70 space-y-1.5 shrink-0">
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Pilih ruang chat posko"
+                  value={selectedRoomId}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSelectedRoomId(next);
+                    if (next !== 'ALL') {
+                      const found = realPoskos.find((p) => p.id === next);
+                      if (found && onFocusPosko) {
+                        onFocusPosko(found);
+                      }
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-7 px-2 rounded-lg text-[11px] font-semibold bg-white/80 dark:bg-stone-800/85 border border-slate-200/80 dark:border-stone-700 text-slate-900 dark:text-stone-100 focus:outline-none cursor-pointer"
+                >
+                  <option value="ALL">
+                    Semua Posko &amp; Admin ({messages.length})
+                  </option>
+                  {assignedPoskos.length > 0 && !isAdmin && (
+                    <optgroup label="Titik Penugasan Anda">
+                      {assignedPoskos.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          ★ {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label={isAdmin ? 'Pilih Posko' : 'Posko Lainnya (Baca Saja)'}>
+                    {realPoskos
+                      .filter((p) => isAdmin || !assignedPoskos.some((ap) => ap.id === p.id))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                  </optgroup>
+                </select>
+
+                {selectedRoomId === 'ALL' &&
+                  ((isAdmin && realPoskos.length > 0) ||
+                    (!isAdmin && assignedPoskos.length > 1)) && (
+                    <select
+                      aria-label="Tujuan Posko saat mengirim dari Semua Posko"
+                      value={targetPoskoId}
+                      onChange={(e) => setTargetPoskoId(e.target.value)}
+                      className="max-w-[120px] h-7 px-2 rounded-lg text-[10px] font-bold bg-emerald-50/90 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 focus:outline-none cursor-pointer"
+                    >
+                      {(isAdmin ? realPoskos : assignedPoskos).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          Kirim: {p.code}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+              </div>
+
+              {showSearchBar && (
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama depan, nomor posko, pesan, atau file..."
+                    className="w-full h-7 pl-2.5 pr-7 text-[11px] rounded-lg bg-white/90 dark:bg-stone-800 border border-slate-200 dark:border-stone-700 text-slate-900 dark:text-stone-100 focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Bersihkan pencarian"
+                      className="absolute right-1.5 top-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* WhatsApp-style Message Feed */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-2 bg-[#ECE5DD]/45 dark:bg-stone-900/45">
+              {sortedMessages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center px-4 py-6 text-slate-600 dark:text-stone-400 space-y-1.5">
+                  <MessageCircle className="w-6 h-6 text-[#128C7E]/70" />
+                  <div className="text-xs font-semibold">Belum ada percakapan</div>
+                  <p className="text-[11px] leading-snug">
+                    {selectedRoomId === 'ALL'
+                      ? 'Kirim pesan, foto situasi, atau file laporan posko di sini.'
+                      : 'Belum ada pesan atau laporan di ruang posko ini.'}
+                  </p>
+                </div>
+              ) : (
+                sortedMessages.map((msg, idx) => {
+                  const isOwn = Boolean(currentUserUid && msg.senderUid === currentUserUid);
+                  const canDelete = Boolean(onDeleteMessage && (isAdmin || isOwn));
+                  const senderLabel = formatChatSenderLabel(msg);
+                  const isAdminSender =
+                    msg.senderPoskoCode === 'ADMIN' || msg.senderRoleLabel === 'Admin Posko';
+                  const hasDriveLink = isSafeHttpsUrl(msg.driveFileUrl);
+                  const isImageAttachment = Boolean(
+                    msg.attachmentDataUrl || msg.attachmentMimeType?.startsWith('image/')
+                  );
+                  const msgDate = msg.createdAt?.toDate ? msg.createdAt.toDate() : null;
+                  const prevDate =
+                    idx > 0 && sortedMessages[idx - 1].createdAt?.toDate
+                      ? sortedMessages[idx - 1].createdAt!.toDate()
+                      : null;
+                  const showDayDivider =
+                    msgDate && (!prevDate || getDayKey(msgDate) !== getDayKey(prevDate));
+
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {showDayDivider && msgDate && (
+                        <div className="flex justify-center py-0.5">
+                          <span className="px-2.5 py-0.5 rounded-full bg-white/75 dark:bg-stone-800/80 border border-slate-200/70 dark:border-stone-700 text-[10px] font-semibold text-slate-600 dark:text-stone-300 shadow-2xs">
+                            {formatDayDividerLabel(msgDate)}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                        <div
+                          className={`group relative max-w-[88%] rounded-2xl px-2.5 py-1.5 border shadow-xs space-y-1 ${
+                            isOwn
+                              ? 'bg-[#DCF8C6]/88 dark:bg-[#064E3B]/78 border-emerald-300/70 dark:border-emerald-700/70 rounded-tr-xs'
+                              : 'bg-white/88 dark:bg-stone-900/88 border-white/80 dark:border-stone-700/80 rounded-tl-xs'
+                          }`}
+                        >
+                          {/* Sender Top Row: <Nama Depan> · <Nomor Posko> + Condition + Actions */}
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-[10px] font-extrabold truncate ${
+                                isAdminSender
+                                  ? 'text-[#C23B26] dark:text-[#FB923C]'
+                                  : 'text-[#075E54] dark:text-emerald-300'
+                              }`}
+                            >
+                              {senderLabel}
+                            </span>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {msg.condition !== 'Lancar' && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${getTrafficConditionBadgeClass(
+                                    msg.condition
+                                  )}`}
+                                >
+                                  {msg.condition}
+                                </span>
+                              )}
+
+                              {canSendInActivePosko && (
+                                <button
+                                  type="button"
+                                  title="Balas pesan ini"
+                                  aria-label="Balas pesan"
+                                  onClick={() => {
+                                    setReplyTarget({
+                                      id: msg.id,
+                                      senderLabel,
+                                      snippet:
+                                        msg.message ||
+                                        (msg.attachmentName ? `📎 ${msg.attachmentName}` : 'Pesan'),
+                                      poskoId: msg.poskoId,
+                                    });
+                                    if (isAdmin && selectedRoomId === 'ALL') {
+                                      setTargetPoskoId(msg.poskoId);
+                                    }
+                                  }}
+                                  className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                                >
+                                  <Reply className="w-3 h-3" />
+                                </button>
+                              )}
+
+                              {canDelete &&
+                                (confirmDeleteId === msg.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === msg.id}
+                                    onClick={() => void handleDelete(msg)}
+                                    className="text-[9px] font-bold text-red-700 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded cursor-pointer"
+                                  >
+                                    {deletingId === msg.id ? '...' : 'Hapus'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label="Hapus pesan"
+                                    onClick={() => setConfirmDeleteId(msg.id)}
+                                    className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                ))}
+                            </div>
+                          </div>
+
+                          {/* Quoted Reply Box (WhatsApp style) */}
+                          {msg.replyToSender && (
+                            <div className="pl-2 border-l-2 border-[#128C7E] bg-black/5 dark:bg-white/5 rounded-r-md py-0.5 pr-1.5 text-[10px]">
+                              <div className="font-bold text-[#075E54] dark:text-emerald-300 truncate">
+                                {msg.replyToSender}
+                              </div>
+                              <div className="text-slate-600 dark:text-stone-300 truncate">
+                                {msg.replyToSnippet}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Image Attachment */}
+                          {isImageAttachment && msg.attachmentDataUrl && (
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxImage({
+                                    src: msg.attachmentDataUrl!,
+                                    caption: `${senderLabel} · ${msg.message || msg.attachmentName || ''}`,
+                                    driveUrl: hasDriveLink ? msg.driveFileUrl : undefined,
+                                  })
+                                }
+                                className="block w-full overflow-hidden rounded-xl border border-black/10 dark:border-white/10 cursor-pointer"
+                              >
+                                <img
+                                  src={msg.attachmentDataUrl}
+                                  alt={msg.attachmentName || 'Foto lampiran chat posko'}
+                                  className="w-full max-h-40 object-cover"
+                                />
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Document / File Attachment Card & Google Drive Backup Link */}
+                          {msg.attachmentName && (
+                            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-black/5 dark:bg-white/10 border border-black/10 dark:border-white/10 text-[10px]">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {isImageAttachment ? (
+                                  <ImageIcon className="w-3.5 h-3.5 text-[#128C7E] shrink-0" />
+                                ) : (
+                                  <FileText className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-slate-800 dark:text-stone-100 truncate">
+                                    {msg.attachmentName}
+                                  </div>
+                                  {msg.attachmentSize ? (
+                                    <div className="text-[9px] text-slate-500 dark:text-stone-400">
+                                      {formatDriveFileSize(String(msg.attachmentSize))}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </div>
+
+                              {hasDriveLink ? (
+                                <a
+                                  href={msg.driveFileUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-0.5 shrink-0"
+                                >
+                                  <span>Drive</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              ) : (isAdmin || isOwn) && msg.attachmentDataUrl && onBackupChatToDrive ? (
+                                <button
+                                  type="button"
+                                  disabled={backingUpChatId === msg.id}
+                                  onClick={() => void onBackupChatToDrive(msg)}
+                                  className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                                >
+                                  <CloudUpload className="w-2.5 h-2.5" />
+                                  <span>{backingUpChatId === msg.id ? '...' : 'Backup'}</span>
+                                </button>
+                              ) : null}
+                            </div>
+                          )}
+
+                          {/* Message Body */}
+                          {msg.message && (
+                            <p className="text-[11.5px] text-slate-900 dark:text-stone-100 leading-snug whitespace-pre-wrap break-words">
+                              {msg.message}
+                            </p>
+                          )}
+
+                          {/* Footer: Posko tag (in ALL view) + Timestamp + CheckCheck */}
+                          <div className="flex items-center justify-between gap-2 text-[9.5px] text-slate-500 dark:text-stone-400">
+                            <span className="truncate">
+                              {selectedRoomId === 'ALL' ? `Pos: ${msg.poskoCode}` : msg.templateLabel}
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-mono shrink-0">
+                              <span>{formatBubbleTime(msg)}</span>
+                              {isOwn && (
+                                <CheckCheck
+                                  className={`w-3 h-3 ${
+                                    hasDriveLink || !msg.attachmentName
+                                      ? 'text-sky-600 dark:text-sky-400'
+                                      : 'text-slate-400'
+                                  }`}
+                                />
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })
+              )}
+              <div ref={feedEndRef} />
+            </div>
+
+            {/* Footer Composer / Assignment Gate */}
+            {!isAuthenticated || !onSendMessage ? (
+              <div
+                className={`px-3 py-2.5 ${
+                  fullScreen ? 'pb-safe' : ''
+                } bg-white/75 dark:bg-stone-900/80 border-t border-slate-200/70 dark:border-stone-800 text-[11px] text-slate-600 dark:text-stone-300 flex items-center gap-2 shrink-0`}
+              >
+                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>Masuk dengan akun Google untuk menggunakan chat posko.</span>
+              </div>
+            ) : realPoskos.length === 0 ? (
+              <div
+                className={`px-3 py-2.5 ${
+                  fullScreen ? 'pb-safe' : ''
+                } bg-amber-50/85 dark:bg-amber-950/60 border-t border-amber-200/70 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 shrink-0`}
+              >
+                Belum ada titik Posko aktif pada kegiatan ini.
+              </div>
+            ) : !canSendInActivePosko ? (
+              /* ENFORCED LOCK FOR POSKO USERS OUTSIDE ASSIGNED POSKO */
+              <div
+                className={`px-3 py-2.5 ${
+                  fullScreen ? 'pb-safe' : ''
+                } bg-amber-50/90 dark:bg-amber-950/70 border-t border-amber-200/80 dark:border-amber-800/80 text-[11px] text-amber-950 dark:text-amber-100 space-y-1.5 shrink-0`}
+              >
+                <div className="flex items-start gap-2">
+                  <Lock className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span className="leading-snug">
+                    {assignedPoskos.length > 0
+                      ? `Kolom chat terkunci di luar titik penugasan. Anda hanya dapat mengirim pesan di ${assignedPoskos
+                          .map((p) => p.code)
+                          .join(', ')}.`
+                      : 'Kolom chat terkunci — Anda belum memiliki penugasan di titik posko mana pun oleh Admin.'}
+                  </span>
+                </div>
+                {assignedPoskos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoomId(assignedPoskos[0].id)}
+                    className="px-2.5 py-1 rounded-lg bg-[#128C7E] hover:bg-[#0E7468] text-white text-[10px] font-bold cursor-pointer"
+                  >
+                    Buka Chat Posko Saya ({assignedPoskos[0].code})
+                  </button>
+                )}
+              </div>
+            ) : (
+              /* ACTIVE WHATSAPP-STYLE COMPOSER */
+              <form
+                onSubmit={(e) => void handleSubmit(e)}
+                className={`p-2 ${
+                  fullScreen ? 'pb-safe' : ''
+                } bg-white/85 dark:bg-stone-900/90 border-t border-slate-200/70 dark:border-stone-800 space-y-1.5 shrink-0`}
+              >
+                {/* Reply Preview */}
+                {replyTarget && (
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-emerald-50/90 dark:bg-emerald-950/60 border-l-4 border-[#128C7E] text-[10px]">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#075E54] dark:text-emerald-300 truncate">
+                        Membalas {replyTarget.senderLabel}
+                      </div>
+                      <div className="text-slate-600 dark:text-stone-300 truncate">
+                        {replyTarget.snippet}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTarget(null)}
+                      aria-label="Batal balas"
+                      className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Pending File/Image Attachment Preview */}
+                {attachmentFile && (
+                  <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-sky-50/90 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-[10px]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {attachmentPreviewUrl ? (
+                        <img
+                          src={attachmentPreviewUrl}
+                          alt="Pratinjau lampiran"
+                          className="w-8 h-8 rounded object-cover border border-sky-300 shrink-0"
+                        />
+                      ) : (
+                        <FileText className="w-4 h-4 text-[#EA580C] shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 dark:text-stone-100 truncate">
+                          {attachmentFile.name}
+                        </div>
+                        <div className="text-[9px] text-slate-500 dark:text-stone-400">
+                          {formatDriveFileSize(String(attachmentFile.size))} · Backup folder absensi Drive
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttachmentFile(null)}
+                      aria-label="Hapus lampiran"
+                      className="p-0.5 text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Collapsible Templates & Condition Tray */}
+                {showTemplatesTray && (
+                  <div className="p-1.5 rounded-xl bg-slate-50/90 dark:bg-stone-800/90 border border-slate-200/80 dark:border-stone-700 space-y-1.5">
+                    <div className="flex flex-wrap gap-1">
+                      {TRAFFIC_CHAT_TEMPLATES.map((g) => (
+                        <button
+                          key={g.condition}
+                          type="button"
+                          onClick={() => setSelectedCondition(g.condition)}
+                          className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border cursor-pointer ${
+                            selectedCondition === g.condition
+                              ? getTrafficConditionBadgeClass(g.condition)
+                              : 'bg-white dark:bg-stone-900 text-slate-600 dark:text-stone-300 border-slate-200 dark:border-stone-700'
+                          }`}
+                        >
+                          {g.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {activeTemplateGroup.templates.map((tpl) => (
+                        <button
+                          key={tpl.label}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTemplateLabel(tpl.label);
+                            setDraftMessage(tpl.text);
+                            setSendError(null);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-white dark:bg-stone-900 hover:bg-emerald-50 dark:hover:bg-emerald-950 border border-slate-200 dark:border-stone-700 text-[9.5px] font-medium text-slate-700 dark:text-stone-200 cursor-pointer"
+                        >
+                          + {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Collapsible Emoji Tray */}
+                {showEmojiTray && (
+                  <div className="flex items-center gap-1 px-1.5 py-1 rounded-xl bg-slate-50/90 dark:bg-stone-800/90 border border-slate-200/80 dark:border-stone-700">
+                    {QUICK_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => setDraftMessage((prev) => `${prev}${em}`)}
+                        className="w-7 h-7 rounded-lg hover:bg-white dark:hover:bg-stone-700 text-sm inline-flex items-center justify-center cursor-pointer"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {sendError && (
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-red-50 dark:bg-red-950/70 border border-red-200 dark:border-red-900 text-[10px] text-red-800 dark:text-red-200">
+                    <AlertCircle className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{sendError}</span>
+                  </div>
+                )}
+
+                {/* Input Row */}
+                <div className="flex items-end gap-1.5">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip"
+                    onChange={handlePickFile}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmojiTray((v) => !v);
+                      setShowTemplatesTray(false);
+                    }}
+                    title="Emoji cepat"
+                    aria-label="Pilih emoji"
+                    className={`w-8 h-8 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      showEmojiTray
+                        ? 'bg-[#128C7E] text-white'
+                        : 'bg-slate-100 dark:bg-stone-800 text-slate-600 dark:text-stone-300 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTemplatesTray((v) => !v);
+                      setShowEmojiTray(false);
+                    }}
+                    title="Pilih status & template laporan lalin"
+                    aria-label="Template situasi lalu lintas"
+                    className={`w-8 h-8 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      showTemplatesTray
+                        ? 'bg-[#EA580C] text-white'
+                        : 'bg-slate-100 dark:bg-stone-800 text-slate-600 dark:text-stone-300 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Lampirkan foto / file (otomatis backup Google Drive)"
+                    aria-label="Lampirkan foto atau file"
+                    className={`w-8 h-8 rounded-full inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                      attachmentFile
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-slate-100 dark:bg-stone-800 text-slate-600 dark:text-stone-300 hover:bg-slate-200'
+                    }`}
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
+
+                  <textarea
+                    rows={1}
+                    maxLength={FIELD_LIMITS.chatMessageMax}
+                    value={draftMessage}
+                    onChange={(e) => {
+                      setDraftMessage(e.target.value);
+                      if (sendError) setSendError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSubmit();
+                      }
+                    }}
+                    placeholder={`Ketik pesan ke ${activeSendPosko?.code || 'Posko'}...`}
+                    className="flex-1 min-w-0 min-h-[34px] max-h-20 px-3 py-1.5 text-xs bg-white/95 dark:bg-stone-800 border border-slate-300/80 dark:border-stone-700 rounded-2xl resize-none text-slate-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[#128C7E]/30 focus:border-[#128C7E]"
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={
+                      sending ||
+                      (draftMessage.trim().length < FIELD_LIMITS.chatMessageMin && !attachmentFile)
+                    }
+                    aria-label="Kirim pesan"
+                    className="w-9 h-9 rounded-full bg-[#128C7E] hover:bg-[#0E7468] disabled:opacity-45 text-white inline-flex items-center justify-center shrink-0 shadow-sm cursor-pointer transition-colors"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* Inline Photo Lightbox */}
+      {lightboxImage && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-[60] bg-slate-950/88 backdrop-blur-sm flex flex-col p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div className="flex items-center justify-between gap-3 text-white pb-3">
+            <span className="text-xs font-semibold truncate">{lightboxImage.caption}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {lightboxImage.driveUrl && (
+                <a
+                  href={lightboxImage.driveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <span>Buka di Drive</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Tutup pratinjau foto"
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <div
+            className="flex-1 min-h-0 flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.caption}
+              className="max-h-full max-w-full rounded-2xl object-contain border border-white/20 shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

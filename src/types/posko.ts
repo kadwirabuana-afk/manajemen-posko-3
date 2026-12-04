@@ -239,7 +239,18 @@ export interface PoskoChatMessage {
   message: string;
   senderUid: string;
   senderName: string;
+  senderFirstName?: string;
+  senderPoskoCode?: string;
   senderRoleLabel: string;
+  replyToId?: string;
+  replyToSender?: string;
+  replyToSnippet?: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSize?: number;
+  attachmentDataUrl?: string;
+  driveFileUrl?: string;
+  driveFileId?: string;
   isActive: boolean;
   createdAt?: Timestamp;
 }

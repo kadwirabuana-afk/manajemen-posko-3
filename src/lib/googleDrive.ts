@@ -284,6 +284,139 @@ export async function uploadFileToDrive(
   return (await res.json()) as DrivePhotoFile;
 }
 
+export async function uploadChatAttachmentToDrive(
+  accessToken: string,
+  params: {
+    chatId: string;
+    file: File;
+    poskoCode: string;
+    poskoName: string;
+    senderName: string;
+    condition?: string;
+  }
+): Promise<DrivePhotoFile> {
+  const folder = await ensurePoskoLalinFolder(accessToken);
+  const nowDate = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const safePosko = sanitizeFileNamePart(params.poskoCode || params.poskoName, 20);
+  const firstName = sanitizeFileNamePart(params.senderName.split(/\s+/)[0] || 'Petugas', 20);
+  const dotIdx = params.file.name.lastIndexOf('.');
+  const rawBase = dotIdx > 0 ? params.file.name.slice(0, dotIdx) : params.file.name;
+  const rawExt = dotIdx > 0 ? params.file.name.slice(dotIdx).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10) : '';
+  const cleanBase = sanitizeFileNamePart(rawBase, 32);
+  const fileName = `ChatPos_${safePosko}_${nowDate}_${firstName}_${cleanBase}${rawExt}`;
+
+  const metadata = {
+    name: fileName,
+    parents: [folder.id],
+    description: [
+      `Chat Posko: ${params.poskoCode} - ${params.poskoName}`,
+      `Pengirim: ${params.senderName}`,
+      params.condition ? `Situasi: ${params.condition}` : '',
+      `File Asli: ${params.file.name}`,
+    ]
+      .filter(Boolean)
+      .join(' | '),
+    appProperties: {
+      chatId: params.chatId,
+      source: 'posko_chat',
+      poskoName: `${params.poskoCode} ${params.poskoName}`.slice(0, 100),
+      officerName: params.senderName.slice(0, 100),
+      checkInDate: new Date().toISOString().slice(0, 10),
+    },
+  };
+
+  const formData = new FormData();
+  formData.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], {type: 'application/json'})
+  );
+  formData.append('file', params.file, fileName);
+
+  const uploadUrl = `${DRIVE_UPLOAD_ENDPOINT}?uploadType=multipart&fields=${encodeURIComponent(
+    'id,name,mimeType,webViewLink,thumbnailLink,createdTime,size,description,appProperties'
+  )}`;
+
+  const res = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: formData,
+  });
+
+  if (!res.ok) {
+    throw await parseDriveError(res);
+  }
+
+  return (await res.json()) as DrivePhotoFile;
+}
+
+export async function uploadChatDataUrlToDrive(
+  accessToken: string,
+  params: {
+    chatId: string;
+    dataUrl: string;
+    fileName?: string;
+    poskoCode: string;
+    poskoName: string;
+    senderName: string;
+    condition?: string;
+  }
+): Promise<DrivePhotoFile> {
+  const folder = await ensurePoskoLalinFolder(accessToken);
+  const photoBlob = dataUrlToBlob(params.dataUrl);
+  const nowDate = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const safePosko = sanitizeFileNamePart(params.poskoCode || params.poskoName, 20);
+  const firstName = sanitizeFileNamePart(params.senderName.split(/\s+/)[0] || 'Petugas', 20);
+  const shortId = sanitizeFileNamePart(params.chatId.slice(-5), 8);
+  const cleanOrig = params.fileName ? sanitizeFileNamePart(params.fileName.replace(/\.[^.]+$/, ''), 24) : 'Foto';
+  const fileName = `ChatPos_${safePosko}_${nowDate}_${firstName}_${cleanOrig}_${shortId}.jpg`;
+
+  const metadata = {
+    name: fileName,
+    parents: [folder.id],
+    description: [
+      `Chat Posko: ${params.poskoCode} - ${params.poskoName}`,
+      `Pengirim: ${params.senderName}`,
+      params.condition ? `Situasi: ${params.condition}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | '),
+    appProperties: {
+      chatId: params.chatId,
+      source: 'posko_chat',
+      poskoName: `${params.poskoCode} ${params.poskoName}`.slice(0, 100),
+      officerName: params.senderName.slice(0, 100),
+      checkInDate: new Date().toISOString().slice(0, 10),
+    },
+  };
+
+  const formData = new FormData();
+  formData.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], {type: 'application/json'})
+  );
+  formData.append('file', photoBlob, fileName);
+
+  const uploadUrl = `${DRIVE_UPLOAD_ENDPOINT}?uploadType=multipart&fields=${encodeURIComponent(
+    'id,name,mimeType,webViewLink,thumbnailLink,createdTime,size,description,appProperties'
+  )}`;
+
+  const res = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: formData,
+  });
+
+  if (!res.ok) {
+    throw await parseDriveError(res);
+  }
+
+  return (await res.json()) as DrivePhotoFile;
+}
+
 export async function listDriveAttendancePhotos(
   accessToken: string
 ): Promise<DrivePhotoFile[]> {

@@ -968,7 +968,7 @@
         },
         "message": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 0,
           "maxLength": 400
         },
         "senderUid": {
@@ -982,10 +982,64 @@
           "minLength": 2,
           "maxLength": 100
         },
+        "senderFirstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "senderPoskoCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
         "senderRoleLabel": {
           "type": "string",
           "minLength": 2,
           "maxLength": 60
+        },
+        "replyToId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "replyToSender": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "replyToSnippet": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "attachmentName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "attachmentMimeType": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "attachmentSize": {
+          "type": "number"
+        },
+        "attachmentDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 220000
+        },
+        "driveFileUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "driveFileId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
         },
         "isActive": {
           "type": "boolean"

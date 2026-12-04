@@ -20,6 +20,7 @@ import {
   type Posko,
   type PoskoAssignment,
   type PoskoChatMessage,
+  type UserBadge,
 } from '../types/posko';
 import {
   PoskoChatPopupPanel,
@@ -57,12 +58,12 @@ const POSKO_GATUR_EMBLEM_SRC = '/assets/aistudio/Perhubungan_Shield_Emblem_f9b09
 const KEMENHUB_DATA_EMBLEM_SRC =
   '/assets/aistudio/Kementerian_Perhubungan__Kemenhub__Logo_-_Colored_-_zonalogo.com_d4b03d08.png';
 
-const CARTO_LIGHT_TILE_URL =
-  'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-const CARTO_DARK_TILE_URL =
-  'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-const CARTO_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a>';
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSM_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
+const ESRI_STREET_FALLBACK_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{x}/{y}';
+const ESRI_ATTRIBUTION = 'Tiles &copy; Esri &mdash; OpenStreetMap contributors';
 
 export interface MapFocusTarget {
   lat: number;
@@ -78,9 +79,12 @@ interface PoskoMapProps {
   poskoChats?: PoskoChatMessage[];
   isAuthenticated?: boolean;
   currentUserUid?: string | null;
+  userBadge?: UserBadge | null;
   isAdmin?: boolean;
   onSendPoskoChat?: (input: PoskoChatSendInput) => Promise<void>;
   onDeletePoskoChat?: (msg: PoskoChatMessage) => Promise<void>;
+  onBackupChatToDrive?: (msg: PoskoChatMessage) => Promise<void>;
+  backingUpChatId?: string | null;
   focusTarget: MapFocusTarget | null;
   pickModeLabel?: string | null;
   pickedCoords?: LatLngPoint | null;
@@ -89,6 +93,7 @@ interface PoskoMapProps {
   onSelectPosko?: (posko: Posko) => void;
   trafficRefreshTrigger?: number;
   onBantenTrafficUpdate?: (snapshot: BantenTrafficSnapshot) => void;
+  onTomTomIncidentsUpdate?: (incidents: TomTomTrafficIncident[]) => void;
   fullBleed?: boolean;
   enableTrafficMonitor?: boolean;
   trafficLayerEnabled?: boolean;
@@ -827,9 +832,12 @@ export function PoskoMap({
   poskoChats = [],
   isAuthenticated = false,
   currentUserUid = null,
+  userBadge = null,
   isAdmin = false,
   onSendPoskoChat,
   onDeletePoskoChat,
+  onBackupChatToDrive,
+  backingUpChatId = null,
   focusTarget,
   pickModeLabel,
   pickedCoords,
@@ -838,6 +846,7 @@ export function PoskoMap({
   onSelectPosko,
   trafficRefreshTrigger = 0,
   onBantenTrafficUpdate,
+  onTomTomIncidentsUpdate,
   fullBleed = false,
   enableTrafficMonitor = true,
   trafficLayerEnabled: controlledTrafficLayer,
@@ -898,6 +907,10 @@ export function PoskoMap({
   useEffect(() => {
     onBantenTrafficUpdate?.(trafficSnapshot);
   }, [trafficSnapshot, onBantenTrafficUpdate]);
+
+  useEffect(() => {
+    onTomTomIncidentsUpdate?.(tomTomIncidents);
+  }, [tomTomIncidents, onTomTomIncidentsUpdate]);
 
   useEffect(() => {
     const onQuotaEvent = (ev: Event) => {
@@ -1073,7 +1086,7 @@ export function PoskoMap({
     container.style.cursor = onMapPick ? 'crosshair' : '';
   }, [onMapPick]);
 
-  // 3. Base Map Tile Layer (Carto Light / Carto Dark — 100% Free, No Key)
+  // 3. Base Map Tile Layer (OpenStreetMap 100% Free, No API Key, with Esri fallback)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1083,12 +1096,32 @@ export function PoskoMap({
       baseTileLayerRef.current = null;
     }
 
-    const baseLayer = L.tileLayer(isDark ? CARTO_DARK_TILE_URL : CARTO_LIGHT_TILE_URL, {
-      attribution: CARTO_ATTRIBUTION,
-      subdomains: 'abcd',
-      maxZoom: 20,
+    let switchedToFallback = false;
+    let errorCount = 0;
+
+    const baseLayer = L.tileLayer(OSM_TILE_URL, {
+      attribution: OSM_ATTRIBUTION,
+      maxZoom: 19,
       zIndex: 100,
+      className: isDark ? 'dishub-osm-dark-tiles' : '',
     });
+
+    baseLayer.on('tileerror', () => {
+      errorCount += 1;
+      if (!switchedToFallback && errorCount >= 4 && mapRef.current === map) {
+        switchedToFallback = true;
+        map.removeLayer(baseLayer);
+        const fallbackLayer = L.tileLayer(ESRI_STREET_FALLBACK_URL, {
+          attribution: ESRI_ATTRIBUTION,
+          maxZoom: 19,
+          zIndex: 100,
+          className: isDark ? 'dishub-osm-dark-tiles' : '',
+        });
+        fallbackLayer.addTo(map);
+        baseTileLayerRef.current = fallbackLayer;
+      }
+    });
+
     baseLayer.addTo(map);
     baseTileLayerRef.current = baseLayer;
   }, [isDark]);
@@ -1614,12 +1647,17 @@ export function PoskoMap({
         {poskoPopupTab === 'chat' ? (
           <PoskoChatPopupPanel
             posko={selectedItem.data}
+            poskos={poskos}
+            assignments={assignments}
+            userBadge={userBadge}
             messages={selectedPoskoChats}
             isAuthenticated={isAuthenticated}
             currentUserUid={currentUserUid}
             isAdmin={isAdmin}
             onSendMessage={onSendPoskoChat}
             onDeleteMessage={onDeletePoskoChat}
+            onBackupChatToDrive={onBackupChatToDrive}
+            backingUpChatId={backingUpChatId}
           />
         ) : (
           <div className="space-y-2">

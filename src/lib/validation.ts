@@ -58,10 +58,16 @@ export const FIELD_LIMITS = {
   spreadsheetIdMax: 160,
   titleMax: 120,
   messageMax: 500,
-  chatMessageMin: 3,
+  chatMessageMin: 1,
   chatMessageMax: 400,
   templateLabelMax: 80,
   senderRoleLabelMax: 60,
+  chatFirstNameMax: 50,
+  chatReplySnippetMax: 120,
+  chatAttachmentNameMax: 140,
+  chatAttachmentMimeMax: 100,
+  chatAttachmentSizeMax: 26214400,
+  chatPhotoDataMax: 220000,
 } as const;
 
 export function sanitizeText(value: string, maxLength: number): string {
@@ -418,6 +424,65 @@ export function resolveOfficerAssignedPoskoAndShift(params: {
     shift: resolvedShift,
     matchedByAssignment: Boolean(matchedAssignment && resolvedPosko),
   };
+}
+
+export function getFirstName(fullName?: string | null): string {
+  const cleaned = (fullName || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'Petugas';
+  return cleaned.split(' ')[0].slice(0, FIELD_LIMITS.chatFirstNameMax) || 'Petugas';
+}
+
+export function getUserAssignedPoskos(params: {
+  userBadge: UserBadge | null;
+  poskos: Posko[];
+  assignments: PoskoAssignment[];
+  isAdmin?: boolean;
+}): Posko[] {
+  const {userBadge, poskos, assignments, isAdmin = false} = params;
+  if (isAdmin) return poskos;
+  if (!userBadge) return [];
+
+  const normNrp = (userBadge.nrp || '').trim().toLowerCase();
+  const normName = (userBadge.displayName || '').trim().toLowerCase();
+
+  const matchedPoskoIds = new Set<string>();
+  for (const a of assignments) {
+    if (!a.isActive) continue;
+    const matchNrp = Boolean(normNrp && a.nip.trim().toLowerCase() === normNrp);
+    const matchName = Boolean(normName && a.officerName.trim().toLowerCase() === normName);
+    if (matchNrp || matchName) {
+      matchedPoskoIds.add(a.poskoId);
+    }
+  }
+
+  return poskos.filter((p) => matchedPoskoIds.has(p.id));
+}
+
+export function isUserAssignedToPosko(params: {
+  poskoId: string;
+  userBadge: UserBadge | null;
+  poskos: Posko[];
+  assignments: PoskoAssignment[];
+  isAdmin?: boolean;
+}): boolean {
+  if (params.isAdmin) return true;
+  if (!params.poskoId) return false;
+  return getUserAssignedPoskos(params).some((p) => p.id === params.poskoId);
+}
+
+export function formatChatSenderLabel(params: {
+  senderName?: string | null;
+  senderFirstName?: string | null;
+  senderPoskoCode?: string | null;
+  poskoCode?: string | null;
+  senderRoleLabel?: string | null;
+}): string {
+  const firstName = getFirstName(params.senderFirstName || params.senderName);
+  const poskoTag =
+    (params.senderPoskoCode || '').trim() ||
+    (params.senderRoleLabel === 'Admin Posko' ? 'ADMIN' : (params.poskoCode || '').trim()) ||
+    'POSKO';
+  return `${firstName} · ${poskoTag}`;
 }
 
 export function validateOperationPayload(input: {
@@ -879,6 +944,48 @@ export function validateAdminBroadcastPayload(input: {
   return null;
 }
 
+export function compressChatImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      resolve('');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar lampiran.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Gambar lampiran tidak dapat diproses.'));
+      img.onload = () => {
+        const maxSide = 680;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round((img.width || 480) * scale));
+        const height = Math.max(1, Math.round((img.height || 360) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve('');
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let quality = 0.72;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > FIELD_LIMITS.chatPhotoDataMax && quality > 0.25) {
+          quality -= 0.1;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        if (dataUrl.length > FIELD_LIMITS.chatPhotoDataMax) {
+          dataUrl = dataUrl.slice(0, FIELD_LIMITS.chatPhotoDataMax);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function validatePoskoChatPayload(input: {
   id: string;
   operationId: string;
@@ -887,6 +994,11 @@ export function validatePoskoChatPayload(input: {
   poskoName: string;
   message: string;
   senderName: string;
+  attachmentName?: string;
+  attachmentSize?: number;
+  attachmentDataUrl?: string;
+  driveFileUrl?: string;
+  replyToId?: string;
 }): string | null {
   if (!isValidSafeId(input.id) || !isValidSafeId(input.operationId) || !isValidSafeId(input.poskoId)) {
     return 'Referensi pos atau operasi tidak valid.';
@@ -901,8 +1013,26 @@ export function validatePoskoChatPayload(input: {
     return 'Nama pengirim tidak valid.';
   }
   const msg = sanitizeText(input.message, FIELD_LIMITS.chatMessageMax);
-  if (msg.length < FIELD_LIMITS.chatMessageMin) {
-    return 'Laporan situasi lalu lintas minimal 3 karakter.';
+  const attName = sanitizeText(input.attachmentName || '', FIELD_LIMITS.chatAttachmentNameMax);
+  if (msg.length < FIELD_LIMITS.chatMessageMin && attName.length === 0) {
+    return 'Tulis pesan atau lampirkan foto/file terlebih dahulu.';
+  }
+  if (
+    input.attachmentSize !== undefined &&
+    (!Number.isFinite(input.attachmentSize) ||
+      input.attachmentSize < 0 ||
+      input.attachmentSize > FIELD_LIMITS.chatAttachmentSizeMax)
+  ) {
+    return 'Ukuran file lampiran maksimal 25 MB.';
+  }
+  if (input.attachmentDataUrl && input.attachmentDataUrl.length > FIELD_LIMITS.chatPhotoDataMax) {
+    return 'Pratinjau foto lampiran melebihi batas ukuran.';
+  }
+  if (input.driveFileUrl && !isSafeHttpsUrl(input.driveFileUrl)) {
+    return 'Tautan Google Drive tidak valid.';
+  }
+  if (input.replyToId && !isValidSafeId(input.replyToId)) {
+    return 'Referensi balasan pesan tidak valid.';
   }
   return null;
 }

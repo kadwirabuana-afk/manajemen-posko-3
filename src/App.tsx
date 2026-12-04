@@ -63,6 +63,8 @@ import {
   getDriveAccessToken,
   googleProvider,
   handleFirestoreError,
+  signInWithGoogleNative,
+  signOutGoogleNative,
   subscribeDriveAccessToken,
   type FormattedAuthError,
 } from './firebase';
@@ -94,18 +96,34 @@ import {
   calculateDistanceMeters,
   clampLat,
   clampLng,
+  compressChatImageToDataUrl,
   exportPassengerLogsToCsv,
   generateSafeId,
   getCurrentShiftDefault,
+  getFirstName,
   getOfficerAttendanceToday,
   getShiftOptionsFromConfig,
   getTodayDateString,
+  getUserAssignedPoskos,
   hasPoskoAttendanceToday,
+  isUserAssignedToPosko,
+  resolveOfficerAssignedPoskoAndShift,
   sanitizeText,
   validateAdminBroadcastPayload,
   validatePoskoChatPayload,
 } from './lib/validation';
-import {type BantenTrafficSnapshot} from './lib/bantenTraffic';
+import {type BantenTrafficSnapshot, type TomTomTrafficIncident} from './lib/bantenTraffic';
+import {
+  computePrayerScheduleForLocation,
+  DEFAULT_BANTEN_PRAYER_LOCATION,
+  hasPrayerNotifFired,
+  isPrayerNotificationEnabled,
+  loadPrayerLocationPref,
+  markPrayerNotifFired,
+  savePrayerLocationPref,
+  setPrayerNotificationEnabled,
+  type PrayerLocationTarget,
+} from './lib/prayerSchedule';
 import {
   BANTEN_POSKO_PENDING_COORDS,
   BANTEN_POSKO_PRESETS,
@@ -117,6 +135,8 @@ import {
   isDriveAuthExpiredError,
   listDriveAttendancePhotos,
   uploadAttendancePhotoToDrive,
+  uploadChatAttachmentToDrive,
+  uploadChatDataUrlToDrive,
   uploadFileToDrive,
   type AttendanceForDrive,
   type DrivePhotoFile,
@@ -141,6 +161,8 @@ import {DailyLeadershipReportModal} from './components/DailyLeadershipReportModa
 import {EmployeeDirectorySelect} from './components/EmployeeDirectorySelect';
 import {LocalActivityGalleryCard} from './components/LocalActivityGalleryCard';
 import {type PoskoChatSendInput} from './components/PoskoChatPopupPanel';
+import {PrayerScheduleWidget} from './components/PrayerScheduleWidget';
+import {RunningHighlightTicker} from './components/RunningHighlightTicker';
 import {
   PoskoModal,
   type OperationFormPayload,
@@ -175,6 +197,7 @@ import {matchDishubEmployeeByNameAndNip} from './lib/employeeDirectory';
 import {
   isPosReportSfxMuted,
   playPosReportNotificationSfx,
+  playPrayerTimeNotificationSfx,
   registerGlobalAudioUnlock,
   setPosReportSfxMuted,
 } from './lib/notificationSfx';
@@ -314,6 +337,22 @@ function AppContent() {
   );
   const notifiedMacetIdsRef = useRef<Set<string>>(new Set());
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => isPosReportSfxMuted());
+  const [tomTomIncidents, setTomTomIncidents] = useState<TomTomTrafficIncident[]>([]);
+  const [prayerGpsCoords, setPrayerGpsCoords] = useState<{lat: number; lng: number} | null>(null);
+  const [prayerGpsLoading, setPrayerGpsLoading] = useState(false);
+  const [prayerLocationPref, setPrayerLocationPref] = useState<string>(() =>
+    loadPrayerLocationPref()
+  );
+  const [prayerNotifEnabled, setPrayerNotifEnabled] = useState<boolean>(() =>
+    isPrayerNotificationEnabled()
+  );
+  const [prayerClockNow, setPrayerClockNow] = useState<Date>(() => new Date());
+  const [activePrayerBanner, setActivePrayerBanner] = useState<{
+    prayerName: string;
+    time: string;
+    locationLabel: string;
+  } | null>(null);
+  const prayerNotifiedKeysRef = useRef<Set<string>>(new Set());
   const posChatsInitializedRef = useRef(false);
   const seenPoskoChatIdsRef = useRef<Set<string>>(new Set());
   const isExternalOfficerRef = useRef(false);
@@ -340,6 +379,7 @@ function AppContent() {
   const [uploadingDriveAttId, setUploadingDriveAttId] = useState<string | null>(null);
   const [uploadingDriveFile, setUploadingDriveFile] = useState(false);
   const [deletingDriveFileId, setDeletingDriveFileId] = useState<string | null>(null);
+  const [backingUpChatId, setBackingUpChatId] = useState<string | null>(null);
   const [driveError, setDriveError] = useState<string | null>(null);
 
   // Per-Device Local Activity Gallery State (stored locally in IndexedDB)
@@ -1092,8 +1132,233 @@ function AppContent() {
     return map;
   }, [activeAssignments]);
 
+  // Location-Based Prayer Schedule & Arrival Notifications
+  const requestPrayerGpsLocation = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      showToast('GPS peramban tidak tersedia di perangkat ini.');
+      return;
+    }
+    setPrayerGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setPrayerGpsCoords({
+          lat: clampLat(pos.coords.latitude),
+          lng: clampLng(pos.coords.longitude),
+        });
+        setPrayerGpsLoading(false);
+      },
+      () => {
+        setPrayerGpsLoading(false);
+        showToast('Gagal mengambil GPS perangkat. Menggunakan koordinat Posko/wilayah Banten.');
+      },
+      {enableHighAccuracy: true, timeout: 10000, maximumAge: 30000}
+    );
+  }, [showToast]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPrayerClockNow(new Date());
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (
+      (prayerLocationPref === 'gps' || prayerLocationPref === 'auto') &&
+      typeof navigator !== 'undefined' &&
+      navigator.geolocation &&
+      !prayerGpsCoords
+    ) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setPrayerGpsCoords({
+            lat: clampLat(pos.coords.latitude),
+            lng: clampLng(pos.coords.longitude),
+          });
+        },
+        () => {
+          // Fallback seamlessly to assigned Posko or default Banten coordinates
+        },
+        {enableHighAccuracy: false, timeout: 8000, maximumAge: 60000}
+      );
+    }
+  }, [prayerLocationPref, prayerGpsCoords]);
+
+  const assignedPrayerPosko = useMemo(
+    () =>
+      resolveOfficerAssignedPoskoAndShift({
+        userBadge,
+        poskos: activePoskos,
+        assignments: activeAssignments,
+        shiftConfig,
+        gpsLat: prayerGpsCoords?.lat ?? null,
+        gpsLng: prayerGpsCoords?.lng ?? null,
+      }).posko,
+    [userBadge, activePoskos, activeAssignments, shiftConfig, prayerGpsCoords]
+  );
+
+  const activePrayerLocation: PrayerLocationTarget = useMemo(() => {
+    if (prayerLocationPref === 'gps' && prayerGpsCoords) {
+      return {
+        key: `gps-${prayerGpsCoords.lat.toFixed(2)}-${prayerGpsCoords.lng.toFixed(2)}`,
+        label: 'Lokasi GPS Anda',
+        subLabel: 'Koordinat Perangkat Langsung',
+        lat: prayerGpsCoords.lat,
+        lng: prayerGpsCoords.lng,
+        source: 'gps',
+      };
+    }
+
+    if (prayerLocationPref.startsWith('posko:')) {
+      const targetId = prayerLocationPref.slice('posko:'.length);
+      const matched = activePoskos.find((p) => p.id === targetId);
+      if (matched) {
+        return {
+          key: `posko-${matched.id}`,
+          label: `${matched.code} · ${matched.name}`,
+          subLabel: matched.corridor,
+          lat: matched.lat,
+          lng: matched.lng,
+          source: 'posko',
+          poskoId: matched.id,
+        };
+      }
+    }
+
+    if (
+      (prayerLocationPref === 'assigned' || prayerLocationPref === 'auto') &&
+      assignedPrayerPosko
+    ) {
+      return {
+        key: `posko-${assignedPrayerPosko.id}`,
+        label: `${assignedPrayerPosko.code} · ${assignedPrayerPosko.name}`,
+        subLabel: assignedPrayerPosko.corridor,
+        lat: assignedPrayerPosko.lat,
+        lng: assignedPrayerPosko.lng,
+        source: 'assigned',
+        poskoId: assignedPrayerPosko.id,
+      };
+    }
+
+    if (prayerLocationPref === 'auto' && prayerGpsCoords) {
+      return {
+        key: `gps-${prayerGpsCoords.lat.toFixed(2)}-${prayerGpsCoords.lng.toFixed(2)}`,
+        label: 'Lokasi GPS Anda',
+        subLabel: 'Koordinat Perangkat Langsung',
+        lat: prayerGpsCoords.lat,
+        lng: prayerGpsCoords.lng,
+        source: 'gps',
+      };
+    }
+
+    if (prayerLocationPref !== 'default' && activePoskos.length > 0) {
+      const first = activePoskos[0];
+      return {
+        key: `posko-${first.id}`,
+        label: `${first.code} · ${first.name}`,
+        subLabel: first.corridor,
+        lat: first.lat,
+        lng: first.lng,
+        source: 'posko',
+        poskoId: first.id,
+      };
+    }
+
+    return DEFAULT_BANTEN_PRAYER_LOCATION;
+  }, [prayerLocationPref, prayerGpsCoords, activePoskos, assignedPrayerPosko]);
+
+  const prayerSchedule = useMemo(
+    () => computePrayerScheduleForLocation(activePrayerLocation, prayerClockNow),
+    [activePrayerLocation, prayerClockNow]
+  );
+
+  const handleChangePrayerLocationPref = useCallback((nextPref: string) => {
+    setPrayerLocationPref(nextPref);
+    savePrayerLocationPref(nextPref);
+  }, []);
+
+  const handleTogglePrayerNotif = useCallback(() => {
+    setPrayerNotifEnabled((prev) => {
+      const next = !prev;
+      setPrayerNotificationEnabled(next);
+      showToast(
+        next
+          ? 'Notifikasi masuk waktu sholat sesuai lokasi diaktifkan.'
+          : 'Notifikasi masuk waktu sholat dinonaktifkan.'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleTestPrayerAlert = useCallback(() => {
+    playPrayerTimeNotificationSfx({force: true});
+    const label = prayerSchedule.location.label;
+    const prayerName = prayerSchedule.nextPrayer.name;
+    const prayerTime = prayerSchedule.nextPrayer.time;
+    setActivePrayerBanner({
+      prayerName,
+      time: prayerTime,
+      locationLabel: label,
+    });
+    showToast(
+      `Simulasi Notif Sholat: ${prayerName} (${prayerTime} ${prayerSchedule.timeZoneLabel}) · ${label}`
+    );
+  }, [prayerSchedule, showToast]);
+
+  useEffect(() => {
+    const arrived = prayerSchedule.arrivedPrayer;
+    if (!arrived || !prayerNotifEnabled || !user) return;
+    if (
+      prayerNotifiedKeysRef.current.has(arrived.dedupKey) ||
+      hasPrayerNotifFired(arrived.dedupKey)
+    ) {
+      return;
+    }
+
+    prayerNotifiedKeysRef.current.add(arrived.dedupKey);
+    markPrayerNotifFired(arrived.dedupKey);
+
+    setActivePrayerBanner({
+      prayerName: arrived.name,
+      time: arrived.time,
+      locationLabel: prayerSchedule.location.label,
+    });
+    playPrayerTimeNotificationSfx();
+    showToast(
+      `Waktu Sholat ${arrived.name} (${arrived.time} ${prayerSchedule.timeZoneLabel}) telah tiba untuk ${prayerSchedule.location.label}.`
+    );
+
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      try {
+        new Notification(
+          `Waktu Sholat ${arrived.name} · ${arrived.time} ${prayerSchedule.timeZoneLabel}`,
+          {
+            body: `Telah masuk waktu Sholat ${arrived.name} untuk wilayah ${prayerSchedule.location.label}.`,
+            tag: arrived.dedupKey,
+          }
+        );
+      } catch {
+        // Ignore restricted browser notification error
+      }
+    }
+  }, [prayerSchedule, prayerNotifEnabled, user, showToast]);
+
   const handleSignIn = async () => {
     setAuthError(null);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await signInWithGoogleNative();
+        return;
+      } catch (nativeErr) {
+        setAuthError(formatFirebaseAuthError(nativeErr));
+        return;
+      }
+    }
+
     const env = getAuthEnvironmentInfo();
     try {
       await signInWithPopup(auth, googleProvider);
@@ -1121,6 +1386,10 @@ function AppContent() {
 
   const handleSignInRedirect = async () => {
     setAuthError(null);
+    if (Capacitor.isNativePlatform()) {
+      await handleSignIn();
+      return;
+    }
     try {
       await signInWithRedirect(auth, googleProvider);
     } catch (err) {
@@ -1131,6 +1400,7 @@ function AppContent() {
   const handleSignOut = async () => {
     clearDriveAccessToken();
     setDriveError(null);
+    await signOutGoogleNative();
     await signOut(auth);
   };
 
@@ -2071,19 +2341,119 @@ function AppContent() {
 
   const handleSendPoskoChat = async (input: PoskoChatSendInput) => {
     if (!user) return;
+
+    if (
+      !effectiveIsAdmin &&
+      !isUserAssignedToPosko({
+        poskoId: input.posko.id,
+        userBadge,
+        poskos: activePoskos,
+        assignments: activeAssignments,
+        isAdmin: false,
+      })
+    ) {
+      const blockedMsg = `Kolom chat terkunci di luar titik penugasan. Anda tidak ditugaskan di ${input.posko.code}.`;
+      showToast(blockedMsg);
+      throw new Error(blockedMsg);
+    }
+
     const chatId = generateSafeId('chat');
     const cleanSenderName = sanitizeText(
       userBadge?.displayName || user.displayName || 'Petugas Dishub Banten',
       FIELD_LIMITS.nameMax
     );
+    const senderFirstName = getFirstName(cleanSenderName);
+    const assignedForSender = getUserAssignedPoskos({
+      userBadge,
+      poskos: activePoskos,
+      assignments: activeAssignments,
+      isAdmin: effectiveIsAdmin,
+    });
+    const senderPoskoCode = sanitizeText(
+      effectiveIsAdmin
+        ? 'ADMIN'
+        : assignedForSender.find((p) => p.id === input.posko.id)?.code ||
+            assignedForSender[0]?.code ||
+            input.posko.code,
+      FIELD_LIMITS.codeMax
+    );
     const cleanRoleLabel = sanitizeText(
-      isActualAdmin
+      effectiveIsAdmin
         ? 'Admin Posko'
         : userBadge?.dutyCategory && userBadge.dutyCategory !== 'Menunggu Penetapan'
           ? userBadge.dutyCategory
           : 'Petugas Dishub Banten',
       FIELD_LIMITS.senderRoleLabelMax
     );
+
+    let attachmentName = '';
+    let attachmentMimeType = '';
+    let attachmentSize: number | undefined;
+    let attachmentDataUrl = '';
+    let driveFileUrl = '';
+    let driveFileId = '';
+
+    if (input.attachmentFile) {
+      const file = input.attachmentFile;
+      if (file.size > FIELD_LIMITS.chatAttachmentSizeMax) {
+        const sizeErr = 'Ukuran file lampiran maksimal 25 MB.';
+        showToast(sizeErr);
+        throw new Error(sizeErr);
+      }
+
+      attachmentName = sanitizeText(file.name, FIELD_LIMITS.chatAttachmentNameMax);
+      attachmentMimeType = sanitizeText(
+        file.type || 'application/octet-stream',
+        FIELD_LIMITS.chatAttachmentMimeMax
+      );
+      attachmentSize = file.size;
+
+      const isImageFile = file.type.startsWith('image/');
+      if (isImageFile) {
+        attachmentDataUrl = await compressChatImageToDataUrl(file);
+      }
+
+      let token = getDriveAccessToken();
+      if (!token) {
+        try {
+          token = await connectGoogleDriveAccount();
+        } catch (connErr) {
+          if (!isImageFile) {
+            const driveReqMsg =
+              'Hubungkan Google Drive agar file dokumen dapat dibackup ke folder PoskoLalin.';
+            showToast(driveReqMsg);
+            throw new Error(driveReqMsg);
+          }
+          setDriveError(formatGoogleDriveError(connErr));
+        }
+      }
+
+      if (token) {
+        try {
+          const uploaded = await uploadChatAttachmentToDrive(token, {
+            chatId,
+            file,
+            poskoCode: input.posko.code,
+            poskoName: input.posko.name,
+            senderName: cleanSenderName,
+            condition: input.condition,
+          });
+          setDriveFiles((prev) => [uploaded, ...prev.filter((f) => f.id !== uploaded.id)]);
+          driveFileUrl = uploaded.webViewLink || '';
+          driveFileId = uploaded.id || '';
+        } catch (uploadErr) {
+          if (isDriveAuthExpiredError(uploadErr)) {
+            clearDriveAccessToken();
+          }
+          const formatted = formatGoogleDriveError(uploadErr);
+          setDriveError(formatted);
+          if (!isImageFile) {
+            throw new Error(formatted);
+          }
+        }
+      }
+    }
+
     const validationErr = validatePoskoChatPayload({
       id: chatId,
       operationId: input.posko.operationId,
@@ -2092,6 +2462,11 @@ function AppContent() {
       poskoName: input.posko.name,
       message: input.message,
       senderName: cleanSenderName,
+      attachmentName: attachmentName || undefined,
+      attachmentSize,
+      attachmentDataUrl: attachmentDataUrl || undefined,
+      driveFileUrl: driveFileUrl || undefined,
+      replyToId: input.replyTo?.id,
     });
     if (validationErr) {
       showToast(validationErr);
@@ -2099,26 +2474,109 @@ function AppContent() {
     }
 
     try {
-      await setDoc(doc(db, 'poskoChats', chatId), {
+      const payload: Record<string, unknown> = {
         id: chatId,
         operationId: input.posko.operationId,
         poskoId: input.posko.id,
         poskoCode: sanitizeText(input.posko.code, FIELD_LIMITS.codeMax),
         poskoName: sanitizeText(input.posko.name, FIELD_LIMITS.nameMax),
         condition: input.condition,
-        templateLabel: sanitizeText(input.templateLabel || 'Laporan Manual', FIELD_LIMITS.templateLabelMax),
+        templateLabel: sanitizeText(
+          input.templateLabel || 'Chat Posko',
+          FIELD_LIMITS.templateLabelMax
+        ),
         message: sanitizeText(input.message, FIELD_LIMITS.chatMessageMax),
         senderUid: user.uid,
         senderName: cleanSenderName,
+        senderFirstName,
+        senderPoskoCode,
         senderRoleLabel: cleanRoleLabel,
         isActive: true,
         createdAt: serverTimestamp(),
-      });
-      showToast(`Situasi "${input.condition}" dilaporkan di ${input.posko.code}.`);
+      };
+
+      if (input.replyTo?.id) {
+        payload.replyToId = input.replyTo.id;
+        payload.replyToSender = sanitizeText(input.replyTo.senderLabel, 60);
+        payload.replyToSnippet = sanitizeText(
+          input.replyTo.snippet,
+          FIELD_LIMITS.chatReplySnippetMax
+        );
+      }
+      if (attachmentName) {
+        payload.attachmentName = attachmentName;
+        payload.attachmentMimeType = attachmentMimeType;
+        payload.attachmentSize = attachmentSize;
+      }
+      if (attachmentDataUrl) {
+        payload.attachmentDataUrl = attachmentDataUrl;
+      }
+      if (driveFileUrl) {
+        payload.driveFileUrl = driveFileUrl;
+      }
+      if (driveFileId) {
+        payload.driveFileId = driveFileId;
+      }
+
+      await setDoc(doc(db, 'poskoChats', chatId), payload);
+
+      if (attachmentName && driveFileUrl) {
+        showToast(
+          `Pesan & file terbackup ke Google Drive (${input.posko.code}).`
+        );
+      } else if (attachmentName) {
+        showToast(
+          `Foto terkirim di ${input.posko.code}. Klik "Backup" untuk arsipkan ke Google Drive.`
+        );
+      } else {
+        showToast(`Pesan terkirim di ${input.posko.code} (${input.condition}).`);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `poskoChats/${chatId}`);
     }
   };
+
+  const handleBackupChatToDrive = useCallback(
+    async (msg: PoskoChatMessage) => {
+      if (!user || !msg.attachmentDataUrl) return;
+      setBackingUpChatId(msg.id);
+      setDriveError(null);
+      try {
+        let token = getDriveAccessToken();
+        if (!token) {
+          token = await connectGoogleDriveAccount();
+        }
+        const uploaded = await uploadChatDataUrlToDrive(token, {
+          chatId: msg.id,
+          dataUrl: msg.attachmentDataUrl,
+          fileName: msg.attachmentName,
+          poskoCode: msg.poskoCode,
+          poskoName: msg.poskoName,
+          senderName: msg.senderName,
+          condition: msg.condition,
+        });
+        setDriveFiles((prev) => [uploaded, ...prev.filter((f) => f.id !== uploaded.id)]);
+
+        if (uploaded.webViewLink) {
+          await updateDoc(doc(db, 'poskoChats', msg.id), {
+            driveFileUrl: uploaded.webViewLink,
+            driveFileId: uploaded.id || '',
+          });
+        }
+        showToast(`Lampiran chat ${msg.poskoCode} tersimpan di Google Drive.`);
+      } catch (err) {
+        if (isDriveAuthExpiredError(err)) {
+          clearDriveAccessToken();
+        }
+        const errMsg = formatGoogleDriveError(err);
+        setDriveError(errMsg);
+        showToast(errMsg);
+      } finally {
+        setBackingUpChatId(null);
+      }
+    },
+    [user, showToast]
+  );
 
   const handleDeletePoskoChat = async (msg: PoskoChatMessage) => {
     if (!user) return;
@@ -2666,15 +3124,19 @@ function AppContent() {
       </div>
     ) : null;
 
-  const unreadRelevantBroadcasts = broadcasts.filter((b) => {
-    const audienceMatch =
+  const relevantBroadcasts = broadcasts.filter(
+    (b) =>
       effectiveIsAdmin ||
       b.targetAudience === 'Semua Petugas' ||
-      b.targetAudience === effectiveDutyCategory;
-    if (!audienceMatch) return false;
+      b.targetAudience === effectiveDutyCategory
+  );
+
+  const unreadRelevantBroadcasts = relevantBroadcasts.filter((b) => {
     const receipts = readReceiptsByBroadcast[b.id] || [];
     return !receipts.some((r) => r.uid === user.uid);
   });
+
+  const unreadBroadcastIdSet = new Set(unreadRelevantBroadcasts.map((b) => b.id));
 
   const adminSyncCardElement = effectiveIsAdmin ? (
     <GoogleDriveStorageCard
@@ -2720,6 +3182,10 @@ function AppContent() {
           poskoChats={activePoskoChats}
           onSendPoskoChat={handleSendPoskoChat}
           onDeletePoskoChat={handleDeletePoskoChat}
+          onBackupChatToDrive={handleBackupChatToDrive}
+          backingUpChatId={backingUpChatId}
+          driveConnected={Boolean(driveAccessToken)}
+          onConnectDrive={handleConnectGoogleDrive}
           attendances={activeAttendances}
           passengerLogs={activePassengerLogs}
           allUsers={allUsers}
@@ -2834,6 +3300,18 @@ function AppContent() {
           onTestSfx={handleTestPoskoSfx}
           allPassengerLogs={passengerLogs}
           allPoskos={poskos}
+          tomTomIncidents={tomTomIncidents}
+          onTomTomIncidentsUpdate={setTomTomIncidents}
+          prayerSchedule={prayerSchedule}
+          prayerLocationPref={prayerLocationPref}
+          onChangePrayerLocationPref={handleChangePrayerLocationPref}
+          gpsLoading={prayerGpsLoading}
+          onRequestGpsLocation={requestPrayerGpsLocation}
+          prayerNotifEnabled={prayerNotifEnabled}
+          onTogglePrayerNotif={handleTogglePrayerNotif}
+          onTestPrayerAlert={handleTestPrayerAlert}
+          activePrayerBanner={activePrayerBanner}
+          onDismissPrayerBanner={() => setActivePrayerBanner(null)}
         />
       ) : activeTab === 'overview' && !isExternalOfficer ? (
         <PublicMapDashboard
@@ -2847,8 +3325,13 @@ function AppContent() {
           assignments={activeAssignments}
           poskoChats={activePoskoChats}
           currentUserUid={user.uid}
+          userBadge={userBadge}
+          driveConnected={Boolean(driveAccessToken)}
+          onConnectDrive={handleConnectGoogleDrive}
           onSendPoskoChat={handleSendPoskoChat}
           onDeletePoskoChat={handleDeletePoskoChat}
+          onBackupChatToDrive={handleBackupChatToDrive}
+          backingUpChatId={backingUpChatId}
           bantenTraffic={bantenTraffic}
           trafficRefreshTrigger={trafficRefreshTrigger}
           onBantenTrafficUpdate={handleBantenTrafficUpdate}
@@ -2918,6 +3401,28 @@ function AppContent() {
           onSwitchToMobileShell={() => setShellPreference('mobile')}
           sfxMuted={sfxMuted}
           onToggleSfxMute={handleToggleSfxMute}
+          broadcasts={relevantBroadcasts}
+          unreadBroadcastIds={unreadBroadcastIdSet}
+          onSelectBroadcastHighlight={(b) => {
+            if (unreadBroadcastIdSet.has(b.id)) {
+              void handleMarkBroadcastRead(b.id);
+            }
+            showToast(`[${b.priority}] ${b.title}: ${b.message}`);
+          }}
+          tomTomIncidents={tomTomIncidents}
+          onTomTomIncidentsUpdate={setTomTomIncidents}
+          prayerSchedule={prayerSchedule}
+          assignedPosko={assignedPrayerPosko}
+          prayerLocationPref={prayerLocationPref}
+          onChangePrayerLocationPref={handleChangePrayerLocationPref}
+          gpsLoading={prayerGpsLoading}
+          gpsAvailable={Boolean(prayerGpsCoords)}
+          onRequestGpsLocation={requestPrayerGpsLocation}
+          prayerNotifEnabled={prayerNotifEnabled}
+          onTogglePrayerNotif={handleTogglePrayerNotif}
+          onTestPrayerAlert={handleTestPrayerAlert}
+          activePrayerBanner={activePrayerBanner}
+          onDismissPrayerBanner={() => setActivePrayerBanner(null)}
         />
       ) : (
         <div className="min-h-screen dishub-warm-canvas text-[#2B1D18] dark:text-slate-100 p-2 sm:p-3 flex flex-col">
@@ -3308,9 +3813,52 @@ function AppContent() {
                   Pos &amp; Simpul Baru
                 </button>
               )}
+
+              <PrayerScheduleWidget
+                variant="header-pill"
+                schedule={prayerSchedule}
+                poskos={activePoskos}
+                assignedPosko={assignedPrayerPosko}
+                locationPref={prayerLocationPref}
+                onChangeLocationPref={handleChangePrayerLocationPref}
+                gpsLoading={prayerGpsLoading}
+                gpsAvailable={Boolean(prayerGpsCoords)}
+                onRequestGpsLocation={requestPrayerGpsLocation}
+                prayerNotifEnabled={prayerNotifEnabled}
+                onTogglePrayerNotif={handleTogglePrayerNotif}
+                browserNotifPerm={browserNotifPerm}
+                onRequestBrowserNotif={handleRequestBrowserNotif}
+                onTestPrayerAlert={handleTestPrayerAlert}
+                onFocusLocationOnMap={
+                  isExternalOfficer
+                    ? undefined
+                    : (lat, lng, label) => focusMapPoint(lat, lng, label)
+                }
+              />
             </div>
           </header>
           <BantenRadioMiniStrip />
+          {!isExternalOfficer && (
+            <RunningHighlightTicker
+              compact
+              poskos={activePoskos}
+              poskoChats={activePoskoChats}
+              bantenTraffic={bantenTraffic}
+              tomTomIncidents={tomTomIncidents}
+              broadcasts={relevantBroadcasts}
+              unreadBroadcastIds={unreadBroadcastIdSet}
+              prayerSchedule={prayerSchedule}
+              activePrayerBanner={activePrayerBanner}
+              onDismissPrayerBanner={() => setActivePrayerBanner(null)}
+              onFocusMap={(target) => focusMapPoint(target.lat, target.lng, target.label)}
+              onSelectBroadcast={(b) => {
+                if (unreadBroadcastIdSet.has(b.id)) {
+                  void handleMarkBroadcastRead(b.id);
+                }
+                showToast(`[${b.priority}] ${b.title}: ${b.message}`);
+              }}
+            />
+          )}
 
           {/* Toast Notification */}
           {toastMessage && (
