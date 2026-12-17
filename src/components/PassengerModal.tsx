@@ -1,12 +1,15 @@
 import React, {useEffect, useState} from 'react';
-import {Bus, Plane, Route, ShieldAlert, Ship, Train, X} from 'lucide-react';
+import {BookOpen, Bus, Lock, MapPin, Plane, Route, ShieldAlert, Ship, Train, X} from 'lucide-react';
+import {InputGuidelinesModal} from './InputGuidelinesModal';
 import {
   BANTEN_HUB_PRESETS,
   PASSENGER_HUB_TYPES,
   SHIFT_OPTIONS,
+  isPassengerLocationType,
   type PassengerHubType,
   type PassengerLog,
   type Posko,
+  type PoskoAssignment,
   type ShiftKerja,
 } from '../types/posko';
 import {
@@ -17,6 +20,11 @@ import {
   sanitizeText,
   validatePassengerLogPayload,
 } from '../lib/validation';
+import {
+  PassengerSmartImportSection,
+  type SmartImportInputMode,
+} from './PassengerSmartImportSection';
+import type { ExtractedPassengerDraft } from '../services/passengerSmartExtractor';
 
 export interface PassengerLogFormPayload {
   id: string;
@@ -46,10 +54,15 @@ interface PassengerModalProps {
   activeOperationId: string;
   defaultReporterName: string;
   registeredLocations?: Posko[];
+  isAdmin?: boolean;
+  assignedPoskos?: Posko[];
+  assignments?: PoskoAssignment[];
   shiftOptions?: string[];
   defaultShift?: string;
   editingLog?: PassengerLog | null;
+  initialSmartMode?: SmartImportInputMode | null;
   onSave: (payload: PassengerLogFormPayload, isEdit: boolean) => Promise<void>;
+  onSaveBatch?: (payloads: PassengerLogFormPayload[]) => Promise<void>;
 }
 
 function HubIcon({type}: {type: PassengerHubType}) {
@@ -73,10 +86,15 @@ export function PassengerModal({
   activeOperationId,
   defaultReporterName,
   registeredLocations = [],
+  isAdmin = true,
+  assignedPoskos = [],
+  assignments = [],
   shiftOptions = SHIFT_OPTIONS,
   defaultShift,
   editingLog,
+  initialSmartMode = null,
   onSave,
+  onSaveBatch,
 }: PassengerModalProps) {
   const [hubType, setHubType] = useState<PassengerHubType>('Terminal');
   const [hubName, setHubName] = useState('');
@@ -94,15 +112,43 @@ export function PassengerModal({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [smartImportExpanded, setSmartImportExpanded] = useState<boolean>(Boolean(initialSmartMode));
+  const [inputGuideOpen, setInputGuideOpen] = useState(false);
+
+  const isRestrictedOfficer = !isAdmin;
+
+  const resolveDefaultHubTypeForPosko = (posko: Posko): PassengerHubType => {
+    if (isPassengerLocationType(posko.type)) {
+      return posko.type;
+    }
+    const asg = assignments.find(
+      (a) =>
+        a.poskoId === posko.id &&
+        a.isActive &&
+        PASSENGER_HUB_TYPES.includes(a.hubCategory as PassengerHubType)
+    );
+    return (asg?.hubCategory as PassengerHubType) || 'Terminal';
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setSmartImportExpanded(!editingLog && Boolean(initialSmartMode));
     if (editingLog) {
-      setHubType(editingLog.hubType);
-      setHubName(editingLog.hubName);
-      setLinkedPoskoId(editingLog.poskoId || 'simpul-mandiri');
-      setLinkedPoskoName(editingLog.poskoName || 'Pendataan Simpul Mandiri');
+      const assignedMatch = isRestrictedOfficer
+        ? assignedPoskos.find((p) => p.id === editingLog.poskoId) || null
+        : null;
+      const lockedHubType =
+        assignedMatch && isPassengerLocationType(assignedMatch.type)
+          ? assignedMatch.type
+          : editingLog.hubType;
+
+      setHubType(lockedHubType);
+      setHubName(assignedMatch ? assignedMatch.name : editingLog.hubName);
+      setLinkedPoskoId(assignedMatch ? assignedMatch.id : editingLog.poskoId || 'simpul-mandiri');
+      setLinkedPoskoName(
+        assignedMatch ? assignedMatch.name : editingLog.poskoName || 'Pendataan Simpul Mandiri'
+      );
       setLogDate(editingLog.logDate);
       setShift(editingLog.shift);
       setArrivals(editingLog.arrivals);
@@ -120,6 +166,29 @@ export function PassengerModal({
 
       setReporterName(editingLog.reporterName);
       setNotes(editingLog.notes);
+    } else if (isRestrictedOfficer) {
+      const firstAssigned = assignedPoskos[0] || null;
+      if (firstAssigned) {
+        setHubType(resolveDefaultHubTypeForPosko(firstAssigned));
+        setHubName(firstAssigned.name);
+        setLinkedPoskoId(firstAssigned.id);
+        setLinkedPoskoName(firstAssigned.name);
+      } else {
+        setHubType('Terminal');
+        setHubName('');
+        setLinkedPoskoId('');
+        setLinkedPoskoName('');
+      }
+      setLogDate(getTodayDateString());
+      setShift(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
+      setArrivals(0);
+      setDepartures(0);
+      setVehiclesIn(0);
+      setVehiclesOut(0);
+      setAsdpRoda2(0);
+      setAsdpRoda4(0);
+      setReporterName(defaultReporterName || '');
+      setNotes('');
     } else {
       setHubType('Terminal');
       setHubName('');
@@ -138,9 +207,24 @@ export function PassengerModal({
     }
     // Initialize form fields only when modal opens or editing item changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, editingLog?.id]);
+  }, [isOpen, editingLog?.id, initialSmartMode]);
 
   if (!isOpen) return null;
+
+  const hasAssignedLocations = assignedPoskos.length > 0;
+  const selectedAssignedPosko = isRestrictedOfficer
+    ? assignedPoskos.find((p) => p.id === linkedPoskoId) || assignedPoskos[0] || null
+    : null;
+  const editingOutsideAssignment = Boolean(
+    isRestrictedOfficer &&
+      editingLog &&
+      !assignedPoskos.some((p) => p.id === editingLog.poskoId)
+  );
+  const isAssignedHubTypeLocked = Boolean(
+    isRestrictedOfficer && selectedAssignedPosko && isPassengerLocationType(selectedAssignedPosko.type)
+  );
+  const isBlockedByAssignment =
+    isRestrictedOfficer && (!hasAssignedLocations || editingOutsideAssignment);
 
   const safeArrivals = Math.max(0, Math.round(Number(arrivals) || 0));
   const safeDepartures = Math.max(0, Math.round(Number(departures) || 0));
@@ -166,17 +250,41 @@ export function PassengerModal({
       return;
     }
 
-    const cleanHubName = sanitizeText(hubName, FIELD_LIMITS.nameMax);
-    const matchedLocation = matchingAdminLocations.find(
-      (loc) => loc.name.trim().toLowerCase() === cleanHubName.toLowerCase()
-    );
+    if (isRestrictedOfficer) {
+      if (!selectedAssignedPosko) {
+        setError(
+          'Lokasi penugasan Anda belum ditetapkan oleh Admin Posko. Anda tidak dapat mengisi data sebelum ditugaskan ke lokasi.'
+        );
+        return;
+      }
+      if (editingLog && !assignedPoskos.some((p) => p.id === editingLog.poskoId)) {
+        setError(
+          'Data ini berasal dari lokasi di luar penugasan Anda saat ini dan tidak dapat diubah.'
+        );
+        return;
+      }
+    }
+
+    const effectiveHubType =
+      isRestrictedOfficer && selectedAssignedPosko && isPassengerLocationType(selectedAssignedPosko.type)
+        ? selectedAssignedPosko.type
+        : hubType;
+
+    const cleanHubName = isRestrictedOfficer && selectedAssignedPosko
+      ? sanitizeText(selectedAssignedPosko.name, FIELD_LIMITS.nameMax)
+      : sanitizeText(hubName, FIELD_LIMITS.nameMax);
+    const matchedLocation = isRestrictedOfficer
+      ? selectedAssignedPosko
+      : matchingAdminLocations.find(
+          (loc) => loc.name.trim().toLowerCase() === cleanHubName.toLowerCase()
+        );
 
     const payload: PassengerLogFormPayload = {
       id: editingLog ? editingLog.id : generateSafeId('pax'),
       operationId: activeOperationId || editingLog?.operationId || '',
       poskoId: matchedLocation?.id || linkedPoskoId || 'simpul-mandiri',
       poskoName: matchedLocation?.name || linkedPoskoName || 'Pendataan Simpul Mandiri',
-      hubType,
+      hubType: effectiveHubType,
       hubName: cleanHubName,
       logDate,
       shift,
@@ -184,10 +292,20 @@ export function PassengerModal({
       departures: safeDepartures,
       totalPassengers,
       vehicleCount: computedVehicleCount,
-      vehiclesIn: hubType === 'Terminal' || hubType === 'Stasiun' || hubType === 'Bandara' ? safeVehIn : 0,
-      vehiclesOut: hubType === 'Terminal' || hubType === 'Stasiun' || hubType === 'Bandara' ? safeVehOut : 0,
-      asdpRoda2: hubType === 'Pelabuhan' ? safeRoda2 : 0,
-      asdpRoda4: hubType === 'Pelabuhan' ? safeRoda4 : 0,
+      vehiclesIn:
+        effectiveHubType === 'Terminal' ||
+        effectiveHubType === 'Stasiun' ||
+        effectiveHubType === 'Bandara'
+          ? safeVehIn
+          : 0,
+      vehiclesOut:
+        effectiveHubType === 'Terminal' ||
+        effectiveHubType === 'Stasiun' ||
+        effectiveHubType === 'Bandara'
+          ? safeVehOut
+          : 0,
+      asdpRoda2: effectiveHubType === 'Pelabuhan' ? safeRoda2 : 0,
+      asdpRoda4: effectiveHubType === 'Pelabuhan' ? safeRoda4 : 0,
       reporterName: sanitizeText(reporterName, FIELD_LIMITS.nameMax),
       isPublished: true,
       notes: sanitizeText(notes, FIELD_LIMITS.notesMax),
@@ -211,6 +329,110 @@ export function PassengerModal({
     }
   };
 
+  const buildPayloadFromDraft = (entry: ExtractedPassengerDraft): PassengerLogFormPayload => {
+    const matchedRestricted = isRestrictedOfficer
+      ? assignedPoskos.find((p) => p.id === entry.poskoId) || selectedAssignedPosko
+      : null;
+    const effectiveType =
+      matchedRestricted && isPassengerLocationType(matchedRestricted.type)
+        ? matchedRestricted.type
+        : entry.hubType;
+    const cleanHubName = matchedRestricted
+      ? sanitizeText(matchedRestricted.name, FIELD_LIMITS.nameMax)
+      : sanitizeText(entry.hubName, FIELD_LIMITS.nameMax);
+    const matchingLoc = isRestrictedOfficer
+      ? matchedRestricted
+      : registeredLocations.find(
+          (loc) =>
+            loc.type === effectiveType &&
+            loc.name.trim().toLowerCase() === cleanHubName.toLowerCase()
+        );
+
+    const sArr = Math.max(0, Math.round(entry.arrivals || 0));
+    const sDep = Math.max(0, Math.round(entry.departures || 0));
+    const sVIn =
+      effectiveType === 'Terminal' || effectiveType === 'Stasiun' || effectiveType === 'Bandara'
+        ? Math.max(0, Math.round(entry.vehiclesIn || 0))
+        : 0;
+    const sVOut =
+      effectiveType === 'Terminal' || effectiveType === 'Stasiun' || effectiveType === 'Bandara'
+        ? Math.max(0, Math.round(entry.vehiclesOut || 0))
+        : 0;
+    const sR2 = effectiveType === 'Pelabuhan' ? Math.max(0, Math.round(entry.asdpRoda2 || 0)) : 0;
+    const sR4 = effectiveType === 'Pelabuhan' ? Math.max(0, Math.round(entry.asdpRoda4 || 0)) : 0;
+    const totPax = sArr + sDep;
+    const totVeh =
+      effectiveType === 'Toll'
+        ? totPax
+        : effectiveType === 'Pelabuhan'
+          ? sR2 + sR4
+          : sVIn + sVOut;
+
+    return {
+      id: generateSafeId('pax'),
+      operationId: activeOperationId || '',
+      poskoId: matchingLoc?.id || entry.poskoId || 'simpul-mandiri',
+      poskoName: matchingLoc?.name || entry.poskoName || 'Pendataan Simpul Mandiri',
+      hubType: effectiveType,
+      hubName: cleanHubName,
+      logDate: entry.logDate,
+      shift: entry.shift,
+      arrivals: sArr,
+      departures: sDep,
+      totalPassengers: totPax,
+      vehicleCount: totVeh,
+      vehiclesIn: sVIn,
+      vehiclesOut: sVOut,
+      asdpRoda2: sR2,
+      asdpRoda4: sR4,
+      reporterName: sanitizeText(entry.reporterName || reporterName || defaultReporterName, FIELD_LIMITS.nameMax),
+      isPublished: true,
+      notes: sanitizeText(entry.notes || '', FIELD_LIMITS.notesMax),
+    };
+  };
+
+  const handleApplyExtractedEntry = (entry: ExtractedPassengerDraft) => {
+    setError(null);
+    const payload = buildPayloadFromDraft(entry);
+    setHubType(payload.hubType);
+    setHubName(payload.hubName);
+    setLinkedPoskoId(payload.poskoId);
+    setLinkedPoskoName(payload.poskoName);
+    setLogDate(payload.logDate);
+    setShift(payload.shift);
+    setArrivals(payload.arrivals);
+    setDepartures(payload.departures);
+    setVehiclesIn(payload.vehiclesIn ?? 0);
+    setVehiclesOut(payload.vehiclesOut ?? 0);
+    setAsdpRoda2(payload.asdpRoda2 ?? 0);
+    setAsdpRoda4(payload.asdpRoda4 ?? 0);
+    if (payload.reporterName) {
+      setReporterName(payload.reporterName);
+    }
+    setNotes(payload.notes);
+  };
+
+  const handleSaveBatchExtracted = async (entries: ExtractedPassengerDraft[]) => {
+    if (!activeOperationId) {
+      throw new Error('Belum ada kegiatan operasi yang aktif.');
+    }
+    const payloads = entries.map(buildPayloadFromDraft);
+    for (let i = 0; i < payloads.length; i++) {
+      const errMsg = validatePassengerLogPayload(payloads[i]);
+      if (errMsg) {
+        throw new Error(`Baris ke-${i + 1} (${payloads[i].hubName}): ${errMsg}`);
+      }
+    }
+    if (onSaveBatch) {
+      await onSaveBatch(payloads);
+    } else {
+      for (const p of payloads) {
+        await onSave(p, false);
+      }
+    }
+    onClose();
+  };
+
   const presets = BANTEN_HUB_PRESETS[hubType] || [];
   const inputCls =
     'w-full px-3 py-2.5 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600';
@@ -229,18 +451,66 @@ export function PassengerModal({
               Format input sesuai standar rekap resmi Dishub Provinsi Banten (per Shift).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup formulir penumpang"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setInputGuideOpen(true)}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-[#1D4ED8] dark:text-sky-300 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Pedoman Input</span>
+              <span className="sm:hidden">Pedoman</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup formulir penumpang"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
           <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+            {isRestrictedOfficer && !hasAssignedLocations && (
+              <div className="p-3.5 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/70 rounded-xl text-xs text-red-900 dark:text-red-200 flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-red-700 dark:text-red-400 mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  <div className="font-bold">Lokasi Penugasan Belum Ditetapkan</div>
+                  <p className="leading-relaxed">
+                    Petugas pengisian data hanya dapat mengisi data di lokasi/simpul yang sudah
+                    ditetapkan oleh Admin Posko. Hubungi Admin agar nama/NIP Anda dimasukkan ke titik
+                    simpul penugasan.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {editingOutsideAssignment && (
+              <div className="p-3.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
+                <div>
+                  Data ini tercatat untuk lokasi <strong>{editingLog?.hubName}</strong> yang berada di
+                  luar lokasi penugasan Anda saat ini.
+                </div>
+              </div>
+            )}
+
+            {isRestrictedOfficer && selectedAssignedPosko && !editingOutsideAssignment && (
+              <div className="p-3 bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 rounded-xl text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-sky-700 dark:text-sky-400 mt-0.5 shrink-0" />
+                <div className="space-y-0.5">
+                  <div className="font-bold">Lokasi Terkunci Sesuai Penugasan Admin</div>
+                  <p>
+                    Anda hanya dapat mengisi data untuk titik lokasi tempat Anda ditugaskan (
+                    {assignedPoskos.length} lokasi).
+                  </p>
+                </div>
+              </div>
+            )}
+
             {error && (
               <div className="p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800/70 rounded-lg text-sm text-red-800 dark:text-red-200 flex items-start gap-2">
                 <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
@@ -248,92 +518,199 @@ export function PassengerModal({
               </div>
             )}
 
-            {/* Hub Type Selector */}
-            <div className="space-y-1.5">
-              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Jenis Simpul / Lokasi
-              </span>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {PASSENGER_HUB_TYPES.map((t) => {
-                  const active = hubType === t;
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => {
-                        setHubType(t);
-                        setLinkedPoskoId('simpul-mandiri');
-                        setLinkedPoskoName('Pendataan Simpul Mandiri');
-                      }}
-                      className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#1C1917] dark:bg-sky-600 text-white border-[#1C1917] dark:border-sky-500'
-                          : 'bg-white dark:bg-[#24242C] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <HubIcon type={t} />
-                      <span>{t}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="pax-hub-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Nama Lokasi {hubType}
-              </label>
-              <input
-                id="pax-hub-name"
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.nameMax}
-                value={hubName}
-                onChange={(e) => {
-                  setHubName(e.target.value);
-                  setLinkedPoskoId('simpul-mandiri');
-                  setLinkedPoskoName('Pendataan Simpul Mandiri');
-                }}
-                placeholder={`Contoh: ${matchingAdminLocations[0]?.name || presets[0] || `${hubType} Utama Banten`}`}
-                className={inputCls}
+            {!editingLog && !isBlockedByAssignment && (
+              <PassengerSmartImportSection
+                isExpanded={smartImportExpanded}
+                onToggleExpand={() => setSmartImportExpanded((v) => !v)}
+                initialMode={initialSmartMode}
+                disabled={isSubmitting || isBlockedByAssignment}
+                registeredLocations={registeredLocations}
+                assignedPoskos={assignedPoskos}
+                assignments={assignments}
+                isAdmin={isAdmin}
+                shiftOptions={shiftOptions}
+                defaultShift={defaultShift}
+                defaultReporterName={reporterName || defaultReporterName}
+                onApplyEntry={handleApplyExtractedEntry}
+                onSaveBatch={handleSaveBatchExtracted}
               />
-              {matchingAdminLocations.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {matchingAdminLocations.map((loc) => (
-                    <button
-                      key={loc.id}
-                      type="button"
-                      onClick={() => {
-                        setHubName(loc.name);
-                        setLinkedPoskoId(loc.id);
-                        setLinkedPoskoName(loc.name);
-                      }}
-                      className="px-2 py-1 text-[11px] font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 rounded border border-sky-200 dark:border-sky-800 cursor-pointer"
+            )}
+
+            {/* Restricted Officer Assigned Location Picker / Lock */}
+            {isRestrictedOfficer ? (
+              selectedAssignedPosko && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="pax-assigned-posko"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
-                      {loc.code} · {loc.name}
-                    </button>
-                  ))}
+                      Lokasi Penugasan Anda
+                    </label>
+                    {assignedPoskos.length === 1 ? (
+                      <div className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-[#24242C] border border-slate-300 dark:border-slate-700 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MapPin className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {selectedAssignedPosko.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {selectedAssignedPosko.code} · {selectedAssignedPosko.type}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200 shrink-0">
+                          Terkunci
+                        </span>
+                      </div>
+                    ) : (
+                      <select
+                        id="pax-assigned-posko"
+                        value={selectedAssignedPosko.id}
+                        onChange={(e) => {
+                          const picked = assignedPoskos.find((p) => p.id === e.target.value);
+                          if (!picked) return;
+                          setLinkedPoskoId(picked.id);
+                          setLinkedPoskoName(picked.name);
+                          setHubName(picked.name);
+                          setHubType(resolveDefaultHubTypeForPosko(picked));
+                        }}
+                        className="w-full min-h-[44px] px-3 py-2.5 text-sm font-semibold bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl"
+                      >
+                        {assignedPoskos.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} · {p.name} ({p.type})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Jenis Simpul / Lokasi
+                    </span>
+                    {isAssignedHubTypeLocked ? (
+                      <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#1C1917] dark:bg-sky-600 text-white text-xs font-semibold">
+                        <HubIcon type={hubType} />
+                        <span>{hubType} (Sesuai Titik Penugasan)</span>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {PASSENGER_HUB_TYPES.map((t) => {
+                          const active = hubType === t;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              onClick={() => setHubType(t)}
+                              className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#1C1917] dark:bg-sky-600 text-white border-[#1C1917] dark:border-sky-500'
+                                  : 'bg-white dark:bg-[#24242C] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <HubIcon type={t} />
+                              <span>{t}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
-              {presets.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {presets.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => {
-                        setHubName(preset);
-                        setLinkedPoskoId('simpul-mandiri');
-                        setLinkedPoskoName('Pendataan Simpul Mandiri');
-                      }}
-                      className="px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
-                    >
-                      {preset}
-                    </button>
-                  ))}
+              )
+            ) : (
+              <>
+                {/* Admin: Full Hub Type Selector & Free/Registered Location Selection */}
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Jenis Simpul / Lokasi
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {PASSENGER_HUB_TYPES.map((t) => {
+                      const active = hubType === t;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => {
+                            setHubType(t);
+                            setLinkedPoskoId('simpul-mandiri');
+                            setLinkedPoskoName('Pendataan Simpul Mandiri');
+                          }}
+                          className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1C1917] dark:bg-sky-600 text-white border-[#1C1917] dark:border-sky-500'
+                              : 'bg-white dark:bg-[#24242C] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <HubIcon type={t} />
+                          <span>{t}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
-            </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="pax-hub-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Nama Lokasi {hubType}
+                  </label>
+                  <input
+                    id="pax-hub-name"
+                    type="text"
+                    required
+                    maxLength={FIELD_LIMITS.nameMax}
+                    value={hubName}
+                    onChange={(e) => {
+                      setHubName(e.target.value);
+                      setLinkedPoskoId('simpul-mandiri');
+                      setLinkedPoskoName('Pendataan Simpul Mandiri');
+                    }}
+                    placeholder={`Contoh: ${matchingAdminLocations[0]?.name || presets[0] || `${hubType} Utama Banten`}`}
+                    className={inputCls}
+                  />
+                  {matchingAdminLocations.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {matchingAdminLocations.map((loc) => (
+                        <button
+                          key={loc.id}
+                          type="button"
+                          onClick={() => {
+                            setHubName(loc.name);
+                            setLinkedPoskoId(loc.id);
+                            setLinkedPoskoName(loc.name);
+                          }}
+                          className="px-2 py-1 text-[11px] font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 rounded border border-sky-200 dark:border-sky-800 cursor-pointer"
+                        >
+                          {loc.code} · {loc.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {presets.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {presets.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setHubName(preset);
+                            setLinkedPoskoId('simpul-mandiri');
+                            setLinkedPoskoName('Pendataan Simpul Mandiri');
+                          }}
+                          className="px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded border border-slate-200 dark:border-slate-700 cursor-pointer"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
 
             <div className="space-y-1.5">
               <label htmlFor="pax-reporter" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -732,6 +1109,11 @@ export function PassengerModal({
           </div>
         </form>
       </div>
+      <InputGuidelinesModal
+        isOpen={inputGuideOpen}
+        onClose={() => setInputGuideOpen(false)}
+        initialSection="simpul"
+      />
     </div>
   );
 }

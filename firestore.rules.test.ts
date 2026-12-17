@@ -210,4 +210,18 @@ export const DIRTY_DOZEN_PAYLOADS = [
     payload: {message: 'edited message'},
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: 'Non-admin custom Dishub employee creation',
+    collection: 'dishubEmployees/emp_hack',
+    operation: 'create',
+    actor: {uid: 'petugas-1', email_verified: true, admin: false},
+    payload: {
+      id: 'emp_hack',
+      name: 'PEGAWAI PALSU',
+      nip: '199901012025211001',
+      isActive: true,
+      addedByUid: 'petugas-1',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

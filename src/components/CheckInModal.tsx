@@ -1,5 +1,6 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  BookOpen,
   Camera,
   CheckCircle2,
   LocateFixed,
@@ -9,15 +10,26 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {InputGuidelinesModal} from './InputGuidelinesModal';
 import {
   DUTY_STATUS_OPTIONS,
   KESATUAN_OPTIONS,
   SHIFT_OPTIONS,
+  getUserDutyRoles,
+  isAdminDutyCategory,
+  isMobileUnrestrictedRole,
+  isOperationalDutyCategory,
+  isPosPjlType,
+  normalizeKesatuan,
+  requiresLiveCameraRole,
+  type AttendanceValidationMode,
   type AttendanceVerificationStatus,
   type CoordSource,
+  type DutyCategory,
   type DutyStatus,
   type Kesatuan,
   type Posko,
+  type PoskoAssignment,
   type ShiftKerja,
   type UserBadge,
 } from '../types/posko';
@@ -31,10 +43,16 @@ import {
   generateSafeId,
   getCurrentShiftDefault,
   getTodayDateString,
+  isPatrolOfficerAssignment,
   renderGeotagPhotoToDataUrl,
+  resolveOfficerAssignedPoskoAndShift,
   sanitizeText,
   validateAttendancePayload,
+  validateMobileBantenLocation,
+  validatePatrolLocation,
 } from '../lib/validation';
+import {normalizeOfficialIdDigits} from '../lib/employeeDirectory';
+import {SimastenBkdLink} from './SimastenBkdLink';
 
 export interface CheckInSubmission {
   id: string;
@@ -54,6 +72,12 @@ export interface CheckInSubmission {
   coordSource: CoordSource;
   distanceFromPoskoMeters: number;
   geofenceValid: boolean;
+  patrolCorridorName?: string;
+  validationMode?: AttendanceValidationMode;
+  attendanceTaskRole?: DutyCategory;
+  startLat?: number;
+  startLng?: number;
+  distanceMovedMeters?: number;
   photoDataUrl: string;
   driveFileUrl?: string;
   capturedAtIso: string;
@@ -75,6 +99,7 @@ interface CheckInModalProps {
   isOpen: boolean;
   onClose: () => void;
   poskos: Posko[];
+  assignments?: PoskoAssignment[];
   activeOperationId: string;
   activeOperationName?: string;
   shiftOptions?: string[];
@@ -82,6 +107,7 @@ interface CheckInModalProps {
   currentUserUid: string;
   isAdmin: boolean;
   userBadge: UserBadge | null;
+  effectiveDutyCategory?: DutyCategory;
   mode?: CheckInModalMode;
   onSubmit: (payload: CheckInSubmission) => Promise<void>;
 }
@@ -90,6 +116,7 @@ export function CheckInModal({
   isOpen,
   onClose,
   poskos,
+  assignments = [],
   activeOperationId,
   activeOperationName = 'Operasi Posko Dishub Banten',
   shiftOptions = SHIFT_OPTIONS,
@@ -97,20 +124,35 @@ export function CheckInModal({
   currentUserUid,
   isAdmin,
   userBadge,
+  effectiveDutyCategory,
   mode = 'attendance',
   onSubmit,
 }: CheckInModalProps) {
   const isActivityReport = mode === 'activity_report';
+  const selectableTaskRoles = useMemo(() => {
+    const roles = getUserDutyRoles(userBadge).filter(
+      (r) => isOperationalDutyCategory(r) && !isAdminDutyCategory(r)
+    );
+    if (roles.length === 0 && effectiveDutyCategory && isOperationalDutyCategory(effectiveDutyCategory)) {
+      return [effectiveDutyCategory];
+    }
+    return roles;
+  }, [userBadge, effectiveDutyCategory]);
+
+  const [selectedTaskRole, setSelectedTaskRole] = useState<DutyCategory>(
+    () => effectiveDutyCategory || selectableTaskRoles[0] || 'Petugas Gatur Lalin'
+  );
   const [poskoId, setPoskoId] = useState<string>(poskos[0]?.id || '');
   const [officerName, setOfficerName] = useState<string>(userBadge?.displayName || '');
   const [pangkat, setPangkat] = useState<string>(userBadge?.pangkat || '');
   const [nrp, setNrp] = useState<string>(userBadge?.nrp || '');
-  const [kesatuan, setKesatuan] = useState<Kesatuan>(
-    userBadge?.kesatuan || 'Bidang Lalu Lintas (LLAJ)'
+  const [kesatuan, setKesatuan] = useState<Kesatuan>(() =>
+    normalizeKesatuan(userBadge?.kesatuan)
   );
   const [shift, setShift] = useState<ShiftKerja>(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
   const [dutyStatus, setDutyStatus] = useState<DutyStatus>('Hadir');
   const [notes, setNotes] = useState<string>('');
+  const [inputGuideOpen, setInputGuideOpen] = useState(false);
 
   // GPS & Camera Geotag State
   const [lat, setLat] = useState<number | null>(null);
@@ -149,18 +191,18 @@ export function CheckInModal({
   }, []);
 
   const startCameraStream = useCallback(
-    async (mode: 'user' | 'environment') => {
+    async (camMode: 'user' | 'environment') => {
       stopCameraStream();
       setCameraError(null);
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setCameraError(
-          'Kamera langsung tidak didukung peramban ini. Gunakan tombol Unggah / Kamera Perangkat.'
+          'Kamera langsung tidak didukung peramban ini.'
         );
         return;
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: {facingMode: {ideal: mode}, width: {ideal: 960}, height: {ideal: 720}},
+          video: {facingMode: {ideal: camMode}, width: {ideal: 960}, height: {ideal: 720}},
           audio: false,
         });
         streamRef.current = stream;
@@ -171,7 +213,7 @@ export function CheckInModal({
         setCameraActive(true);
       } catch {
         setCameraError(
-          'Akses kamera ditolak atau tidak ditemukan. Berikan izin kamera atau gunakan unggah kamera perangkat.'
+          'Akses kamera ditolak atau tidak ditemukan. Aktifkan izin kamera perangkat untuk melanjutkan.'
         );
       }
     },
@@ -220,15 +262,29 @@ export function CheckInModal({
 
   useEffect(() => {
     if (isOpen && !poskoId && poskos.length > 0) {
-      setPoskoId(poskos[0].id);
+      const preferred = resolveOfficerAssignedPoskoAndShift({
+        userBadge,
+        poskos,
+        assignments,
+        shiftConfig: null,
+        preferredTaskRole: selectedTaskRole,
+      });
+      setPoskoId(preferred.posko?.id || poskos[0].id);
     }
-  }, [isOpen, poskoId, poskos]);
+  }, [isOpen, poskoId, poskos, userBadge, assignments, selectedTaskRole]);
 
   useEffect(() => {
     if (!isOpen) {
       stopCameraStream();
       return;
     }
+    const defaultRole =
+      (effectiveDutyCategory && selectableTaskRoles.includes(effectiveDutyCategory)
+        ? effectiveDutyCategory
+        : selectableTaskRoles[0]) ||
+      effectiveDutyCategory ||
+      'Petugas Gatur Lalin';
+    setSelectedTaskRole(defaultRole);
     setAdminAllowOutsideRadius(false);
     setShift(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
     setDutyStatus(mode === 'activity_report' ? 'Pengaturan Lalin' : 'Hadir');
@@ -247,7 +303,7 @@ export function CheckInModal({
       setOfficerName((prev) => prev || userBadge.displayName);
       setPangkat((prev) => prev || userBadge.pangkat);
       setNrp((prev) => prev || userBadge.nrp);
-      setKesatuan(userBadge.kesatuan);
+      setKesatuan(normalizeKesatuan(userBadge.kesatuan));
     }
   }, [userBadge]);
 
@@ -255,15 +311,82 @@ export function CheckInModal({
     return () => stopCameraStream();
   }, [stopCameraStream]);
 
+  // Auto-select POS PJL when switching task role to Petugas PJL
+  useEffect(() => {
+    if (!isOpen || poskos.length === 0) return;
+    if (selectedTaskRole === 'Petugas PJL') {
+      const currentPosko = poskos.find((p) => p.id === poskoId);
+      if (!currentPosko || !isPosPjlType(currentPosko.type)) {
+        const pjl = poskos.find((p) => isPosPjlType(p.type));
+        if (pjl) setPoskoId(pjl.id);
+      }
+    }
+  }, [isOpen, selectedTaskRole, poskos, poskoId]);
+
   if (!isOpen) return null;
 
   const selectedPosko = poskos.find((p) => p.id === poskoId) || poskos[0];
+  const resolvedForPosko = resolveOfficerAssignedPoskoAndShift({
+    userBadge,
+    poskos: selectedPosko ? [selectedPosko] : poskos,
+    assignments,
+    shiftConfig: null,
+    gpsLat: lat,
+    gpsLng: lng,
+    preferredTaskRole: selectedTaskRole,
+  });
+  const matchedAssignment = resolvedForPosko.assignment;
+  const activeTaskRole: DutyCategory =
+    selectableTaskRoles.length > 0 ? selectedTaskRole : effectiveDutyCategory || userBadge?.dutyCategory || 'Petugas Gatur Lalin';
+  const hasMultipleTaskRoles = selectableTaskRoles.length > 1;
+  const isPatrolOfficer =
+    activeTaskRole === 'Petugas Patroli' ||
+    (!hasMultipleTaskRoles && isPatrolOfficerAssignment(userBadge, matchedAssignment));
+  const isMobileUnrestricted = isMobileUnrestrictedRole(activeTaskRole) || isPatrolOfficer;
+  const mustUseLiveCamera = requiresLiveCameraRole(activeTaskRole) || (!hasMultipleTaskRoles && isPatrolOfficer);
+
+  const activePatrolCorridorName = isMobileUnrestricted
+    ? matchedAssignment?.patrolCorridorName || selectedPosko?.corridor
+    : undefined;
   const activeRadiusLimit = selectedPosko?.radiusMeters ?? DEFAULT_ATTENDANCE_RADIUS_METERS;
   const distanceMeters =
     selectedPosko && lat !== null && lng !== null
       ? calculateDistanceMeters(lat, lng, selectedPosko.lat, selectedPosko.lng)
       : null;
   const withinRadius = distanceMeters !== null && distanceMeters <= activeRadiusLimit;
+
+  const evaluateLocationForCapture = (
+    useLat: number,
+    useLng: number,
+    useAcc: number
+  ) => {
+    if (isPatrolOfficer) {
+      return validatePatrolLocation({
+        lat: useLat,
+        lng: useLng,
+        accuracyMeters: useAcc,
+        anchorPosko: selectedPosko,
+        patrolCorridorId: matchedAssignment?.patrolCorridorId,
+        patrolCorridorName: activePatrolCorridorName,
+      });
+    }
+    if (isMobileUnrestricted) {
+      return validateMobileBantenLocation({
+        lat: useLat,
+        lng: useLng,
+        accuracyMeters: useAcc,
+        anchorPosko: selectedPosko,
+        taskRoleLabel: activeTaskRole,
+      });
+    }
+    return null;
+  };
+
+  const mobileEval =
+    isMobileUnrestricted && selectedPosko && lat !== null && lng !== null
+      ? evaluateLocationForCapture(lat, lng, accuracyMeters)
+      : null;
+  const locationValid = mobileEval ? mobileEval.valid : withinRadius;
 
   const handleCaptureCameraGeotag = async () => {
     if (!selectedPosko) return;
@@ -280,7 +403,7 @@ export function CheckInModal({
     }
 
     if (!videoRef.current || !cameraActive) {
-      setCameraError('Kamera belum aktif. Klik Buka Kamera atau gunakan Unggah Kamera.');
+      setCameraError('Kamera belum aktif. Klik Buka Kamera Ulang.');
       return;
     }
 
@@ -295,6 +418,7 @@ export function CheckInModal({
       second: '2-digit',
     });
 
+    const evalSnapshot = evaluateLocationForCapture(useLat, useLng, useAcc);
     const dataUrl = renderGeotagPhotoToDataUrl(videoRef.current, {
       operationName: activeOperationName,
       poskoName: `${selectedPosko.code} — ${selectedPosko.name}`,
@@ -304,6 +428,18 @@ export function CheckInModal({
       distanceMeters: dist,
       radiusMeters: activeRadiusLimit,
       capturedAtLabel: `${capturedLabel} WIB`,
+      validationMode: evalSnapshot
+        ? evalSnapshot.valid
+          ? evalSnapshot.validationMode
+          : isAdmin && adminAllowOutsideRadius
+            ? 'admin_override'
+            : evalSnapshot.validationMode
+        : dist <= activeRadiusLimit
+          ? 'posko_radius'
+          : isAdmin && adminAllowOutsideRadius
+            ? 'admin_override'
+            : 'posko_radius',
+      patrolCorridorName: evalSnapshot?.matchedCorridorName || activePatrolCorridorName,
     });
 
     if (dataUrl) {
@@ -315,6 +451,7 @@ export function CheckInModal({
   };
 
   const handleFallbackPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (mustUseLiveCamera) return;
     const file = e.target.files?.[0];
     if (!file || !selectedPosko) return;
 
@@ -347,6 +484,7 @@ export function CheckInModal({
           minute: '2-digit',
           second: '2-digit',
         });
+        const evalSnapshot = evaluateLocationForCapture(useLat, useLng, useAcc);
         const stamped = renderGeotagPhotoToDataUrl(img, {
           operationName: activeOperationName,
           poskoName: `${selectedPosko.code} — ${selectedPosko.name}`,
@@ -356,6 +494,18 @@ export function CheckInModal({
           distanceMeters: dist,
           radiusMeters: activeRadiusLimit,
           capturedAtLabel: `${capturedLabel} WIB`,
+          validationMode: evalSnapshot
+            ? evalSnapshot.valid
+              ? evalSnapshot.validationMode
+              : isAdmin && adminAllowOutsideRadius
+                ? 'admin_override'
+                : evalSnapshot.validationMode
+            : dist <= activeRadiusLimit
+              ? 'posko_radius'
+              : isAdmin && adminAllowOutsideRadius
+                ? 'admin_override'
+                : 'posko_radius',
+          patrolCorridorName: evalSnapshot?.matchedCorridorName || activePatrolCorridorName,
         });
         if (stamped) {
           setPhotoDataUrl(stamped);
@@ -386,7 +536,7 @@ export function CheckInModal({
     lat !== null &&
     lng !== null &&
     Boolean(photoDataUrl) &&
-    (isActivityReport || withinRadius || (isAdmin && adminAllowOutsideRadius)) &&
+    (isActivityReport || locationValid || (isAdmin && adminAllowOutsideRadius)) &&
     (!isActivityReport || notes.trim().length >= 3);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -414,16 +564,36 @@ export function CheckInModal({
       selectedPosko.lat,
       selectedPosko.lng
     );
-    const isGeofenceValid = computedDist <= activeRadiusLimit;
+    const evalResult = evaluateLocationForCapture(lat, lng, accuracyMeters);
+    const isGeofenceValid = evalResult ? evalResult.valid : computedDist <= activeRadiusLimit;
+    const resolvedValidationMode: AttendanceValidationMode = evalResult
+      ? evalResult.valid
+        ? evalResult.validationMode
+        : isAdmin && adminAllowOutsideRadius
+          ? 'admin_override'
+          : evalResult.validationMode
+      : isGeofenceValid
+        ? 'posko_radius'
+        : isAdmin && adminAllowOutsideRadius
+          ? 'admin_override'
+          : 'posko_radius';
 
     if (!isActivityReport && !isGeofenceValid && !(isAdmin && adminAllowOutsideRadius)) {
       setSubmitError(
-        `Jarak Anda ${computedDist} m dari titik Posko (melebihi radius ${activeRadiusLimit} m). Mendekatlah ke lokasi penugasan lalu ambil ulang foto geotag.`
+        evalResult
+          ? evalResult.reason
+          : `Jarak Anda ${computedDist} m dari titik Posko (melebihi radius ${activeRadiusLimit} m). Mendekatlah ke lokasi penugasan lalu ambil ulang foto geotag.`
       );
       return;
     }
 
     const cleanId = generateSafeId('att');
+    const resolvedCorridorLabel = sanitizeText(
+      evalResult?.matchedCorridorName || activePatrolCorridorName || '',
+      FIELD_LIMITS.corridorMax
+    );
+    const clampedLat = clampLat(lat);
+    const clampedLng = clampLng(lng);
     const cleanPayload: CheckInSubmission = {
       id: cleanId,
       operationId: activeOperationId,
@@ -431,17 +601,25 @@ export function CheckInModal({
       poskoName: sanitizeText(selectedPosko.name, FIELD_LIMITS.nameMax),
       userId: currentUserUid,
       officerName: sanitizeText(officerName, FIELD_LIMITS.nameMax),
-      nrp: sanitizeText(nrp, FIELD_LIMITS.nrpMax),
+      nrp: normalizeOfficialIdDigits(sanitizeText(nrp, FIELD_LIMITS.nrpMax)),
       pangkat: sanitizeText(pangkat, FIELD_LIMITS.pangkatMax),
       kesatuan,
       shift,
       dutyStatus,
-      lat: clampLat(lat),
-      lng: clampLng(lng),
+      lat: clampedLat,
+      lng: clampedLng,
+      startLat: clampedLat,
+      startLng: clampedLng,
+      distanceMovedMeters: 0,
+      attendanceTaskRole: activeTaskRole,
       accuracyMeters: Math.max(0, Math.min(FIELD_LIMITS.accuracyMax, Math.round(accuracyMeters))),
       coordSource,
       distanceFromPoskoMeters: computedDist,
       geofenceValid: isGeofenceValid,
+      validationMode: resolvedValidationMode,
+      ...(isMobileUnrestricted && resolvedCorridorLabel
+        ? {patrolCorridorName: resolvedCorridorLabel}
+        : {}),
       photoDataUrl,
       driveFileUrl: '',
       capturedAtIso: sanitizeText(
@@ -488,20 +666,33 @@ export function CheckInModal({
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-stone-400 mt-0.5 line-clamp-2">
               {isActivityReport
                 ? 'Ambil foto langsung dari kamera HP dengan stempel GPS & waktu sebagai bukti kegiatan lapangan.'
-                : `Ambil foto kamera perangkat untuk verifikasi radius ${activeRadiusLimit} meter Posko penugasan.`}
+                : isMobileUnrestricted
+                  ? `Absensi Mobile / Bergerak (${activeTaskRole}) — bebas radius posko di seluruh wilayah Provinsi Banten.`
+                  : `Terkunci lokasi: Wajib berada dalam radius ${activeRadiusLimit} meter dari ${selectedPosko?.code || 'Posko'} penugasan.`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              stopCameraStream();
-              onClose();
-            }}
-            aria-label="Tutup formulir absensi"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 dark:text-stone-400 hover:text-slate-900 dark:hover:text-stone-100 hover:bg-slate-100 dark:hover:bg-[#2A2A35] rounded-xl transition-colors shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setInputGuideOpen(true)}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-[#1D4ED8] dark:text-sky-300 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Pedoman Input</span>
+              <span className="sm:hidden">Pedoman</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopCameraStream();
+                onClose();
+              }}
+              aria-label="Tutup formulir absensi"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 dark:text-stone-400 hover:text-slate-900 dark:hover:text-stone-100 hover:bg-slate-100 dark:hover:bg-[#2A2A35] rounded-xl transition-colors shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
@@ -523,11 +714,60 @@ export function CheckInModal({
             </div>
           )}
 
+          {/* Multi-role Selector: Absen Sebagai Tugas Apa */}
+          {selectableTaskRoles.length > 1 && (
+            <div className="p-3.5 rounded-xl bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-sky-950 dark:text-sky-200">
+                  Absen Sebagai Tugas Apa?
+                </span>
+                <span className="text-[11px] font-medium text-sky-800 dark:text-sky-300">
+                  {isMobileUnrestricted ? 'Bebas Lokasi (Banten)' : 'Terkunci Radius Posko'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {selectableTaskRoles.map((roleOpt) => {
+                  const chosen = activeTaskRole === roleOpt;
+                  const roleFree = isMobileUnrestrictedRole(roleOpt);
+                  return (
+                    <button
+                      key={roleOpt}
+                      type="button"
+                      onClick={() => setSelectedTaskRole(roleOpt)}
+                      className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        chosen
+                          ? 'bg-sky-700 text-white border-sky-800 shadow-xs'
+                          : 'bg-white dark:bg-[#1B1B22] text-slate-800 dark:text-stone-200 border-slate-300 dark:border-[#3A3A47] hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{roleOpt}</div>
+                      <div
+                        className={`text-[10px] mt-0.5 ${
+                          chosen ? 'text-sky-100' : 'text-slate-500 dark:text-stone-400'
+                        }`}
+                      >
+                        {roleFree
+                          ? 'Absensi Mobile / Bergerak + Kamera Langsung'
+                          : roleOpt === 'Petugas PJL'
+                            ? 'Terkunci Radius POS PJL (Segitiga Kuning)'
+                            : 'Terkunci Radius Titik Posko'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Posko & Shift */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label htmlFor="att-posko" className="block text-xs font-semibold text-slate-700 dark:text-stone-300">
-                Posko Penugasan
+                {activeTaskRole === 'Petugas PJL'
+                  ? 'Titik POS PJL / Posko Penugasan'
+                  : isMobileUnrestricted
+                    ? 'Posko Induk / Referensi Wilayah'
+                    : 'Posko Penugasan'}
               </label>
               <select
                 id="att-posko"
@@ -541,7 +781,7 @@ export function CheckInModal({
                 ) : (
                   poskos.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.code} — {p.name} (Radius {p.radiusMeters}m)
+                      {p.code} — {p.name} ({p.type}, R {p.radiusMeters}m)
                     </option>
                   ))
                 )}
@@ -609,7 +849,7 @@ export function CheckInModal({
                   type="text"
                   maxLength={FIELD_LIMITS.nrpMax}
                   value={nrp}
-                  onChange={(e) => setNrp(e.target.value)}
+                  onChange={(e) => setNrp(normalizeOfficialIdDigits(e.target.value))}
                   placeholder="19920412..."
                   className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
                 />
@@ -660,10 +900,14 @@ export function CheckInModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-stone-100">
-                  Kamera Geotag & Verifikasi Radius {activeRadiusLimit} Meter
+                  {isMobileUnrestricted
+                    ? `Kamera Geotag Langsung · ${activeTaskRole}`
+                    : `Kamera Geotag & Verifikasi Radius ${activeRadiusLimit} Meter`}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-stone-400">
-                  Foto kamera otomatis menyematkan koordinat GPS, waktu, dan jarak ke Posko.
+                  {mustUseLiveCamera
+                    ? 'Kamera langsung wajib untuk peran ini — unggah galeri dinonaktifkan & GPS awal tercatat otomatis.'
+                    : 'Foto kamera otomatis menyematkan koordinat GPS, waktu, dan jarak ke Posko.'}
                 </p>
               </div>
               <button
@@ -717,17 +961,51 @@ export function CheckInModal({
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-stone-400 mt-0.5">
                   {isActivityReport
-                    ? 'Mode Bukti Kegiatan (patroli/jalur)'
-                    : `Batas radius: ${activeRadiusLimit} m`}
+                    ? 'Mode Bukti Kegiatan (lapangan)'
+                    : isMobileUnrestricted
+                      ? 'Bebas Radius (Wilayah Banten)'
+                      : `Batas radius: ${activeRadiusLimit} m`}
                 </div>
               </div>
 
               <div>
                 <div className="text-[11px] text-slate-500 dark:text-stone-400">
-                  {isActivityReport ? 'Status Lokasi Kegiatan' : 'Status Geofence'}
+                  {isActivityReport
+                    ? 'Status Lokasi Kegiatan'
+                    : isMobileUnrestricted
+                      ? 'Validasi Lokasi Mobile'
+                      : 'Status Geofence'}
                 </div>
                 {distanceMeters === null ? (
                   <div className="text-xs font-medium text-slate-600 dark:text-stone-400 mt-1">Belum terkunci</div>
+                ) : mobileEval ? (
+                  mobileEval.valid ? (
+                    <div className="space-y-0.5 mt-1">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>
+                          {mobileEval.validationMode === 'posko_radius'
+                            ? `Posko Induk (≤ ${activeRadiusLimit}m)`
+                            : mobileEval.validationMode === 'mobile_banten'
+                              ? 'Absensi Mobile / Bergerak'
+                              : 'Di Koridor Patroli'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-emerald-700/90 dark:text-emerald-300/90 leading-snug">
+                        {mobileEval.reason}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5 mt-1">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-400">
+                        <ShieldAlert className="w-4 h-4 shrink-0" />
+                        <span>Lokasi Belum Memenuhi Syarat</span>
+                      </div>
+                      <div className="text-[10px] text-red-700/90 dark:text-red-300/90 leading-snug">
+                        {mobileEval.reason}
+                      </div>
+                    </div>
+                  )
                 ) : withinRadius ? (
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-1">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -748,7 +1026,7 @@ export function CheckInModal({
             </div>
 
             {/* Admin-only override if testing remotely */}
-            {!isActivityReport && isAdmin && distanceMeters !== null && !withinRadius && (
+            {!isActivityReport && isAdmin && distanceMeters !== null && !locationValid && (
               <label className="flex items-start gap-2.5 p-3 bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -803,12 +1081,22 @@ export function CheckInModal({
                         <p className="text-xs text-slate-300">
                           {cameraError || 'Menghubungkan ke kamera perangkat...'}
                         </p>
+                        {mustUseLiveCamera && (
+                          <button
+                            type="button"
+                            onClick={() => void startCameraStream(facingMode)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Buka Kamera Ulang</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
 
                   <div className="p-3 bg-white dark:bg-[#23232B] border-t border-slate-200 dark:border-[#32323D] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                    <div className="grid grid-cols-2 sm:flex items-center gap-2">
+                    <div className={mustUseLiveCamera ? 'flex items-center gap-2' : 'grid grid-cols-2 sm:flex items-center gap-2'}>
                       <button
                         type="button"
                         onClick={handleSwitchCamera}
@@ -818,22 +1106,30 @@ export function CheckInModal({
                         {facingMode === 'environment' ? 'Kamera Belakang' : 'Kamera Depan'}
                       </button>
 
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handleFallbackPhotoUpload}
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-stone-200 bg-white dark:bg-[#1B1B22] hover:bg-slate-50 dark:hover:bg-[#2A2A35] border border-slate-300 dark:border-[#3A3A47] rounded-xl whitespace-nowrap"
-                      >
-                        <Upload className="w-4 h-4" />
-                        Kamera HP / Galeri
-                      </button>
+                      {mustUseLiveCamera ? (
+                        <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60">
+                          Wajib Kamera Langsung (Galeri Diblokir)
+                        </span>
+                      ) : (
+                        <>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={handleFallbackPhotoUpload}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-stone-200 bg-white dark:bg-[#1B1B22] hover:bg-slate-50 dark:hover:bg-[#2A2A35] border border-slate-300 dark:border-[#3A3A47] rounded-xl whitespace-nowrap"
+                          >
+                            <Upload className="w-4 h-4" />
+                            Kamera HP / Galeri
+                          </button>
+                        </>
+                      )}
                     </div>
 
                     <button
@@ -841,7 +1137,7 @@ export function CheckInModal({
                       disabled={!cameraActive || isLocating}
                       onClick={handleCaptureCameraGeotag}
                       className={`w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50 rounded-xl whitespace-nowrap transition-colors ${
-                        withinRadius || isActivityReport
+                        locationValid || isActivityReport
                           ? 'bg-emerald-600 hover:bg-emerald-700'
                           : 'bg-[#1C1917] dark:bg-stone-700 hover:bg-stone-800 dark:hover:bg-stone-600'
                       }`}
@@ -849,9 +1145,13 @@ export function CheckInModal({
                       <Camera className="w-4 h-4" />
                       {isActivityReport
                         ? 'Ambil Foto Geotag Kegiatan'
-                        : withinRadius
-                          ? 'Masuk Radius · Ambil Foto Absen'
-                          : 'Ambil Foto Geotag Absensi'}
+                        : mobileEval?.valid
+                          ? mobileEval.validationMode === 'mobile_banten'
+                            ? 'Mobile Banten Valid · Ambil Foto'
+                            : 'Lokasi Patroli Valid · Ambil Foto'
+                          : withinRadius
+                            ? 'Masuk Radius · Ambil Foto Absen'
+                            : 'Ambil Foto Geotag Absensi'}
                     </button>
                   </div>
                 </div>
@@ -895,6 +1195,8 @@ export function CheckInModal({
               className="w-full px-3 py-2.5 text-sm bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-600"
             />
           </div>
+
+          {!isActivityReport && <SimastenBkdLink variant="inline" />}
           </div>
 
           <div className="px-4 sm:px-6 pt-3 pb-safe sm:py-3.5 border-t border-slate-200 dark:border-[#32323D] bg-white dark:bg-[#1E1E24] flex items-center justify-end gap-3 shrink-0">
@@ -922,6 +1224,12 @@ export function CheckInModal({
           </div>
         </form>
       </div>
+      <InputGuidelinesModal
+        isOpen={inputGuideOpen}
+        onClose={() => setInputGuideOpen(false)}
+        initialSection="absen"
+        activeOperationName={activeOperationName}
+      />
     </div>
   );
 }

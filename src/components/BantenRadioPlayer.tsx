@@ -52,23 +52,24 @@ export function BantenRadioTriggerButton({
       type="button"
       onClick={() => setDrawerOpen(true)}
       aria-label="Buka Radio Streaming Wilayah Banten"
-      className={`h-10 sm:h-11 px-3.5 rounded-full border shadow-md inline-flex items-center gap-2 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+      title={isPlaying ? `LIVE · ${currentStation.name}` : 'Radio Streaming Banten'}
+      className={`h-8 px-2 rounded-full border backdrop-blur-sm inline-flex items-center gap-1 text-[11px] font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
         isPlaying
           ? 'bg-[#C23B26] hover:bg-[#A9311E] text-white border-white/60'
-          : 'bg-white/95 dark:bg-stone-900/95 hover:bg-white dark:hover:bg-stone-800 text-[#1C1917] dark:text-stone-100 border-[#E2CFC3] dark:border-stone-700'
+          : 'bg-white/55 dark:bg-stone-900/55 hover:bg-white/80 dark:hover:bg-stone-800/80 text-[#1C1917] dark:text-stone-100 border-white/65 dark:border-stone-700/60'
       }`}
     >
       {isBuffering ? (
-        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
       ) : (
         <Radio
-          className={`w-4 h-4 shrink-0 ${
+          className={`w-3.5 h-3.5 shrink-0 ${
             isPlaying ? 'text-amber-200 animate-pulse' : 'text-[#C23B26]'
           }`}
         />
       )}
-      <span className="max-w-[140px] sm:max-w-[210px] truncate">
-        {isPlaying ? `LIVE · ${currentStation.name}` : 'Radio Banten'}
+      <span className="hidden xl:inline max-w-[110px] 2xl:max-w-[165px] truncate">
+        {isPlaying ? `LIVE · ${currentStation.name}` : 'Radio'}
       </span>
     </button>
   );

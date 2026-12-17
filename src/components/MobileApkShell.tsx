@@ -1,10 +1,11 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
   AlertTriangle,
   Ban,
   BarChart3,
   Bell,
+  BookOpen,
   Building2,
   Bus,
   Camera,
@@ -20,18 +21,22 @@ import {
   FileSpreadsheet,
   FileText,
   LocateFixed,
+  Lock,
   LogOut,
   Map as MapIcon,
   MapPin,
   MessageCircle,
   MoonStar,
+  Network,
   Plane,
   Plus,
   Power,
   RefreshCw,
   Route,
+  ShieldAlert,
   ShieldCheck,
   Ship,
+  Sparkles,
   Train,
   Trash2,
   TrendingDown,
@@ -42,25 +47,39 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {PoskoMobileInlineCard} from './PoskoInlineEditors';
+import {normalizeOfficialIdDigits} from '../lib/employeeDirectory';
+import type {PoskoInlineUpdatePayload} from '../lib/validation';
 import {
+  ACTIVITY_TASK_ROLES,
+  ADMIN_PREVIEW_OPTIONS,
   DUTY_STATUS_OPTIONS,
   KESATUAN_OPTIONS,
   PASSENGER_HUB_TYPES,
+  formatDutyCategoryLabel,
+  isBkoDutyCategory,
+  isPassengerLocationType,
   type AdminBroadcast,
+  type AdminPreviewMode,
   type Attendance,
   type AttendanceVerificationStatus,
   type BroadcastAudience,
   type BroadcastPriority,
   type BroadcastReadReceipt,
+  type CanonicalDutyCategory,
+  type CustomDishubEmployee,
   type DutyCategory,
   type DutyStatus,
   type Kesatuan,
+  type OfficerTaskRole,
   type Operation,
+  type OrgOfficial,
   type PassengerHubType,
   type PassengerLog,
   type Posko,
   type PoskoAssignment,
   type PoskoChatMessage,
+  type SessionContact,
   type ShiftScheduleConfig,
   type UserBadge,
   type UserRole,
@@ -68,18 +87,30 @@ import {
 import {
   DEFAULT_ATTENDANCE_RADIUS_METERS,
   FIELD_LIMITS,
+  buildDateRangeList,
   calculateDistanceMeters,
+  canAccessChatMessage,
   clampLat,
   clampLng,
   exportPassengerLogsToCsv,
+  filterPoskosActiveForSptSchedule,
   formatDistance,
+  formatEffectiveDatesSummary,
   getActiveShiftStatusSummary,
+  getAssignmentRoles,
+  getOperationEffectiveDates,
+  getPoskoAttendancesForActiveShift,
+  getPoskoScheduledAssignmentsForNow,
   getTodayDateString,
   getYesterdayDateString,
   isActivePresenceStatus,
+  isPatrolOfficerAssignment,
   isSafeHttpsUrl,
+  resolveChatPermissions,
   resolveOfficerAssignedPoskoAndShift,
+  validatePatrolLocation,
 } from '../lib/validation';
+import {normalizeNipString} from '../lib/employeeDirectory';
 import {formatTrafficMinutes, type BantenTrafficSnapshot, type TomTomTrafficIncident} from '../lib/bantenTraffic';
 import {
   computePrayerScheduleForLocation,
@@ -87,30 +118,91 @@ import {
   type ComputedPrayerSchedule,
 } from '../lib/prayerSchedule';
 import {type LocalActivityPhoto} from '../lib/localActivityGallery';
-import {AdminBroadcastSection} from './AdminBroadcastSection';
+import {AdminBroadcastSection, doesAudienceMatchDutyCategory} from './AdminBroadcastSection';
 import {BantenRadioMiniStrip, BantenRadioTriggerButton} from './BantenRadioPlayer';
 import {type CheckInModalMode} from './CheckInModal';
 import {EmployeeDirectorySelect} from './EmployeeDirectorySelect';
 import {LocalActivityGalleryCard} from './LocalActivityGalleryCard';
 import {type PoskoChatSendInput} from './PoskoChatPopupPanel';
 import {PoskoChatBoxWidget} from './PoskoChatBoxWidget';
+import {PoskoGoogleMap} from './PoskoGoogleMap';
 import {BantenTrafficHeadlessMonitor, PoskoMap, type MapFocusTarget} from './PoskoMap';
+import {
+  getStoredMapEngine,
+  getTomTomApiKey,
+  getTomTomLockReason,
+  hasGoogleMapsApiKey,
+  saveStoredMapEngine,
+  type MapEngineOption,
+} from '../lib/bantenTraffic';
 import {PrayerScheduleWidget} from './PrayerScheduleWidget';
 import {RunningHighlightTicker} from './RunningHighlightTicker';
 import {ShiftScheduleEditor} from './ShiftScheduleEditor';
 import {ThemeToggleButton} from './ThemeContext';
 import {PassengerExcelReportModal} from './PassengerExcelReportModal';
 import {NataruComparisonTab} from './NataruComparisonTab';
+import {RekapHarianPosPage} from './RekapHarianPosPage';
 import {UserManagementPanel, type UserPrivateContactInfo} from './UserManagementPanel';
 import {ProfilePhotoCaptureBox} from './UserOnboardingGates';
+import {OrgStructurePanel, type SaveOrgOfficialInput} from './OrgStructurePanel';
+import {SimastenBkdLink} from './SimastenBkdLink';
+import {OfficialRailwayScheduleModal} from './RailwayMapVisuals';
+import {type FreightSimScenario, type RailwayPointOverrideMap} from '../lib/bantenRailway';
+import {useBantenRailway} from '../hooks/useBantenRailway';
+import {
+  FreightReportQuickModal,
+  type FreightReportQuickPrefill,
+} from './FreightReportQuickModal';
+import {AsdpScheduleModal, type SaveAsdpScheduleOverrideInput} from './AsdpMapVisuals';
+import {type VesselLayerFilter} from '../lib/bantenAis';
+import {type AsdpScheduleOverrideMap, type AsdpVesselStatus} from '../lib/bantenAsdp';
+import {useBantenAsdp} from '../hooks/useBantenAsdp';
+import {useBantenWeather} from '../hooks/useBantenWeather';
+import {
+  BantenWeatherModal,
+  BantenWeatherSummaryCard,
+  WeatherHazardAlertBanner,
+} from './BantenWeatherWidget';
+import {FlightScheduleModal} from './FlightMapVisuals';
+import {MapBottomLegendBar, MapControlToolbar} from './MapControlToolbar';
+import {
+  BANTEN_AIRPORT_TERMINALS,
+  CGK_RUNWAY_CENTER,
+  type AircraftCategory,
+  type FlightPhase,
+} from '../lib/bantenFlights';
+import {useBantenFlights} from '../hooks/useBantenFlights';
+import {useBantenTsunami} from '../hooks/useBantenTsunami';
+import {useBantenFire} from '../hooks/useBantenFire';
+import {extractOfficerFireReports} from '../lib/bantenFire';
+import {EmergencyDisasterBanner} from './EmergencyDisasterBanner';
+import {
+  FireHotspotModal,
+  FireReportQuickModal,
+  TsunamiEarlyWarningModal,
+} from './EmergencyDisasterModals';
+import {
+  playAirportChimeSfx,
+  playFireAlarmSfx,
+  playFlightLandingSfx,
+  playFlightTakeoffSfx,
+  playPjlWarningSfx,
+  playShipHornSfx,
+  playTsunamiSirenSfx,
+} from '../lib/notificationSfx';
+import {showSwNotification} from '../lib/swBackground';
+import type {WajibPrayerId} from '../lib/prayerSchedule';
+import type {SmartImportInputMode} from './PassengerSmartImportSection';
+import type {EmployeeMaster, UpdateEmployeeSyncInput} from '../services/employeeSync';
+import {InputGuidelinesModal} from './InputGuidelinesModal';
+import {
+  computeLalinStatusRecap,
+  extractTollVehicleTotal,
+  getFilteredSeaVesselCount,
+  getWeatherPointCount,
+} from '../lib/operationalSummary';
 
 type ApkTab = 'absensi' | 'pengisian' | 'nataru' | 'notifikasi' | 'profil';
-type AdminPreviewMode =
-  | 'auto'
-  | 'admin'
-  | 'petugas_lalin'
-  | 'petugas_penumpang'
-  | 'petugas_luar';
 
 interface MobileApkShellProps {
   logo: React.ReactNode;
@@ -132,8 +224,10 @@ interface MobileApkShellProps {
   onSelectOperation: (id: string) => void;
   activeOperation: Operation | null;
   poskos: Posko[];
+  assignedPassengerPoskos?: Posko[];
   assignments: PoskoAssignment[];
   poskoChats?: PoskoChatMessage[];
+  sessionContacts?: SessionContact[];
   onSendPoskoChat?: (input: PoskoChatSendInput) => Promise<void>;
   onDeletePoskoChat?: (msg: PoskoChatMessage) => Promise<void>;
   onBackupChatToDrive?: (msg: PoskoChatMessage) => Promise<void>;
@@ -143,6 +237,9 @@ interface MobileApkShellProps {
   attendances: Attendance[];
   passengerLogs: PassengerLog[];
   allUsers: UserBadge[];
+  customEmployees?: CustomDishubEmployee[];
+  onAddCustomEmployee?: (payload: {name: string; nip: string}) => Promise<void>;
+  onDeleteCustomEmployee?: (emp: CustomDishubEmployee) => Promise<void>;
   userPrivateInfoByUid?: Record<string, UserPrivateContactInfo>;
   dataLoading: boolean;
   bantenTraffic: BantenTrafficSnapshot;
@@ -153,6 +250,7 @@ interface MobileApkShellProps {
   onRequestBrowserNotif: () => void;
   onOpenCheckIn: (mode: CheckInModalMode) => void;
   onOpenAddPassenger: () => void;
+  onOpenSmartImport?: (mode?: SmartImportInputMode) => void;
   onEditPassengerLog: (log: PassengerLog) => void;
   onDeletePassengerLog: (log: PassengerLog) => void;
   onUpdateAttendanceStatus: (att: Attendance, nextStatus: DutyStatus) => Promise<void>;
@@ -168,6 +266,7 @@ interface MobileApkShellProps {
   updatingAttendanceId: string | null;
   onOpenNewPosko: () => void;
   onEditPosko?: (posko: Posko) => void;
+  onInlineUpdatePosko?: (posko: Posko, updates: PoskoInlineUpdatePayload) => Promise<void>;
   onTogglePoskoActive?: (posko: Posko) => Promise<void>;
   onDeletePosko?: (posko: Posko) => void;
   onOpenNewOperation: () => void;
@@ -182,9 +281,14 @@ interface MobileApkShellProps {
     updates: {
       role: UserRole;
       dutyCategory: DutyCategory;
+      secondaryDutyCategory?: DutyCategory | '';
       kesatuan: Kesatuan;
       pangkat: string;
       nrp: string;
+      externalInstitution?: string;
+      assignedPoskoIds?: string[];
+      bkoStartDate?: string;
+      bkoEndDate?: string;
     }
   ) => Promise<void>;
   onToggleUserDisabled?: (targetUser: UserBadge, disable: boolean) => Promise<void>;
@@ -260,13 +364,41 @@ interface MobileApkShellProps {
   onRequestGpsLocation?: () => void;
   prayerNotifEnabled?: boolean;
   onTogglePrayerNotif?: () => void;
-  onTestPrayerAlert?: () => void;
+  onTestPrayerAlert?: (prayerId?: WajibPrayerId) => void;
   activePrayerBanner?: {
     prayerName: string;
     time: string;
     locationLabel: string;
   } | null;
   onDismissPrayerBanner?: () => void;
+  orgOfficials?: OrgOfficial[];
+  employeeMasters?: EmployeeMaster[];
+  onUpdateMasterEmployee?: (input: UpdateEmployeeSyncInput) => Promise<void>;
+  onSaveOrgOfficial?: (payload: SaveOrgOfficialInput) => Promise<void>;
+  onDeleteOrgOfficial?: (officialId: string) => Promise<void>;
+  onSeedOrgOfficials?: () => Promise<void>;
+  onOpenSuratTugas?: () => void;
+  isDataProcessor?: boolean;
+  coordinatorPoskoIds?: string[];
+  userRoles?: CanonicalDutyCategory[];
+  activeRoles?: CanonicalDutyCategory[];
+  activeRoleFilter?: 'ALL' | CanonicalDutyCategory;
+  onChangeActiveRoleFilter?: (next: 'ALL' | CanonicalDutyCategory) => void;
+  railwayPointOverrides?: RailwayPointOverrideMap;
+  onMovePoskoCoords?: (posko: Posko, lat: number, lng: number) => Promise<void>;
+  onMoveRailwayPointCoords?: (input: {
+    pointId: string;
+    pointKind: 'pjl' | 'station';
+    targetKey: string;
+    label: string;
+    lat: number;
+    lng: number;
+  }) => Promise<void>;
+  onResetRailwayPointCoords?: (pointId: string, label: string) => Promise<void>;
+  asdpScheduleOverrides?: AsdpScheduleOverrideMap;
+  onSaveAsdpScheduleOverride?: (input: SaveAsdpScheduleOverrideInput) => Promise<void>;
+  onResetAsdpScheduleOverride?: (tripId: string, vesselName: string) => Promise<void>;
+  onRefreshPassengerLogs?: () => Promise<void>;
 }
 
 function getInitials(name: string): string {
@@ -338,8 +470,10 @@ export function MobileApkShell({
   onSelectOperation,
   activeOperation,
   poskos,
+  assignedPassengerPoskos = [],
   assignments,
   poskoChats = [],
+  sessionContacts = [],
   onSendPoskoChat,
   onDeletePoskoChat,
   onBackupChatToDrive,
@@ -347,6 +481,11 @@ export function MobileApkShell({
   attendances,
   passengerLogs,
   allUsers,
+  customEmployees = [],
+  employeeMasters = [],
+  onUpdateMasterEmployee,
+  onAddCustomEmployee,
+  onDeleteCustomEmployee,
   userPrivateInfoByUid = {},
   dataLoading,
   bantenTraffic,
@@ -357,6 +496,7 @@ export function MobileApkShell({
   onRequestBrowserNotif,
   onOpenCheckIn,
   onOpenAddPassenger,
+  onOpenSmartImport,
   onEditPassengerLog,
   onDeletePassengerLog,
   onUpdateAttendanceStatus,
@@ -368,6 +508,7 @@ export function MobileApkShell({
   updatingAttendanceId,
   onOpenNewPosko,
   onEditPosko,
+  onInlineUpdatePosko,
   onTogglePoskoActive,
   onDeletePosko,
   onOpenNewOperation,
@@ -435,16 +576,622 @@ export function MobileApkShell({
   onDismissPrayerBanner,
   driveConnected = false,
   onConnectDrive,
+  orgOfficials = [],
+  onSaveOrgOfficial,
+  onDeleteOrgOfficial,
+  onSeedOrgOfficials,
+  onOpenSuratTugas,
+  isDataProcessor = false,
+  coordinatorPoskoIds = [],
+  userRoles = [],
+  activeRoles = [],
+  activeRoleFilter = 'ALL',
+  onChangeActiveRoleFilter,
+  railwayPointOverrides,
+  onMovePoskoCoords,
+  onMoveRailwayPointCoords,
+  onResetRailwayPointCoords,
+  asdpScheduleOverrides,
+  onSaveAsdpScheduleOverride,
+  onResetAsdpScheduleOverride,
+  onRefreshPassengerLogs,
 }: MobileApkShellProps) {
+  const isExternalOfficer = !effectiveIsAdmin && isBkoDutyCategory(effectiveDutyCategory);
   const [activeTab, setActiveTab] = useState<ApkTab>('absensi');
   const [previewPhotoAtt, setPreviewPhotoAtt] = useState<(Attendance & {resolvedPhotoUrl?: string}) | null>(null);
   const [mapSheetOpen, setMapSheetOpen] = useState(false);
+  const [mapEngine, setMapEngine] = useState<MapEngineOption>(() => getStoredMapEngine());
+  const [mobileTrafficEnabled, setMobileTrafficEnabled] = useState(true);
+  const [showPosGroup, setShowPosGroup] = useState(true);
+  const [showHubGroup, setShowHubGroup] = useState(true);
+  const [mobileRailwayEnabled, setMobileRailwayEnabled] = useState(true);
+  const [mobileFreightEnabled, setMobileFreightEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('poskolalin_freight_layer_enabled');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [freightSimEnabled, setFreightSimEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('poskolalin_freight_sim_enabled');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [freightSimScenario, setFreightSimScenario] = useState<FreightSimScenario>(() => {
+    try {
+      const saved = window.localStorage.getItem('poskolalin_freight_sim_scenario');
+      if (saved === 'UJI_COBA' || saved === 'LANGSIRAN_KHUSUS' || saved === 'ALL_SIM') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'ALL_SIM';
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('poskolalin_freight_layer_enabled', String(mobileFreightEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [mobileFreightEnabled]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('poskolalin_freight_sim_enabled', String(freightSimEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [freightSimEnabled]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('poskolalin_freight_sim_scenario', freightSimScenario);
+    } catch {
+      // ignore storage errors
+    }
+  }, [freightSimScenario]);
+  const [mobileAsdpEnabled, setMobileAsdpEnabled] = useState(true);
+  const [mobileAlkiEnabled, setMobileAlkiEnabled] = useState(true);
+  const [vesselFilter, setVesselFilter] = useState<VesselLayerFilter>('ALL');
+  const [mobileFlightEnabled, setMobileFlightEnabled] = useState(true);
+  const [mobileWeatherEnabled, setMobileWeatherEnabled] = useState(true);
+  const [mobileTsunamiEnabled, setMobileTsunamiEnabled] = useState(true);
+  const [mobileFireEnabled, setMobileFireEnabled] = useState(true);
+  const [adminDragMode, setAdminDragMode] = useState(false);
+  const [clockNow, setClockNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockNow(new Date());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const scheduleActivePoskos = useMemo(
+    () =>
+      filterPoskosActiveForSptSchedule({
+        poskos,
+        operation: activeOperation,
+        operations,
+        assignments,
+        shiftConfig,
+        now: clockNow,
+      }),
+    [poskos, activeOperation, operations, assignments, shiftConfig, clockNow]
+  );
+
+  const mobilePosPamCount = useMemo(
+    () => scheduleActivePoskos.filter((p) => !isPassengerLocationType(p.type)).length,
+    [scheduleActivePoskos]
+  );
+  const mobileDataHubCount = useMemo(
+    () => scheduleActivePoskos.filter((p) => isPassengerLocationType(p.type)).length,
+    [scheduleActivePoskos]
+  );
+  const filteredMobilePoskos = useMemo(
+    () =>
+      scheduleActivePoskos.filter((p) => {
+        const isHub = isPassengerLocationType(p.type);
+        if (isHub && !showHubGroup) return false;
+        if (!isHub && !showPosGroup) return false;
+        return true;
+      }),
+    [scheduleActivePoskos, showHubGroup, showPosGroup]
+  );
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [asdpScheduleModalOpen, setAsdpScheduleModalOpen] = useState(false);
+  const [flightScheduleModalOpen, setFlightScheduleModalOpen] = useState(false);
+  const [weatherModalOpen, setWeatherModalOpen] = useState(false);
+  const [tsunamiModalOpen, setTsunamiModalOpen] = useState(false);
+  const [fireModalOpen, setFireModalOpen] = useState(false);
+  const [quickFireModalOpen, setQuickFireModalOpen] = useState(false);
+  const [quickFirePrefillPosko, setQuickFirePrefillPosko] = useState<Posko | null>(null);
+  const [quickFreightModalOpen, setQuickFreightModalOpen] = useState(false);
+  const [quickFreightPrefill, setQuickFreightPrefill] =
+    useState<FreightReportQuickPrefill | null>(null);
+  const [inputGuideOpen, setInputGuideOpen] = useState(false);
+  useEffect(() => {
+    if (!effectiveIsAdmin) setAdminDragMode(false);
+  }, [effectiveIsAdmin]);
+  const {syncStatus, refreshOfficialSchedules, ...railwaySnapshot} = useBantenRailway({
+    enabled: !isExternalOfficer && mobileRailwayEnabled,
+    intervalMs: 4000,
+    pointOverrides: railwayPointOverrides,
+    freightLayerEnabled: mobileFreightEnabled,
+    freightSimEnabled,
+    freightSimScenario,
+    poskoChats,
+    poskos,
+  });
+  const asdpSnapshot = useBantenAsdp({
+    enabled: !isExternalOfficer && mobileAsdpEnabled,
+    intervalMs: 5000,
+    scheduleOverrides: asdpScheduleOverrides,
+  });
+  const {flightSnapshot, flightSyncLoading, refreshFlights} = useBantenFlights({
+    enabled: !isExternalOfficer && mobileFlightEnabled,
+    intervalMs: 5000,
+  });
+  const {weatherSnapshot, weatherLoading, refreshWeather} = useBantenWeather(!isExternalOfficer);
+  const {
+    tsunamiSnapshot,
+    tsunamiLoading,
+    tsunamiSimulationActive,
+    setTsunamiSimulationActive,
+    refreshTsunami,
+  } = useBantenTsunami(!isExternalOfficer);
+  const {
+    fireSnapshot,
+    fireLoading,
+    fireSimulationActive,
+    setFireSimulationActive,
+    refreshFire,
+  } = useBantenFire(!isExternalOfficer);
+  const [dismissedWeatherAlertIds, setDismissedWeatherAlertIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [dismissedDisasterKeys, setDismissedDisasterKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const seenPjlAlertIdsRef = useRef<Set<string>>(new Set());
+  const pjlInitRef = useRef(false);
+  const seenFreightReportIdsRef = useRef<Set<string>>(new Set());
+  const freightReportsInitRef = useRef(false);
+  const seenAsdpStatusRef = useRef<Map<string, AsdpVesselStatus>>(new Map());
+  const asdpInitRef = useRef(false);
+  const prevCgkLoadRef = useRef<'NORMAL' | 'PADAT' | 'TINGGI' | null>(null);
+  const seenFlightPhaseRef = useRef<Map<string, FlightPhase>>(new Map());
+  const flightPhaseInitRef = useRef(false);
+  const seenWeatherAlertIdsRef = useRef<Set<string>>(new Set());
+  const weatherAlertsInitRef = useRef(false);
+  const seenTsunamiKeysRef = useRef<Set<string>>(new Set());
+  const tsunamiInitRef = useRef(false);
+  const seenFireReportIdsRef = useRef<Set<string>>(new Set());
+  const fireReportsInitRef = useRef(false);
+  const seenHotspotIdsRef = useRef<Set<string>>(new Set());
+  const hotspotsInitRef = useRef(false);
+
+  const mobileOfficerFireReports = useMemo(
+    () => extractOfficerFireReports(poskoChats, poskos),
+    [poskoChats, poskos]
+  );
+  const mobileHasTsunamiAlert =
+    tsunamiSnapshot?.warningLevel === 'AWAS' ||
+    tsunamiSnapshot?.warningLevel === 'SIAGA' ||
+    tsunamiSnapshot?.warningLevel === 'WASPADA';
+  const mobileFireIncidentCount =
+    mobileOfficerFireReports.length + (fireSnapshot?.hotspots.length ?? 0);
+  const canReportFire = Boolean(!isExternalOfficer && onSendPoskoChat);
+  const canReportFreight = Boolean(!isExternalOfficer && onSendPoskoChat);
+  const mobileFreightTrainCount = useMemo(
+    () => railwaySnapshot.activeTrains.filter((t) => t.isFreight).length,
+    [railwaySnapshot.activeTrains]
+  );
+
+  const openQuickFireReport = useCallback((prefill?: Posko | null) => {
+    setQuickFirePrefillPosko(prefill ?? null);
+    setQuickFireModalOpen(true);
+  }, []);
+
+  const openQuickFreightReport = useCallback((prefill?: FreightReportQuickPrefill | null) => {
+    setQuickFreightPrefill(prefill ?? null);
+    setQuickFreightModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!tsunamiSnapshot || isExternalOfficer) return;
+    const isWarn =
+      tsunamiSnapshot.warningLevel === 'AWAS' ||
+      tsunamiSnapshot.warningLevel === 'SIAGA' ||
+      tsunamiSnapshot.warningLevel === 'WASPADA';
+    const urgentQuakes = tsunamiSnapshot.bantenRelevantQuakes.filter(
+      (q) => q.isTsunamiPotential || q.magnitude >= 5.0
+    );
+    if (
+      tsunamiSnapshot.latestAutoGempa &&
+      (tsunamiSnapshot.latestAutoGempa.isTsunamiPotential ||
+        (tsunamiSnapshot.latestAutoGempa.isBantenRelevant &&
+          tsunamiSnapshot.latestAutoGempa.magnitude >= 5.0)) &&
+      !urgentQuakes.some((q) => q.id === tsunamiSnapshot.latestAutoGempa?.id)
+    ) {
+      urgentQuakes.unshift(tsunamiSnapshot.latestAutoGempa);
+    }
+
+    const keys = urgentQuakes.map((q) => `${tsunamiSnapshot.warningLevel}:${q.eventKey}`);
+    const nextSet = new Set(keys);
+
+    if (!tsunamiInitRef.current) {
+      tsunamiInitRef.current = true;
+      seenTsunamiKeysRef.current = nextSet;
+      if (isWarn) {
+        if (!sfxMuted) playTsunamiSirenSfx();
+        void showSwNotification({
+          title: `PERINGATAN DINI TSUNAMI BMKG (${tsunamiSnapshot.warningLevel})`,
+          body: `${tsunamiSnapshot.warningHeadline} — ${tsunamiSnapshot.warningDetail}`,
+          tag: `tsunami-init-${tsunamiSnapshot.warningLevel}`,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [350, 120, 350, 120, 500],
+          silent: sfxMuted,
+          data: {kind: 'tsunami', url: '/'},
+        });
+      }
+      return;
+    }
+
+    const newlyDetected = urgentQuakes.find(
+      (q) => !seenTsunamiKeysRef.current.has(`${tsunamiSnapshot.warningLevel}:${q.eventKey}`)
+    );
+    seenTsunamiKeysRef.current = nextSet;
+
+    if (newlyDetected || (isWarn && tsunamiSimulationActive)) {
+      if (!sfxMuted) {
+        playTsunamiSirenSfx();
+      }
+      const isHidden =
+        typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (isHidden || isWarn) {
+        void showSwNotification({
+          title: isWarn
+            ? `DARURAT TSUNAMI BMKG (${tsunamiSnapshot.warningLevel})`
+            : `GEMPA SELAT SUNDA / BANTEN M ${newlyDetected?.magnitude.toFixed(1) || ''}`,
+          body: newlyDetected
+            ? `${newlyDetected.wilayah} · ${newlyDetected.potensi}`
+            : tsunamiSnapshot.warningDetail,
+          tag: `tsunami-${newlyDetected?.eventKey || tsunamiSnapshot.warningLevel}`,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [350, 120, 350, 120, 500],
+          silent: sfxMuted,
+          data: {kind: 'tsunami', url: '/'},
+        });
+      }
+    }
+  }, [tsunamiSnapshot, tsunamiSimulationActive, sfxMuted, isExternalOfficer]);
+
+  useEffect(() => {
+    if (isExternalOfficer) return;
+    const nextIds = new Set(mobileOfficerFireReports.map((r) => r.id));
+    if (!fireReportsInitRef.current) {
+      fireReportsInitRef.current = true;
+      seenFireReportIdsRef.current = nextIds;
+      return;
+    }
+    const newest = mobileOfficerFireReports.find((r) => !seenFireReportIdsRef.current.has(r.id));
+    seenFireReportIdsRef.current = nextIds;
+    if (newest) {
+      if (!sfxMuted) {
+        playFireAlarmSfx();
+      }
+      void showSwNotification({
+        title: `DARURAT KEBAKARAN · ${newest.corridorName}`,
+        body: `${newest.categoryLabel} (${newest.senderLabel}). Damkar terdekat: ${newest.nearestDamkar.name} (${newest.nearestDamkar.phone})`,
+        tag: `fire-report-${newest.id}`,
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [260, 100, 260, 100, 260],
+        silent: sfxMuted,
+        data: {kind: 'fire', url: '/'},
+      });
+    }
+  }, [mobileOfficerFireReports, sfxMuted, isExternalOfficer]);
+
+  useEffect(() => {
+    if (isExternalOfficer) return;
+    const hotspots = fireSnapshot?.hotspots ?? [];
+    const nextIds = new Set(hotspots.map((h) => h.id));
+    if (!hotspotsInitRef.current) {
+      hotspotsInitRef.current = true;
+      seenHotspotIdsRef.current = nextIds;
+      return;
+    }
+    const newest = hotspots.find((h) => !seenHotspotIdsRef.current.has(h.id));
+    seenHotspotIdsRef.current = nextIds;
+    if (newest) {
+      if (!sfxMuted) {
+        playFireAlarmSfx();
+      }
+      if (
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden') ||
+        newest.source === 'simulation'
+      ) {
+        void showSwNotification({
+          title: `HOTSPOT TITIK PANAS BANTEN (${Math.round(newest.brightnessK)}K)`,
+          body: `${newest.satellite} mendeteksi titik panas ±${newest.distanceToCorridorKm} km dari ${newest.corridorName}.`,
+          tag: `hotspot-${newest.id}`,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [260, 100, 260, 100, 260],
+          silent: sfxMuted,
+          data: {kind: 'fire', url: '/'},
+        });
+      }
+    }
+  }, [fireSnapshot, sfxMuted, isExternalOfficer]);
+
+  useEffect(() => {
+    const activeIds = new Set(railwaySnapshot.activeAlerts.map((a) => a.id));
+    if (!pjlInitRef.current) {
+      pjlInitRef.current = true;
+      seenPjlAlertIdsRef.current = activeIds;
+      return;
+    }
+    const newAlert = railwaySnapshot.activeAlerts.find(
+      (a) => !seenPjlAlertIdsRef.current.has(a.id)
+    );
+    seenPjlAlertIdsRef.current = activeIds;
+    if (
+      newAlert &&
+      mobileRailwayEnabled &&
+      (!newAlert.isFreight || mobileFreightEnabled) &&
+      !isExternalOfficer
+    ) {
+      if (!sfxMuted) {
+        playPjlWarningSfx(newAlert.serviceType);
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        void showSwNotification({
+          title: `${newAlert.isFreight ? 'PJL KA Barang / Langsiran' : 'Peringatan PJL Kereta Api'} · ${newAlert.trainName}`,
+          body: `${newAlert.pjlName} (${newAlert.trainNumber}) melintas jarak ±${Math.round(newAlert.distanceMeters)} m.${
+            newAlert.roadQueueEstimate ? ` ${newAlert.roadQueueEstimate.summaryText}` : ''
+          }`,
+          tag: `pjl-${newAlert.id}`,
+          renotify: true,
+          requireInteraction: true,
+          silent: sfxMuted,
+          data: {kind: 'railway', url: '/'},
+        });
+      }
+    }
+  }, [
+    railwaySnapshot.activeAlerts,
+    sfxMuted,
+    mobileRailwayEnabled,
+    mobileFreightEnabled,
+    isExternalOfficer,
+  ]);
+
+  useEffect(() => {
+    if (isExternalOfficer) return;
+    const reports = railwaySnapshot.freightFieldReports ?? [];
+    const nextIds = new Set(reports.map((r) => r.id));
+    if (!freightReportsInitRef.current) {
+      freightReportsInitRef.current = true;
+      seenFreightReportIdsRef.current = nextIds;
+      return;
+    }
+    const newest = reports.find((r) => !seenFreightReportIdsRef.current.has(r.id));
+    seenFreightReportIdsRef.current = nextIds;
+    if (newest && mobileRailwayEnabled && mobileFreightEnabled) {
+      if (!sfxMuted) {
+        playPjlWarningSfx(
+          newest.cargoCategory === 'Langsir / Khusus' ? 'LANGSIR_KHUSUS' : 'KA_BARANG'
+        );
+      }
+      void showSwNotification({
+        title: `LAPORAN POS PJL · ${newest.trainCode} (${newest.cargoCategory})`,
+        body: `${newest.pjlName} (${newest.directionText}) · ${newest.queueImpact.summaryText} · Pelapor: ${newest.senderLabel}`,
+        tag: `freight-report-${newest.id}`,
+        renotify: true,
+        requireInteraction: true,
+        silent: sfxMuted,
+        data: {kind: 'railway', url: '/'},
+      });
+    }
+  }, [
+    railwaySnapshot.freightFieldReports,
+    sfxMuted,
+    mobileRailwayEnabled,
+    mobileFreightEnabled,
+    isExternalOfficer,
+  ]);
+
+  useEffect(() => {
+    const vessels = asdpSnapshot?.vessels;
+    if (!vessels || vessels.length === 0) return;
+
+    const nextMap = new Map<string, AsdpVesselStatus>();
+    for (const v of vessels) {
+      nextMap.set(v.tripId, v.status);
+    }
+
+    if (!asdpInitRef.current) {
+      asdpInitRef.current = true;
+      seenAsdpStatusRef.current = nextMap;
+      return;
+    }
+
+    let transitionedVessel = null as (typeof vessels)[number] | null;
+    for (const v of vessels) {
+      const prevStatus = seenAsdpStatusRef.current.get(v.tripId);
+      if (
+        prevStatus &&
+        prevStatus !== v.status &&
+        (v.status === 'BERLAYAR' || v.status === 'TIBA')
+      ) {
+        transitionedVessel = v;
+        break;
+      }
+    }
+
+    seenAsdpStatusRef.current = nextMap;
+    if (transitionedVessel && mobileAsdpEnabled && !isExternalOfficer) {
+      if (!sfxMuted) {
+        playShipHornSfx();
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        void showSwNotification({
+          title: `Kapal ASDP ${transitionedVessel.vesselName} ${transitionedVessel.status === 'BERLAYAR' ? 'Berangkat' : 'Tiba'}`,
+          body: `Dermaga ${transitionedVessel.dermagaNumber} · ${transitionedVessel.directionLabel}`,
+          tag: `asdp-${transitionedVessel.tripId}-${transitionedVessel.status}`,
+          silent: sfxMuted,
+          data: {kind: 'asdp', url: '/'},
+        });
+      }
+    }
+  }, [asdpSnapshot, sfxMuted, mobileAsdpEnabled, isExternalOfficer]);
+
+  useEffect(() => {
+    const alerts = weatherSnapshot?.alerts;
+    if (!alerts || isExternalOfficer) return;
+    const severe = alerts.filter(
+      (a) =>
+        a.severity === 'ekstrem' ||
+        a.severity === 'tinggi' ||
+        a.kind === 'HIGH_WAVE' ||
+        a.kind === 'HEAVY_RAIN'
+    );
+    const nextIds = new Set(severe.map((a) => a.id));
+    if (!weatherAlertsInitRef.current) {
+      weatherAlertsInitRef.current = true;
+      seenWeatherAlertIdsRef.current = nextIds;
+      return;
+    }
+    const newlyTriggered = severe.filter((a) => !seenWeatherAlertIdsRef.current.has(a.id));
+    seenWeatherAlertIdsRef.current = nextIds;
+    if (
+      newlyTriggered.length > 0 &&
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden'
+    ) {
+      const top = newlyTriggered[0];
+      void showSwNotification({
+        title: `Peringatan Cuaca / Gelombang Banten — ${top.targetName}`,
+        body: `${top.headline}: ${top.detail}`,
+        tag: `weather-${top.id}`,
+        renotify: true,
+        requireInteraction: true,
+        silent: sfxMuted,
+        data: {kind: 'weather', url: '/'},
+      });
+    }
+  }, [weatherSnapshot, sfxMuted, isExternalOfficer]);
+
+  useEffect(() => {
+    const level = flightSnapshot?.cgkSummary.terminalLoadLevel;
+    if (!level) return;
+    if (prevCgkLoadRef.current === null) {
+      prevCgkLoadRef.current = level;
+      return;
+    }
+    const escalatedToHigh = prevCgkLoadRef.current !== 'TINGGI' && level === 'TINGGI';
+    prevCgkLoadRef.current = level;
+    if (escalatedToHigh && mobileFlightEnabled && !isExternalOfficer) {
+      if (!sfxMuted) {
+        playAirportChimeSfx();
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        void showSwNotification({
+          title: 'Bandara Soekarno-Hatta (CGK) · Beban Terminal TINGGI',
+          body: flightSnapshot?.linkedTollCorridorAlert.reason || 'Kepadatan keberangkatan/kedatangan CGK meningkat.',
+          tag: 'flight-cgk-tinggi',
+          silent: sfxMuted,
+          data: {kind: 'flight', url: '/'},
+        });
+      }
+    }
+  }, [flightSnapshot, sfxMuted, mobileFlightEnabled, isExternalOfficer]);
+
+  useEffect(() => {
+    if (!flightSnapshot) return;
+    const merged = new Map<string, {phase: FlightPhase; aircraftCategory: AircraftCategory}>();
+    for (const item of flightSnapshot.scheduleItems) {
+      merged.set(item.id, {phase: item.phase, aircraftCategory: item.aircraftCategory});
+    }
+    for (const live of flightSnapshot.activeFlights) {
+      merged.set(live.id, {phase: live.phase, aircraftCategory: live.aircraftCategory});
+    }
+
+    const nextPhases = new Map<string, FlightPhase>();
+    for (const [id, info] of merged.entries()) {
+      nextPhases.set(id, info.phase);
+    }
+
+    if (!flightPhaseInitRef.current) {
+      flightPhaseInitRef.current = true;
+      seenFlightPhaseRef.current = nextPhases;
+      return;
+    }
+
+    let triggeredKind: 'takeoff' | 'landing' | null = null;
+    let triggeredCategory: AircraftCategory = 'JET';
+
+    for (const [id, info] of merged.entries()) {
+      const prevPhase = seenFlightPhaseRef.current.get(id);
+      if (!prevPhase || prevPhase === info.phase) continue;
+
+      if (
+        (info.phase === 'TAKEOFF_CLIMB' || info.phase === 'DEPARTED') &&
+        prevPhase !== 'TAKEOFF_CLIMB' &&
+        prevPhase !== 'DEPARTED'
+      ) {
+        triggeredKind = 'takeoff';
+        triggeredCategory = info.aircraftCategory;
+        break;
+      }
+
+      if (info.phase === 'LANDED') {
+        triggeredKind = 'landing';
+        triggeredCategory = info.aircraftCategory;
+        break;
+      }
+    }
+
+    seenFlightPhaseRef.current = nextPhases;
+
+    if (triggeredKind && mobileFlightEnabled && !isExternalOfficer && !sfxMuted) {
+      if (triggeredKind === 'takeoff') {
+        playFlightTakeoffSfx({aircraftCategory: triggeredCategory});
+      } else {
+        playFlightLandingSfx({aircraftCategory: triggeredCategory});
+      }
+    }
+  }, [flightSnapshot, sfxMuted, mobileFlightEnabled, isExternalOfficer]);
+
+  const handleSelectMapEngine = (next: MapEngineOption) => {
+    setMapEngine(next);
+    saveStoredMapEngine(next);
+  };
+  useEffect(() => {
+    const onQuotaEvent = () => {
+      if (hasGoogleMapsApiKey()) {
+        setMapEngine('google');
+        saveStoredMapEngine('google');
+      }
+    };
+    window.addEventListener('tomtom-quota-exceeded', onQuotaEvent);
+    return () => window.removeEventListener('tomtom-quota-exceeded', onQuotaEvent);
+  }, []);
   const [chatSheetOpen, setChatSheetOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const seenChatIdsRef = useRef<Set<string>>(new Set());
   const chatUnreadInitRef = useRef(false);
   const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
   const [userMgmtOpen, setUserMgmtOpen] = useState(false);
+  const [orgSheetOpen, setOrgSheetOpen] = useState(false);
   const [verifyingAttId, setVerifyingAttId] = useState<string | null>(null);
   const [verifyDraftStatus, setVerifyDraftStatus] =
     useState<AttendanceVerificationStatus>('Disetujui');
@@ -452,16 +1199,50 @@ export function MobileApkShell({
   const [duplicatingOpId, setDuplicatingOpId] = useState<string | null>(null);
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
 
-  const isExternalOfficer = !effectiveIsAdmin && effectiveDutyCategory === 'Petugas Luar Dishub';
+  const assignedPoskoIdSet = useMemo(
+    () => new Set(assignedPassengerPoskos.map((p) => p.id)),
+    [assignedPassengerPoskos]
+  );
+  const isOfficerMissingAssignment = !effectiveIsAdmin && assignedPassengerPoskos.length === 0;
+
+  const effectiveRoleListForChat = useMemo<Array<DutyCategory | CanonicalDutyCategory>>(
+    () => (activeRoles && activeRoles.length > 0 ? activeRoles : [effectiveDutyCategory]),
+    [activeRoles, effectiveDutyCategory]
+  );
+
+  const chatPerms = useMemo(
+    () =>
+      resolveChatPermissions({
+        isAdmin: effectiveIsAdmin,
+        roles: effectiveRoleListForChat,
+        isDisabled: Boolean(userBadge?.isDisabled && !isBootstrappedAdmin),
+      }),
+    [effectiveIsAdmin, effectiveRoleListForChat, userBadge?.isDisabled, isBootstrappedAdmin]
+  );
+
+  const accessiblePoskoChats = useMemo(
+    () =>
+      poskoChats.filter((msg) =>
+        canAccessChatMessage({
+          msg,
+          currentUserUid: userUid,
+          isAdmin: effectiveIsAdmin,
+          canDataChat: chatPerms.canDataChat,
+          canLalinChat: chatPerms.canLalinChat,
+          canUseChat: chatPerms.canUseChat,
+        })
+      ),
+    [poskoChats, userUid, effectiveIsAdmin, chatPerms]
+  );
 
   useEffect(() => {
     if (!chatUnreadInitRef.current) {
-      seenChatIdsRef.current = new Set(poskoChats.map((m) => m.id));
+      seenChatIdsRef.current = new Set(accessiblePoskoChats.map((m) => m.id));
       chatUnreadInitRef.current = true;
       return;
     }
     let newlyArrived = 0;
-    for (const msg of poskoChats) {
+    for (const msg of accessiblePoskoChats) {
       if (!seenChatIdsRef.current.has(msg.id)) {
         seenChatIdsRef.current.add(msg.id);
         if (!chatSheetOpen && msg.senderUid !== userUid) {
@@ -472,7 +1253,7 @@ export function MobileApkShell({
     if (newlyArrived > 0 && !chatSheetOpen) {
       setChatUnreadCount((c) => c + newlyArrived);
     }
-  }, [poskoChats, chatSheetOpen, userUid]);
+  }, [accessiblePoskoChats, chatSheetOpen, userUid]);
 
   useEffect(() => {
     if (chatSheetOpen) {
@@ -487,21 +1268,11 @@ export function MobileApkShell({
     if (isExternalOfficer && mapSheetOpen) {
       setMapSheetOpen(false);
     }
-    if (isExternalOfficer && chatSheetOpen) {
-      setChatSheetOpen(false);
-    }
-  }, [isExternalOfficer, activeTab, mapSheetOpen, chatSheetOpen]);
+  }, [isExternalOfficer, activeTab, mapSheetOpen]);
 
   // Live GPS coordinates for "Posko terdekat" distance card on Absensi tab
   const [gpsCoords, setGpsCoords] = useState<{lat: number; lng: number} | null>(null);
-  const [clockNow, setClockNow] = useState<Date>(() => new Date());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setClockNow(new Date());
-    }, 30000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
@@ -511,6 +1282,7 @@ export function MobileApkShell({
           lat: clampLat(pos.coords.latitude),
           lng: clampLng(pos.coords.longitude),
         });
+        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null);
       },
       () => {
         // Keep null if GPS unavailable
@@ -524,6 +1296,7 @@ export function MobileApkShell({
           lat: clampLat(pos.coords.latitude),
           lng: clampLng(pos.coords.longitude),
         });
+        setGpsAccuracy(Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null);
       },
       () => {
         // Ignore transient watch error
@@ -549,6 +1322,10 @@ export function MobileApkShell({
     [userBadge, poskos, assignments, shiftConfig, gpsCoords]
   );
 
+  const isPatrolOfficer =
+    effectiveDutyCategory === 'Petugas Patroli' ||
+    (!effectiveIsAdmin && isPatrolOfficerAssignment(userBadge, assignedInfo.assignment));
+
   // Nearest Posko purely by GPS coordinates (for "Posko terdekat" card)
   const nearestPoskoInfo = useMemo(() => {
     if (poskos.length === 0) return {posko: null, distanceMeters: null as number | null};
@@ -573,6 +1350,27 @@ export function MobileApkShell({
     return calculateDistanceMeters(gpsCoords.lat, gpsCoords.lng, target.lat, target.lng);
   }, [assignedInfo.posko, nearestPoskoInfo.posko, gpsCoords]);
 
+  const patrolValidation = useMemo(() => {
+    if (!isPatrolOfficer || !gpsCoords) return null;
+    const anchorPosko = assignedInfo.posko || nearestPoskoInfo.posko;
+    return validatePatrolLocation({
+      lat: gpsCoords.lat,
+      lng: gpsCoords.lng,
+      accuracyMeters: gpsAccuracy ?? 15,
+      anchorPosko,
+      patrolCorridorId: assignedInfo.assignment?.patrolCorridorId,
+      patrolCorridorName:
+        assignedInfo.assignment?.patrolCorridorName || anchorPosko?.corridor,
+    });
+  }, [
+    isPatrolOfficer,
+    gpsCoords,
+    gpsAccuracy,
+    assignedInfo.posko,
+    assignedInfo.assignment,
+    nearestPoskoInfo.posko,
+  ]);
+
   const shiftSummary = useMemo(
     () => getActiveShiftStatusSummary(shiftConfig, clockNow),
     [shiftConfig, clockNow]
@@ -596,46 +1394,80 @@ export function MobileApkShell({
 
   // Officer presence metrics for Shift Header & Per-Posko "Posko lainnya" rows
   const shiftAttendanceMetrics = useMemo(() => {
-    const activeAssignments = assignments.filter((a) => a.isActive);
-    const totalFromAssignments = activeAssignments.length;
-    const totalFromPoskos = poskos.reduce((sum, p) => sum + (p.targetPersonnel || 0), 0);
-    const totalPersonnel =
-      totalFromAssignments > 0 ? totalFromAssignments : Math.max(totalFromPoskos, poskos.length);
-
+    let totalFromAssignments = 0;
     const presentKeys = new Set<string>();
-    for (const att of todayAttendances) {
-      if (!isActivePresenceStatus(att.dutyStatus)) continue;
-      const key =
-        (att.userId && att.userId.trim()) ||
-        (att.nrp && att.nrp.trim().toLowerCase()) ||
-        att.officerName.trim().toLowerCase();
-      if (key) presentKeys.add(key);
+    for (const p of scheduleActivePoskos) {
+      const scheduledAsgs = getPoskoScheduledAssignmentsForNow({
+        poskoId: p.id,
+        assignments,
+        operation: activeOperation,
+        shiftConfig,
+        now: clockNow,
+      });
+      totalFromAssignments += scheduledAsgs.length;
+      const activeShiftAtts = getPoskoAttendancesForActiveShift({
+        poskoId: p.id,
+        attendances,
+        operation: activeOperation,
+        shiftConfig,
+        now: clockNow,
+      });
+      for (const att of activeShiftAtts) {
+        const cleanNrp = normalizeOfficialIdDigits(att.nrp || '');
+        const key =
+          (att.userId && att.userId.trim()) ||
+          cleanNrp ||
+          att.officerName.trim().toLowerCase();
+        if (key) presentKeys.add(key);
+      }
     }
+
+    const totalFromPoskos = scheduleActivePoskos.reduce(
+      (sum, p) => sum + (p.targetPersonnel || 0),
+      0
+    );
+    const totalPersonnel =
+      totalFromAssignments > 0
+        ? totalFromAssignments
+        : Math.max(totalFromPoskos, scheduleActivePoskos.length);
 
     const presentCount = presentKeys.size;
     const progressPct =
       totalPersonnel > 0 ? Math.min(100, Math.round((presentCount / totalPersonnel) * 100)) : 0;
     return {presentCount, totalPersonnel, progressPct};
-  }, [assignments, poskos, todayAttendances]);
+  }, [scheduleActivePoskos, assignments, activeOperation, shiftConfig, clockNow, attendances]);
 
   const poskoStatsMap = useMemo(() => {
     const map = new Map<string, {present: number; target: number}>();
-    for (const p of poskos) {
-      const assignedCount = assignments.filter((a) => a.isActive && a.poskoId === p.id).length;
+    for (const p of scheduleActivePoskos) {
+      const assignedCount = getPoskoScheduledAssignmentsForNow({
+        poskoId: p.id,
+        assignments,
+        operation: activeOperation,
+        shiftConfig,
+        now: clockNow,
+      }).length;
       const target = assignedCount > 0 ? assignedCount : Math.max(1, p.targetPersonnel || 1);
       const presentSet = new Set<string>();
-      for (const att of todayAttendances) {
-        if (att.poskoId !== p.id || !isActivePresenceStatus(att.dutyStatus)) continue;
+      const activeShiftAtts = getPoskoAttendancesForActiveShift({
+        poskoId: p.id,
+        attendances,
+        operation: activeOperation,
+        shiftConfig,
+        now: clockNow,
+      });
+      for (const att of activeShiftAtts) {
+        const cleanNrp = normalizeOfficialIdDigits(att.nrp || '');
         const key =
           (att.userId && att.userId.trim()) ||
-          (att.nrp && att.nrp.trim().toLowerCase()) ||
+          cleanNrp ||
           att.officerName.trim().toLowerCase();
         if (key) presentSet.add(key);
       }
       map.set(p.id, {present: presentSet.size, target});
     }
     return map;
-  }, [poskos, assignments, todayAttendances]);
+  }, [scheduleActivePoskos, assignments, activeOperation, shiftConfig, clockNow, attendances]);
 
   const myTodayAttendances = useMemo(
     () =>
@@ -644,15 +1476,24 @@ export function MobileApkShell({
       ),
     [todayAttendances, userUid]
   );
-  const visibleAttendances = useMemo(
-    () =>
-      effectiveIsAdmin
-        ? attendances
-        : myTodayAttendances.length > 0
-          ? myTodayAttendances
-          : attendances,
-    [effectiveIsAdmin, myTodayAttendances, attendances]
+  const coordinatorPoskoSet = useMemo(
+    () => new Set(coordinatorPoskoIds),
+    [coordinatorPoskoIds]
   );
+
+  const visibleAttendances = useMemo(() => {
+    if (effectiveIsAdmin || isDataProcessor) return attendances;
+    if (coordinatorPoskoSet.size > 0) {
+      return attendances.filter(
+        (a) =>
+          a.userId === userUid ||
+          a.recordedByUid === userUid ||
+          coordinatorPoskoSet.has(a.poskoId)
+      );
+    }
+    if (myTodayAttendances.length > 0) return myTodayAttendances;
+    return attendances.filter((a) => a.userId === userUid || a.recordedByUid === userUid);
+  }, [effectiveIsAdmin, isDataProcessor, coordinatorPoskoSet, myTodayAttendances, attendances, userUid]);
 
   const todayPassengerLogs = useMemo(
     () => passengerLogs.filter((l) => l.logDate === todayDate),
@@ -663,15 +1504,33 @@ export function MobileApkShell({
     [passengerLogs, yesterdayDate]
   );
   const totalPassengersToday = useMemo(
-    () => todayPassengerLogs.reduce((s, l) => s + l.totalPassengers, 0),
+    () =>
+      todayPassengerLogs
+        .filter((l) => l.hubType !== 'Toll')
+        .reduce((s, l) => s + Math.max(0, l.totalPassengers ?? (l.arrivals || 0) + (l.departures || 0)), 0),
     [todayPassengerLogs]
   );
   const totalPassengersYesterday = useMemo(
-    () => yesterdayPassengerLogs.reduce((s, l) => s + l.totalPassengers, 0),
+    () =>
+      yesterdayPassengerLogs
+        .filter((l) => l.hubType !== 'Toll')
+        .reduce((s, l) => s + Math.max(0, l.totalPassengers ?? (l.arrivals || 0) + (l.departures || 0)), 0),
     [yesterdayPassengerLogs]
   );
+  const totalTollVehiclesToday = useMemo(
+    () =>
+      todayPassengerLogs
+        .filter((l) => l.hubType === 'Toll')
+        .reduce((s, l) => s + extractTollVehicleTotal(l), 0),
+    [todayPassengerLogs]
+  );
   const totalVehiclesToday = useMemo(
-    () => todayPassengerLogs.reduce((s, l) => s + l.vehicleCount, 0),
+    () =>
+      todayPassengerLogs.reduce(
+        (s, l) =>
+          s + (l.hubType === 'Toll' ? extractTollVehicleTotal(l) : Math.max(0, l.vehicleCount || 0)),
+        0
+      ),
     [todayPassengerLogs]
   );
 
@@ -709,8 +1568,12 @@ export function MobileApkShell({
     }
     for (const log of todayPassengerLogs) {
       const curr = map.get(log.hubType) || {passengers: 0, vehicles: 0, logs: 0};
-      curr.passengers += log.totalPassengers;
-      curr.vehicles += log.vehicleCount;
+      if (log.hubType === 'Toll') {
+        curr.vehicles += extractTollVehicleTotal(log);
+      } else {
+        curr.passengers += Math.max(0, log.totalPassengers ?? (log.arrivals || 0) + (log.departures || 0));
+        curr.vehicles += Math.max(0, log.vehicleCount || 0);
+      }
       curr.logs += 1;
       map.set(log.hubType, curr);
     }
@@ -720,33 +1583,66 @@ export function MobileApkShell({
     }));
   }, [todayPassengerLogs]);
 
-  const macetCount = useMemo(
-    () => bantenTraffic.corridors.filter((c) => c.level === 'Macet').length,
-    [bantenTraffic.corridors]
+  const lalinRecap = useMemo(
+    () =>
+      computeLalinStatusRecap({
+        corridors: bantenTraffic.corridors,
+        poskoChats,
+        tomTomIncidents,
+        loading: bantenTraffic.loading,
+      }),
+    [bantenTraffic.corridors, bantenTraffic.loading, poskoChats, tomTomIncidents]
   );
-  const padatCount = useMemo(
-    () => bantenTraffic.corridors.filter((c) => c.level === 'Padat').length,
-    [bantenTraffic.corridors]
-  );
+  const macetCount = lalinRecap.macet;
+  const padatCount = lalinRecap.padat;
   const pendingUserCount = useMemo(
     () => allUsers.filter((u) => u.dutyCategory === 'Menunggu Penetapan').length,
     [allUsers]
   );
+
+  const userAssignedRoles = useMemo<OfficerTaskRole[]>(() => {
+    if (!userBadge) return [];
+    const normName = userBadge.displayName.trim().toLowerCase();
+    const normNrp = normalizeNipString(userBadge.nrp || '').toLowerCase();
+    const roleSet = new Set<OfficerTaskRole>();
+    for (const a of assignments) {
+      if (!a.isActive) continue;
+      const nipMatch = Boolean(normNrp) && normalizeNipString(a.nip || '').toLowerCase() === normNrp;
+      const nameMatch = Boolean(normName) && a.officerName.trim().toLowerCase() === normName;
+      if (nipMatch || nameMatch) {
+        for (const r of getAssignmentRoles(a)) roleSet.add(r);
+      }
+    }
+    return Array.from(roleSet);
+  }, [userBadge, assignments]);
 
   const unreadBroadcasts = useMemo(() => {
     return broadcasts.filter((b) => {
       const audienceMatch =
         effectiveIsAdmin ||
         b.targetAudience === 'Semua Petugas' ||
-        b.targetAudience === effectiveDutyCategory;
+        userAssignedRoles.includes(b.targetAudience as OfficerTaskRole) ||
+        doesAudienceMatchDutyCategory(b.targetAudience, effectiveDutyCategory);
       if (!audienceMatch) return false;
       const receipts = readReceiptsByBroadcast[b.id] || [];
       return !receipts.some((r) => r.uid === userUid);
     });
-  }, [broadcasts, readReceiptsByBroadcast, effectiveIsAdmin, effectiveDutyCategory, userUid]);
+  }, [
+    broadcasts,
+    readReceiptsByBroadcast,
+    effectiveIsAdmin,
+    effectiveDutyCategory,
+    userAssignedRoles,
+    userUid,
+  ]);
 
   const notifBadgeCount =
-    macetCount + unreadBroadcasts.length + (effectiveIsAdmin ? pendingUserCount : 0);
+    macetCount +
+    lalinRecap.darurat +
+    (weatherSnapshot?.alerts.length ?? 0) +
+    railwaySnapshot.activeAlerts.length +
+    unreadBroadcasts.length +
+    (effectiveIsAdmin ? pendingUserCount : 0);
   const userInitials = useMemo(() => getInitials(displayName), [displayName]);
 
   const tabTitle: Record<ApkTab, string> = {
@@ -756,22 +1652,27 @@ export function MobileApkShell({
       : canViewPassengerData
         ? 'Pengisian Simpul'
         : 'Laporan Kegiatan',
-    nataru: isExternalOfficer ? 'Rekap Data' : 'Data Penumpang & Tol Nataru 2026',
+    nataru: isExternalOfficer
+      ? 'Rekap Data'
+      : activeOperation?.name
+        ? `Rekap ${activeOperation.name}`
+        : 'Rekap Simpul & Lalu Lintas',
     notifikasi: 'Notifikasi & Siaga',
     profil: 'Profil Petugas',
   };
 
   // Keep headless traffic monitor alive whenever full map sheet is closed (skip for external officers).
-  const needHeadlessTrafficMonitor = !mapSheetOpen && !isExternalOfficer;
+  const needHeadlessTrafficMonitor =
+    (!mapSheetOpen || mapEngine === 'google') && !isExternalOfficer;
 
   const cardDisplayPosko = nearestPoskoInfo.posko || assignedInfo.posko;
   const cardDistanceMeters = nearestPoskoInfo.distanceMeters ?? targetDistanceMeters;
 
   const otherPoskos = useMemo(() => {
-    if (!cardDisplayPosko) return poskos;
-    const others = poskos.filter((p) => p.id !== cardDisplayPosko.id);
-    return others.length > 0 ? others : poskos;
-  }, [poskos, cardDisplayPosko]);
+    if (!cardDisplayPosko) return scheduleActivePoskos;
+    const others = scheduleActivePoskos.filter((p) => p.id !== cardDisplayPosko.id);
+    return others.length > 0 ? others : scheduleActivePoskos;
+  }, [scheduleActivePoskos, cardDisplayPosko]);
 
   const cardRadius =
     cardDisplayPosko?.radiusMeters ??
@@ -807,6 +1708,48 @@ export function MobileApkShell({
     <div className="min-h-[100dvh] dishub-warm-canvas text-[#2B1D18] dark:text-slate-100 flex flex-col">
       {quotaBanner}
       <BantenRadioMiniStrip />
+      {!isExternalOfficer && !mapSheetOpen && (
+        <div className="px-3 pt-2 space-y-1.5">
+          <EmergencyDisasterBanner
+            compact
+            tsunamiSnapshot={tsunamiSnapshot}
+            fireSnapshot={fireSnapshot}
+            officerFireReports={mobileOfficerFireReports}
+            dismissedKeys={dismissedDisasterKeys}
+            onDismissKey={(k) =>
+              setDismissedDisasterKeys((prev) => new Set(prev).add(k))
+            }
+            onFocusMap={(target) => {
+              setMapFocus(target);
+              setMapSheetOpen(true);
+            }}
+            onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+            onOpenFireModal={() => setFireModalOpen(true)}
+            canReportFire={canReportFire}
+            onOpenQuickFireReport={() => openQuickFireReport(null)}
+          />
+          {weatherSnapshot && weatherSnapshot.alerts.length > 0 && (
+            <WeatherHazardAlertBanner
+              compact
+              alerts={weatherSnapshot.alerts}
+              dismissedIds={dismissedWeatherAlertIds}
+              onDismissAlert={(id) =>
+                setDismissedWeatherAlertIds((prev) => new Set(prev).add(id))
+              }
+              onFocusAlert={(al) => {
+                setMapFocus({
+                  lat: al.lat,
+                  lng: al.lng,
+                  zoom: 12,
+                  label: al.targetName,
+                });
+                setMapSheetOpen(true);
+              }}
+              onOpenDetail={() => setWeatherModalOpen(true)}
+            />
+          )}
+        </div>
+      )}
       {!isExternalOfficer && (
         <RunningHighlightTicker
           compact
@@ -818,9 +1761,26 @@ export function MobileApkShell({
           unreadBroadcastIds={unreadBroadcastIdSet}
           prayerSchedule={resolvedPrayerSchedule}
           activePrayerBanner={activePrayerBanner}
+          railwaySnapshot={railwaySnapshot}
+          railwayLayerEnabled={mobileRailwayEnabled}
+          freightLayerEnabled={mobileFreightEnabled}
+          asdpSnapshot={asdpSnapshot}
+          asdpLayerEnabled={mobileAsdpEnabled}
+          vesselFilter={vesselFilter}
+          flightSnapshot={flightSnapshot}
+          flightLayerEnabled={mobileFlightEnabled}
+          tsunamiSnapshot={tsunamiSnapshot}
+          tsunamiLayerEnabled={mobileTsunamiEnabled}
+          fireSnapshot={fireSnapshot}
+          fireLayerEnabled={mobileFireEnabled}
+          onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+          onOpenFireModal={() => setFireModalOpen(true)}
           onDismissPrayerBanner={onDismissPrayerBanner}
           onFocusMap={(target) => {
-            setMapFocus(target);
+            setMapFocus({
+              ...target,
+              focusNonce: target.focusNonce ?? Date.now(),
+            });
             setMapSheetOpen(true);
           }}
           onOpenPrayerSchedule={() => setActiveTab('notifikasi')}
@@ -831,7 +1791,9 @@ export function MobileApkShell({
       {needHeadlessTrafficMonitor && (
         <BantenTrafficHeadlessMonitor
           refreshNonce={trafficRefreshTrigger}
+          preferOsrmOnly={mapEngine === 'google'}
           onSnapshot={onBantenTrafficUpdate}
+          onIncidents={onTomTomIncidentsUpdate}
         />
       )}
 
@@ -878,18 +1840,38 @@ export function MobileApkShell({
                   Peta Web
                 </button>
               )}
+              {chatPerms.canUseChat && (
+                <button
+                  type="button"
+                  onClick={() => setChatSheetOpen(true)}
+                  aria-label="Buka Halaman Chat Posko"
+                  className="relative min-h-[40px] min-w-[40px] rounded-full border border-emerald-400/70 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-[#128C7E] dark:text-emerald-300 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  {chatUnreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
+                      {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                    </span>
+                  )}
+                </button>
+              )}
               {!isExternalOfficer && (
                 <>
                   <button
                     type="button"
-                    onClick={() => setChatSheetOpen(true)}
-                    aria-label="Buka Halaman Chat Posko"
-                    className="relative min-h-[40px] min-w-[40px] rounded-full border border-emerald-400/70 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 text-[#128C7E] dark:text-emerald-300 flex items-center justify-center shrink-0 cursor-pointer"
+                    onClick={() => setActiveTab('notifikasi')}
+                    aria-label="Buka Notifikasi & Siaga"
+                    title="Notifikasi & Siaga"
+                    className={`relative min-h-[40px] min-w-[40px] rounded-full border flex items-center justify-center shrink-0 cursor-pointer ${
+                      activeTab === 'notifikasi'
+                        ? 'border-[#C23B26] bg-[#FDF0EC] dark:bg-red-950/60 text-[#C23B26] dark:text-[#FF785E]'
+                        : 'border-[#EADFD7] dark:border-slate-700 bg-white dark:bg-[#24242C] text-[#6B574E] dark:text-slate-200'
+                    }`}
                   >
-                    <MessageCircle className="w-4 h-4" />
-                    {chatUnreadCount > 0 && (
-                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
-                        {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                    <Bell className="w-4 h-4" />
+                    {notifBadgeCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#C23B26] text-white text-[9px] font-bold flex items-center justify-center">
+                        {notifBadgeCount > 99 ? '99+' : notifBadgeCount}
                       </span>
                     )}
                   </button>
@@ -979,8 +1961,8 @@ export function MobileApkShell({
             <div className="space-y-1">
               <div className="font-bold">Menunggu Penetapan Peran oleh Admin</div>
               <p className="text-[#6B574E] dark:text-slate-400 leading-relaxed">
-                Lengkapi biodata Anda di tab Profil sementara Admin menetapkan tugas Anda sebagai
-                Pengatur Lalu Lintas atau Pendataan Penumpang.
+                Lengkapi biodata Anda di tab Profil sementara Admin menetapkan tugas Anda sesuai
+                Tugas Dalam Kegiatan (Petugas Gatur Lalin, PJL, Patroli, Pengolah Data, atau BKO).
               </p>
             </div>
           </div>
@@ -1025,6 +2007,15 @@ export function MobileApkShell({
                 <div className="h-10 max-w-[155px] flex items-center">{logo}</div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setInputGuideOpen(true)}
+                    title="Pedoman Input Petugas"
+                    aria-label="Pedoman Input Petugas"
+                    className="min-h-[38px] min-w-[38px] rounded-full border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                  </button>
                   <ThemeToggleButton variant="icon" />
                   {!isExternalOfficer && onToggleSfxMute && (
                     <button
@@ -1041,7 +2032,7 @@ export function MobileApkShell({
                       {sfxMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                     </button>
                   )}
-                  {!isExternalOfficer && (
+                  {chatPerms.canUseChat && (
                     <button
                       type="button"
                       onClick={() => setChatSheetOpen(true)}
@@ -1053,6 +2044,22 @@ export function MobileApkShell({
                       {chatUnreadCount > 0 && (
                         <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
                           {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {!isExternalOfficer && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('notifikasi')}
+                      aria-label="Buka Notifikasi & Siaga"
+                      title="Notifikasi & Siaga"
+                      className="relative min-h-[38px] min-w-[38px] rounded-full border border-[#EADFD7] dark:border-slate-700 bg-white/85 dark:bg-[#24242C] text-[#C23B26] dark:text-[#FF785E] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Bell className="w-4 h-4" />
+                      {notifBadgeCount > 0 && (
+                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#C23B26] text-white text-[9px] font-bold flex items-center justify-center">
+                          {notifBadgeCount > 99 ? '99+' : notifBadgeCount}
                         </span>
                       )}
                     </button>
@@ -1083,6 +2090,29 @@ export function MobileApkShell({
                     </option>
                   ))}
                 </select>
+              )}
+
+              {!effectiveIsAdmin && userRoles.length > 1 && onChangeActiveRoleFilter && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-[#6B574E] dark:text-slate-300 shrink-0">
+                    Peran Aktif:
+                  </span>
+                  <select
+                    aria-label="Switch Peran Aktif"
+                    value={activeRoleFilter}
+                    onChange={(e) =>
+                      onChangeActiveRoleFilter(e.target.value as 'ALL' | CanonicalDutyCategory)
+                    }
+                    className="flex-1 px-2.5 py-1.5 text-xs font-bold text-amber-950 dark:text-amber-200 bg-amber-50/90 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl truncate"
+                  >
+                    <option value="ALL">Semua Peran ({userRoles.length} Gabungan)</option>
+                    {userRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
 
               <div className="pt-1">
@@ -1171,45 +2201,93 @@ export function MobileApkShell({
               </span>
             </button>
 
-            {/* 2. "Posko terdekat" Minimal Bordered Card + #C23B26 Full-Width Absen Pill Button */}
+            {!isExternalOfficer && (
+              <BantenWeatherSummaryCard
+                snapshot={weatherSnapshot}
+                loading={weatherLoading}
+                onRefresh={() => void refreshWeather(true)}
+                onOpenDetail={() => setWeatherModalOpen(true)}
+                onFocusLocation={(lat, lng, label) => {
+                  setMapFocus({lat, lng, zoom: 12, label});
+                  setMapSheetOpen(true);
+                }}
+                variant="sidebar"
+              />
+            )}
+
+            {/* 2. "Posko terdekat / Patroli Koridor" Minimal Bordered Card + #C23B26 Full-Width Absen Pill Button */}
             <section className="rounded-[20px] border border-[#EADFD7] dark:border-slate-800 bg-white/70 dark:bg-[#1E1E24] p-5 space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-[13px] font-bold text-[#6B574E] dark:text-slate-400">Posko terdekat</div>
+                  <div className="text-[13px] font-bold text-[#6B574E] dark:text-slate-400">
+                    {isPatrolOfficer ? 'Koridor patroli aktif' : 'Posko terdekat'}
+                  </div>
                   <div
                     className={`text-[14px] font-bold mt-0.5 ${
                       cardDistanceMeters === null
                         ? 'text-[#6B574E] dark:text-slate-400'
-                        : isCardWithinRadius
-                          ? 'text-[#17692F] dark:text-emerald-400'
-                          : 'text-[#C23B26] dark:text-[#FF785E]'
+                        : isPatrolOfficer
+                          ? patrolValidation?.valid
+                            ? 'text-[#17692F] dark:text-emerald-400'
+                            : 'text-[#C23B26] dark:text-[#FF785E]'
+                          : isCardWithinRadius
+                            ? 'text-[#17692F] dark:text-emerald-400'
+                            : 'text-[#C23B26] dark:text-[#FF785E]'
                     }`}
                   >
                     {cardDistanceMeters === null
                       ? 'Mencari GPS…'
-                      : isCardWithinRadius
-                        ? `${formatDistance(cardDistanceMeters)} · dalam radius`
-                        : `${formatDistance(cardDistanceMeters)} · di luar radius`}
+                      : isPatrolOfficer && patrolValidation
+                        ? patrolValidation.valid
+                          ? patrolValidation.withinPoskoRadius
+                            ? `${formatDistance(patrolValidation.distanceToPoskoMeters)} · radius posko induk`
+                            : 'Patroli Koridor Aktif · lokasi valid'
+                          : patrolValidation.reason
+                        : isCardWithinRadius
+                          ? `${formatDistance(cardDistanceMeters)} · dalam radius`
+                          : `${formatDistance(cardDistanceMeters)} · di luar radius`}
                   </div>
                 </div>
-                {cardDisplayPosko && (
-                  <span className="text-[11px] font-bold text-[#6B574E] dark:text-slate-400">
-                    {cardDisplayPosko.type}
+                {isPatrolOfficer ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                    <Route className="w-3 h-3" />
+                    Patroli
                   </span>
+                ) : (
+                  cardDisplayPosko && (
+                    <span className="text-[11px] font-bold text-[#6B574E] dark:text-slate-400">
+                      {cardDisplayPosko.type}
+                    </span>
+                  )
                 )}
               </div>
 
               <div className="text-[20px] font-extrabold text-[#2B1D18] dark:text-slate-100 leading-tight">
-                {cardDisplayPosko ? cardDisplayPosko.name : 'Menunggu Pos Aktif'}
+                {isPatrolOfficer
+                  ? patrolValidation?.matchedCorridorName ||
+                    assignedInfo.assignment?.patrolCorridorName ||
+                    assignedInfo.posko?.corridor ||
+                    cardDisplayPosko?.name ||
+                    'Menunggu Koridor Patroli'
+                  : cardDisplayPosko
+                    ? cardDisplayPosko.name
+                    : 'Menunggu Pos Aktif'}
               </div>
 
-              {assignedInfo.posko &&
+              {isPatrolOfficer && (assignedInfo.posko || cardDisplayPosko) ? (
+                <div className="text-xs text-[#6B574E] dark:text-slate-400">
+                  Posko Induk: {(assignedInfo.posko || cardDisplayPosko)!.code} —{' '}
+                  {(assignedInfo.posko || cardDisplayPosko)!.name}
+                </div>
+              ) : (
+                assignedInfo.posko &&
                 cardDisplayPosko &&
                 assignedInfo.posko.id !== cardDisplayPosko.id && (
                   <div className="text-xs text-[#6B574E] dark:text-slate-400">
                     Penempatan: {assignedInfo.posko.code} — {assignedInfo.posko.name}
                   </div>
-                )}
+                )
+              )}
 
               {canAttend ? (
                 <>
@@ -1219,7 +2297,7 @@ export function MobileApkShell({
                     onClick={() => onOpenCheckIn('attendance')}
                     className="w-full h-[50px] mt-1 rounded-[24px] bg-[#C23B26] hover:bg-[#A9311E] active:scale-[0.98] disabled:opacity-50 text-white text-base font-extrabold shadow-xs cursor-pointer transition-all"
                   >
-                    Absen
+                    {isPatrolOfficer ? 'Absen Patroli' : 'Absen'}
                   </button>
 
                   <button
@@ -1234,7 +2312,9 @@ export function MobileApkShell({
 
                   <div className="pt-0.5 flex items-center justify-between gap-2 text-xs">
                     <span className="text-[#6B574E] dark:text-slate-400 font-medium truncate">
-                      {assignedInfo.shift} · Radius {cardRadius} m
+                      {isPatrolOfficer
+                        ? `${assignedInfo.shift} · Validasi koridor (±2,5 km ruas / Banten)`
+                        : `${assignedInfo.shift} · Radius ${cardRadius} m`}
                     </span>
                   </div>
                 </>
@@ -1243,6 +2323,10 @@ export function MobileApkShell({
                   Mode pantau posko &amp; pengisian data simpul.
                 </div>
               )}
+
+              <div className="pt-1">
+                <SimastenBkdLink variant="card" />
+              </div>
             </section>
 
             {/* 3. "Posko lainnya" Clean Hairline List */}
@@ -1324,7 +2408,7 @@ export function MobileApkShell({
                   onClick={() => setMapSheetOpen(true)}
                   className="text-xs font-bold text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200 cursor-pointer"
                 >
-                  Lihat peta posko ({poskos.length} titik aktif)
+                  Lihat peta posko ({scheduleActivePoskos.length} titik aktif)
                 </button>
               </div>
             )}
@@ -1483,22 +2567,51 @@ export function MobileApkShell({
                               </span>
                             </div>
                             <div className="text-xs font-semibold text-[#C23B26] dark:text-[#FF785E] truncate">
-                              {att.dutyStatus} · {att.poskoName}
+                              {att.dutyStatus}
+                              {att.attendanceTaskRole ? ` (${att.attendanceTaskRole})` : ''} ·{' '}
+                              {att.validationMode === 'mobile_banten'
+                                ? 'Mobile / Bergerak'
+                                : att.poskoName}
                             </div>
-                            <div className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-slate-400">
-                              {att.lat.toFixed(5)}, {att.lng.toFixed(5)} ·{' '}
-                              <span
-                                className={
-                                  att.geofenceValid
-                                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                                    : 'text-sky-700 dark:text-sky-400'
-                                }
-                              >
-                                {att.geofenceValid
-                                  ? `Radius ${formatDistance(att.distanceFromPoskoMeters)}`
-                                  : `Jarak ${formatDistance(att.distanceFromPoskoMeters)}`}
+                            <div className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                              <span>
+                                {att.lat.toFixed(5)}, {att.lng.toFixed(5)}
                               </span>
+                              <span>·</span>
+                              {att.validationMode === 'patrol_corridor' ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-sans font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                  Patroli Koridor
+                                </span>
+                              ) : att.validationMode === 'mobile_banten' ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-sans font-bold bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                                  Absensi Mobile / Bergerak
+                                </span>
+                              ) : (
+                                <span
+                                  className={
+                                    att.geofenceValid
+                                      ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                      : 'text-sky-700 dark:text-sky-400'
+                                  }
+                                >
+                                  {att.geofenceValid
+                                    ? `Radius ${formatDistance(att.distanceFromPoskoMeters)}`
+                                    : `Jarak ${formatDistance(att.distanceFromPoskoMeters)}`}
+                                </span>
+                              )}
+                              {typeof att.distanceMovedMeters === 'number' &&
+                                att.distanceMovedMeters > 0 && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-sans font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                    Gerak GPS {formatDistance(att.distanceMovedMeters)}
+                                  </span>
+                                )}
                             </div>
+                            {att.validationMode === 'patrol_corridor' && att.patrolCorridorName && (
+                              <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 truncate max-w-full">
+                                <Route className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{att.patrolCorridorName}</span>
+                              </div>
+                            )}
                             {att.notes && (
                               <p className="text-xs text-stone-700 dark:text-slate-300 bg-[#FBF7F4] dark:bg-[#24242C] rounded-xl px-2.5 py-1.5 leading-snug">
                                 {att.notes}
@@ -1506,7 +2619,9 @@ export function MobileApkShell({
                             )}
 
                             {(() => {
-                              const needsReview = !att.geofenceValid || att.dutyStatus === 'Izin';
+                              const needsReview =
+                                (!att.geofenceValid && att.validationMode !== 'patrol_corridor') ||
+                                att.dutyStatus === 'Izin';
                               const verifyStatus: AttendanceVerificationStatus =
                                 att.verificationStatus === 'Ditolak' ? 'Ditolak' : 'Disetujui';
                               const hasDrive = isSafeHttpsUrl(att.driveFileUrl);
@@ -1577,139 +2692,158 @@ export function MobileApkShell({
                           </div>
                         </div>
 
-                        {effectiveIsAdmin && verifyingAttId === att.id && onVerifyAttendance && (
-                          <div className="p-3 bg-[#FAF4EB] dark:bg-[#24242C] border border-[#EADFD7] dark:border-slate-700 rounded-2xl space-y-2">
-                            <div className="text-[11px] font-bold text-[#2B1D18] dark:text-slate-100">
-                              Verifikasi Absensi Luar Radius / Izin (Default: Disetujui)
+                        {(effectiveIsAdmin || coordinatorPoskoSet.has(att.poskoId)) &&
+                          verifyingAttId === att.id &&
+                          onVerifyAttendance && (
+                            <div className="p-3 bg-[#FAF4EB] dark:bg-[#24242C] border border-[#EADFD7] dark:border-slate-700 rounded-2xl space-y-2">
+                              <div className="text-[11px] font-bold text-[#2B1D18] dark:text-slate-100">
+                                Verifikasi Absensi Anggota (Default: Disetujui)
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setVerifyDraftStatus('Disetujui')}
+                                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                                    verifyDraftStatus === 'Disetujui'
+                                      ? 'bg-emerald-700 text-white border-emerald-700'
+                                      : 'bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border-stone-300 dark:border-slate-700'
+                                  }`}
+                                >
+                                  Disetujui
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setVerifyDraftStatus('Ditolak')}
+                                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                                    verifyDraftStatus === 'Ditolak'
+                                      ? 'bg-red-700 text-white border-red-700'
+                                      : 'bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border-stone-300 dark:border-slate-700'
+                                  }`}
+                                >
+                                  Ditolak
+                                </button>
+                              </div>
+                              <input
+                                type="text"
+                                maxLength={FIELD_LIMITS.notesMax}
+                                value={verifyDraftNote}
+                                onChange={(e) => setVerifyDraftNote(e.target.value)}
+                                placeholder="Catatan verifikasi (mis: Sedang patroli jalur / dinas luar)"
+                                className="w-full px-3 py-2 text-xs bg-white dark:bg-[#18181D] text-slate-900 dark:text-slate-100 border border-[#EADFD7] dark:border-slate-700 rounded-xl"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setVerifyingAttId(null)}
+                                  className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border border-stone-300 dark:border-slate-700 rounded-xl"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void onVerifyAttendance(att, verifyDraftStatus, verifyDraftNote);
+                                    setVerifyingAttId(null);
+                                  }}
+                                  className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-bold text-white bg-[#2B1D18] dark:bg-sky-700 rounded-xl"
+                                >
+                                  Simpan Verifikasi
+                                </button>
+                              </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setVerifyDraftStatus('Disetujui')}
-                                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                                  verifyDraftStatus === 'Disetujui'
-                                    ? 'bg-emerald-700 text-white border-emerald-700'
-                                    : 'bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border-stone-300 dark:border-slate-700'
-                                }`}
-                              >
-                                Disetujui
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setVerifyDraftStatus('Ditolak')}
-                                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                                  verifyDraftStatus === 'Ditolak'
-                                    ? 'bg-red-700 text-white border-red-700'
-                                    : 'bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border-stone-300 dark:border-slate-700'
-                                }`}
-                              >
-                                Ditolak
-                              </button>
-                            </div>
-                            <input
-                              type="text"
-                              maxLength={FIELD_LIMITS.notesMax}
-                              value={verifyDraftNote}
-                              onChange={(e) => setVerifyDraftNote(e.target.value)}
-                              placeholder="Catatan verifikasi (mis: Sedang patroli jalur / dinas luar)"
-                              className="w-full px-3 py-2 text-xs bg-white dark:bg-[#18181D] text-slate-900 dark:text-slate-100 border border-[#EADFD7] dark:border-slate-700 rounded-xl"
-                            />
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setVerifyingAttId(null)}
-                                className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-white dark:bg-[#1E1E24] text-stone-700 dark:text-slate-200 border border-stone-300 dark:border-slate-700 rounded-xl"
-                              >
-                                Batal
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void onVerifyAttendance(att, verifyDraftStatus, verifyDraftNote);
-                                  setVerifyingAttId(null);
-                                }}
-                                className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-bold text-white bg-[#2B1D18] dark:bg-sky-700 rounded-xl"
-                              >
-                                Simpan Verifikasi
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800">
-                          {att.dutyStatus !== 'Selesai Tugas' && (
-                            <select
-                              aria-label={`Ubah status tugas ${att.officerName}`}
-                              disabled={isUpdating}
-                              value={att.dutyStatus}
-                              onChange={(e) =>
-                                void onUpdateAttendanceStatus(att, e.target.value as DutyStatus)
-                              }
-                              className="flex-1 min-h-[44px] px-2.5 py-1.5 text-xs font-semibold bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl text-[#1C1917] dark:text-slate-100"
-                            >
-                              {DUTY_STATUS_OPTIONS.map((st) => (
-                                <option key={st} value={st}>
-                                  Status: {st}
-                                </option>
-                              ))}
-                            </select>
                           )}
 
-                          {effectiveIsAdmin && onVerifyAttendance && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (verifyingAttId === att.id) {
-                                  setVerifyingAttId(null);
-                                } else {
-                                  setVerifyDraftStatus(
-                                    att.verificationStatus === 'Ditolak' ? 'Ditolak' : 'Disetujui'
-                                  );
-                                  setVerifyDraftNote(att.verificationNote || '');
-                                  setVerifyingAttId(att.id);
-                                }
-                              }}
-                              className="min-h-[44px] px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>Verifikasi</span>
-                            </button>
-                          )}
+                        {(() => {
+                          const canEditThisAtt =
+                            effectiveIsAdmin ||
+                            att.recordedByUid === userUid ||
+                            att.userId === userUid;
+                          const canVerifyThisAtt =
+                            (effectiveIsAdmin || coordinatorPoskoSet.has(att.poskoId)) &&
+                            Boolean(onVerifyAttendance);
+                          return (
+                            <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800">
+                              {canEditThisAtt && att.dutyStatus !== 'Selesai Tugas' && (
+                                <select
+                                  aria-label={`Ubah status tugas ${att.officerName}`}
+                                  disabled={isUpdating}
+                                  value={att.dutyStatus}
+                                  onChange={(e) =>
+                                    void onUpdateAttendanceStatus(att, e.target.value as DutyStatus)
+                                  }
+                                  className="flex-1 min-h-[44px] px-2.5 py-1.5 text-xs font-semibold bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl text-[#1C1917] dark:text-slate-100"
+                                >
+                                  {DUTY_STATUS_OPTIONS.map((st) => (
+                                    <option key={st} value={st}>
+                                      Status: {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
 
-                          {isSafeHttpsUrl(att.driveFileUrl) && effectiveIsAdmin && (
-                            <a
-                              href={att.driveFileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[44px] px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl inline-flex items-center gap-1.5"
-                            >
-                              <Cloud className="w-3.5 h-3.5" />
-                              <span>Drive Admin</span>
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
+                              {canVerifyThisAtt && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (verifyingAttId === att.id) {
+                                      setVerifyingAttId(null);
+                                    } else {
+                                      setVerifyDraftStatus(
+                                        att.verificationStatus === 'Ditolak'
+                                          ? 'Ditolak'
+                                          : 'Disetujui'
+                                      );
+                                      setVerifyDraftNote(att.verificationNote || '');
+                                      setVerifyingAttId(att.id);
+                                    }
+                                  }}
+                                  className="min-h-[44px] px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  <span>Verifikasi</span>
+                                </button>
+                              )}
 
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => void onRefreshGps(att)}
-                            title="Perbarui Lokasi GPS"
-                            aria-label="Perbarui Lokasi GPS"
-                            className="min-h-[44px] px-3 py-2 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 rounded-xl inline-flex items-center gap-1.5"
-                          >
-                            <LocateFixed className="w-4 h-4" />
-                            <span>GPS</span>
-                          </button>
+                              {isSafeHttpsUrl(att.driveFileUrl) && effectiveIsAdmin && (
+                                <a
+                                  href={att.driveFileUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[44px] px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl inline-flex items-center gap-1.5"
+                                >
+                                  <Cloud className="w-3.5 h-3.5" />
+                                  <span>Drive Admin</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
 
-                          <button
-                            type="button"
-                            onClick={() => onDeleteAttendance(att)}
-                            aria-label="Hapus catatan"
-                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-stone-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 border border-stone-200 dark:border-slate-700 rounded-xl"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                              {canEditThisAtt && (
+                                <button
+                                  type="button"
+                                  disabled={isUpdating}
+                                  onClick={() => void onRefreshGps(att)}
+                                  title="Perbarui Lokasi GPS"
+                                  aria-label="Perbarui Lokasi GPS"
+                                  className="min-h-[44px] px-3 py-2 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 rounded-xl inline-flex items-center gap-1.5"
+                                >
+                                  <LocateFixed className="w-4 h-4" />
+                                  <span>GPS</span>
+                                </button>
+                              )}
+
+                              {effectiveIsAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteAttendance(att)}
+                                  aria-label="Hapus catatan"
+                                  className="min-h-[44px] min-w-[44px] flex items-center justify-center text-stone-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 border border-stone-200 dark:border-slate-700 rounded-xl"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
@@ -1724,6 +2858,37 @@ export function MobileApkShell({
           <div className="space-y-4">
             {canViewPassengerData ? (
               <>
+                {!effectiveIsAdmin && (
+                  assignedPassengerPoskos.length > 0 ? (
+                    <div className="dishub-apk-card p-3.5 bg-sky-50/90 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/70 flex items-start gap-2.5 text-xs text-sky-900 dark:text-sky-200">
+                      <MapPin className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Lokasi Penugasan Anda: </span>
+                        <span>
+                          {assignedPassengerPoskos
+                            .map((p) => `${p.name} (${p.type})`)
+                            .join(', ')}
+                          .
+                        </span>{' '}
+                        <span className="text-sky-700 dark:text-sky-300">
+                          Pengisian data terkunci hanya di lokasi penugasan tersebut.
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="dishub-apk-card p-3.5 bg-amber-50/95 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+                      <ShieldAlert className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Lokasi Penugasan Belum Ditetapkan Admin. </span>
+                        <span>
+                          Hubungi Admin Posko agar nama/NIP Anda dimasukkan ke titik simpul sebelum
+                          mengisi data penumpang.
+                        </span>
+                      </div>
+                    </div>
+                  )
+                )}
+
                 {/* Large Total Passenger Hero Card + Comparison vs Yesterday */}
                 <section className="dishub-apk-card p-5 space-y-3">
                   <div className="flex items-start justify-between gap-3">
@@ -1734,6 +2899,11 @@ export function MobileApkShell({
                       <div className="text-4xl font-bold font-mono tabular-nums text-[#1C1917] dark:text-slate-100 tracking-tight">
                         {totalPassengersToday.toLocaleString('id-ID')}
                       </div>
+                      {totalTollVehiclesToday > 0 && (
+                        <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          +{totalTollVehiclesToday.toLocaleString('id-ID')} kendaraan Tol (terpisah)
+                        </div>
+                      )}
                     </div>
                     <div className="text-right">
                       <div className="text-xs font-medium text-stone-500 dark:text-slate-400">Armada / Kendaraan</div>
@@ -1746,32 +2916,53 @@ export function MobileApkShell({
                     </div>
                   </div>
 
-                  <div className="pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800 flex items-center gap-2 text-xs">
-                    {passengerDelta.hasYesterday && passengerDelta.diff > 0 ? (
-                      <TrendingUp className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                    ) : passengerDelta.hasYesterday && passengerDelta.diff < 0 ? (
-                      <TrendingDown className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E] shrink-0" />
-                    ) : (
-                      <Clock className="w-4 h-4 text-[#7C5C50] dark:text-slate-400 shrink-0" />
-                    )}
-                    <span
-                      className={
-                        passengerDelta.hasYesterday && passengerDelta.diff > 0
-                          ? 'font-semibold text-emerald-800 dark:text-emerald-300'
-                          : passengerDelta.hasYesterday && passengerDelta.diff < 0
-                            ? 'font-semibold text-[#C23B26] dark:text-[#FF785E]'
-                            : 'text-stone-600 dark:text-slate-400'
-                      }
-                    >
-                      {passengerDelta.pctLabel}
-                    </span>
-                  </div>
-                </section>
+                  <div className="pt-2.5 border-t border-[#EFE5DE] dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {passengerDelta.hasYesterday && passengerDelta.diff > 0 ? (
+                        <TrendingUp className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      ) : passengerDelta.hasYesterday && passengerDelta.diff < 0 ? (
+                        <TrendingDown className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E] shrink-0" />
+                      ) : (
+                        <Clock className="w-4 h-4 text-[#7C5C50] dark:text-slate-400 shrink-0" />
+                      )}
+                      <span
+                        className={
+                          passengerDelta.hasYesterday && passengerDelta.diff > 0
+                            ? 'font-semibold text-emerald-800 dark:text-emerald-300 truncate'
+                            : passengerDelta.hasYesterday && passengerDelta.diff < 0
+                              ? 'font-semibold text-[#C23B26] dark:text-[#FF785E] truncate'
+                              : 'text-stone-600 dark:text-slate-400 truncate'
+                        }
+                      >
+                        {passengerDelta.pctLabel}
+                      </span>
+                    </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('nataru')}
+                          className="px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <BarChart3 className="w-3.5 h-3.5" />
+                          <span>Rekap Pos</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInputGuideOpen(true)}
+                          className="px-2.5 py-1 rounded-full bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          <span>Pedoman</span>
+                        </button>
+                      </div>
+                    </div>
+                  </section>
 
                 {/* Hub Cards Grid (Stasiun, Terminal, Pelabuhan, Bandara, Toll) */}
                 <section className="grid grid-cols-2 gap-3">
                   {hubSummaryToday.map((hub) => {
                     const style = getHubCardStyle(hub.hubType);
+                    const isToll = hub.hubType === 'Toll';
                     return (
                       <div key={hub.hubType} className="dishub-apk-card p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1789,11 +2980,12 @@ export function MobileApkShell({
                             {hub.hubType}
                           </div>
                           <div className="text-xl font-bold font-mono tabular-nums text-[#1C1917] dark:text-slate-100">
-                            {hub.passengers.toLocaleString('id-ID')}
+                            {(isToll ? hub.vehicles : hub.passengers).toLocaleString('id-ID')}
                           </div>
                           <div className="text-[11px] text-stone-500 dark:text-slate-400">
-                            {hub.vehicles.toLocaleString('id-ID')}{' '}
-                            {hub.hubType === 'Toll' ? 'kendaraan' : 'armada'}
+                            {isToll
+                              ? 'kendaraan tol (Masuk+Keluar)'
+                              : `${hub.vehicles.toLocaleString('id-ID')} armada`}
                           </div>
                         </div>
                       </div>
@@ -1804,12 +2996,20 @@ export function MobileApkShell({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    disabled={!activeOperation}
+                    disabled={!activeOperation || isOfficerMissingAssignment}
                     onClick={onOpenAddPassenger}
                     className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                   >
-                    <Plus className="w-5 h-5" />
-                    <span>Input Data Penumpang</span>
+                    {isOfficerMissingAssignment ? (
+                      <Lock className="w-4 h-4" />
+                    ) : (
+                      <Plus className="w-5 h-5" />
+                    )}
+                    <span>
+                      {isOfficerMissingAssignment
+                        ? 'Menunggu Lokasi Penugasan Admin'
+                        : 'Input Data Penumpang'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1820,6 +3020,44 @@ export function MobileApkShell({
                     <span>Rekap &amp; Cetak Excel</span>
                   </button>
                 </div>
+
+                {onOpenSmartImport && (
+                  <div className="dishub-apk-card p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#1C1917] dark:text-slate-100">
+                      <Sparkles className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
+                      <span>Isi Cepat Otomatis (Tanpa Ketik Manual)</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        disabled={!activeOperation || isOfficerMissingAssignment}
+                        onClick={() => onOpenSmartImport('file')}
+                        className="min-h-[44px] px-2 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 text-sky-800 dark:text-sky-200 text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>File</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeOperation || isOfficerMissingAssignment}
+                        onClick={() => onOpenSmartImport('screenshot')}
+                        className="min-h-[44px] px-2 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 text-sky-800 dark:text-sky-200 text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 shrink-0" />
+                        <span>Screenshot</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!activeOperation || isOfficerMissingAssignment}
+                        onClick={() => onOpenSmartImport('text')}
+                        className="min-h-[44px] px-2 py-2 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 text-sky-800 dark:text-sky-200 text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5 shrink-0" />
+                        <span>Paste Teks</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {effectiveIsAdmin && (
                   <div className="space-y-3">
@@ -1834,11 +3072,11 @@ export function MobileApkShell({
                       </button>
                     )}
 
-                    {/* Kelola Kegiatan Hari Besar */}
+                    {/* Kelola Kegiatan Operasional */}
                     <div className="dishub-apk-card p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-xs font-bold text-[#1C1917] dark:text-slate-100">
-                          Kelola Kegiatan Hari Besar ({operations.length})
+                          Kelola Kegiatan Operasional ({operations.length})
                         </div>
                         <button
                           type="button"
@@ -1889,7 +3127,17 @@ export function MobileApkShell({
                                       {op.name}
                                     </div>
                                     <div className="text-[11px] text-stone-600 dark:text-slate-400">
-                                      {op.holidayType} · {op.startDate} s/d {op.endDate}
+                                      {op.holidayType} ·{' '}
+                                      {op.effectiveDates &&
+                                      op.effectiveDates.length > 0 &&
+                                      getOperationEffectiveDates(op).length <
+                                        buildDateRangeList(op.startDate, op.endDate, 62).length
+                                        ? formatEffectiveDatesSummary(
+                                            getOperationEffectiveDates(op),
+                                            op.startDate,
+                                            op.endDate
+                                          )
+                                        : `${op.startDate} s/d ${op.endDate}`}
                                     </div>
                                   </button>
                                   <span
@@ -1962,7 +3210,7 @@ export function MobileApkShell({
                           <Building2 className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E]" />
                           <span>+ Pos / Simpul</span>
                         </button>
-                        {isBootstrappedAdmin && (
+                        {effectiveIsAdmin && (
                           <button
                             type="button"
                             onClick={() => setUserMgmtOpen(true)}
@@ -1970,7 +3218,7 @@ export function MobileApkShell({
                           >
                             <UserCog className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E]" />
                             <span>
-                              Petugas {pendingUserCount > 0 ? `(${pendingUserCount})` : ''}
+                              Pegawai / Akun {pendingUserCount > 0 ? `(${pendingUserCount})` : ''}
                             </span>
                           </button>
                         )}
@@ -1998,62 +3246,16 @@ export function MobileApkShell({
                               (a) => a.poskoId === p.id && a.isActive
                             ).length;
                             return (
-                              <div
+                              <PoskoMobileInlineCard
                                 key={p.id}
-                                className="p-3 rounded-2xl bg-[#FBF7F4] dark:bg-[#1B1B21] border border-[#E5D4C8] dark:border-slate-800 space-y-2"
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <div className="text-xs font-bold text-[#1C1917] dark:text-slate-100 truncate">
-                                      {p.code} — {p.name}
-                                    </div>
-                                    <div className="text-[11px] text-stone-600 dark:text-slate-400 truncate">
-                                      {p.type} · Radius {p.radiusMeters}m · {assignedCount} petugas
-                                    </div>
-                                  </div>
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                                      p.isActive
-                                        ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
-                                        : 'bg-stone-200 dark:bg-slate-800 text-stone-700 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    {p.isActive ? 'Aktif' : 'Nonaktif'}
-                                  </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {onEditPosko && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onEditPosko(p)}
-                                      className="flex-1 min-h-[38px] px-2.5 py-1 text-[11px] font-semibold text-[#1C1917] dark:text-slate-200 bg-white dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1 cursor-pointer"
-                                    >
-                                      <Edit3 className="w-3 h-3" />
-                                      <span>Ubah &amp; Petugas</span>
-                                    </button>
-                                  )}
-                                  {onTogglePoskoActive && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void onTogglePoskoActive(p)}
-                                      className="min-h-[38px] px-2.5 py-1 text-[11px] font-semibold text-stone-700 dark:text-slate-200 bg-white dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <Power className="w-3 h-3" />
-                                      <span>{p.isActive ? 'Nonaktif' : 'Aktifkan'}</span>
-                                    </button>
-                                  )}
-                                  {onDeletePosko && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onDeletePosko(p)}
-                                      aria-label={`Hapus Posko ${p.code}`}
-                                      className="min-h-[38px] min-w-[38px] flex items-center justify-center text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
+                                posko={p}
+                                assignedCount={assignedCount}
+                                isAdmin={effectiveIsAdmin}
+                                onInlineSave={onInlineUpdatePosko}
+                                onEditPosko={onEditPosko}
+                                onTogglePoskoActive={onTogglePoskoActive}
+                                onDeletePosko={onDeletePosko}
+                              />
                             );
                           })}
                         </div>
@@ -2104,7 +3306,13 @@ export function MobileApkShell({
                   ) : (
                     <div className="space-y-3">
                       {passengerLogs.slice(0, 20).map((log) => {
-                        const canModify = effectiveIsAdmin || log.recordedByUid === userUid;
+                        const canEditLog =
+                          effectiveIsAdmin ||
+                          (log.recordedByUid === userUid && assignedPoskoIdSet.has(log.poskoId));
+                        const canDeleteLog =
+                          effectiveIsAdmin ||
+                          (log.recordedByUid === userUid &&
+                            (assignedPoskoIdSet.has(log.poskoId) || isExternalOfficer));
                         const style = getHubCardStyle(log.hubType);
                         const labelArr =
                           log.hubType === 'Toll'
@@ -2195,24 +3403,28 @@ export function MobileApkShell({
                               </div>
                             </div>
 
-                            {canModify && (
+                            {(canEditLog || canDeleteLog) && (
                               <div className="flex items-center gap-2 pt-2 border-t border-[#EFE5DE] dark:border-slate-800">
-                                <button
-                                  type="button"
-                                  onClick={() => onEditPassengerLog(log)}
-                                  className="flex-1 min-h-[44px] px-3 text-xs font-semibold text-[#1C1917] dark:text-slate-200 bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                  <span>Ubah</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeletePassengerLog(log)}
-                                  aria-label="Hapus laporan penumpang"
-                                  className="min-h-[44px] min-w-[44px] flex items-center justify-center text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                {canEditLog && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditPassengerLog(log)}
+                                    className="flex-1 min-h-[44px] px-3 text-xs font-semibold text-[#1C1917] dark:text-slate-200 bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                    <span>Ubah</span>
+                                  </button>
+                                )}
+                                {canDeleteLog && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeletePassengerLog(log)}
+                                    aria-label="Hapus laporan penumpang"
+                                    className="min-h-[44px] min-w-[44px] flex items-center justify-center text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-xl cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -2240,15 +3452,25 @@ export function MobileApkShell({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!canAttend || poskos.length === 0}
-                    onClick={() => onOpenCheckIn('activity_report')}
-                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-[#231C19] dark:bg-sky-700 hover:bg-stone-800 dark:hover:bg-sky-600 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-sm cursor-pointer"
-                  >
-                    <Camera className="w-5 h-5 text-amber-300" />
-                    <span>Ambil Foto Geotag Bukti Kegiatan</span>
-                  </button>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      disabled={!canAttend || poskos.length === 0}
+                      onClick={() => onOpenCheckIn('activity_report')}
+                      className="flex-1 min-h-[52px] px-4 py-3 rounded-2xl bg-[#231C19] dark:bg-sky-700 hover:bg-stone-800 dark:hover:bg-sky-600 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2.5 shadow-sm cursor-pointer"
+                    >
+                      <Camera className="w-5 h-5 text-amber-300" />
+                      <span>Ambil Foto Geotag Bukti Kegiatan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInputGuideOpen(true)}
+                      className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4" />
+                      <span>Pedoman Input</span>
+                    </button>
+                  </div>
                 </div>
 
                 {myTodayAttendances.length > 0 && (
@@ -2292,14 +3514,14 @@ export function MobileApkShell({
           </div>
         )}
 
-        {/* TAB NATARU: READ-ONLY DASHBOARD PENUMPANG & JALUR LINTAS TOL NATARU 2026 */}
+        {/* TAB NATARU: READ-ONLY DASHBOARD PENUMPANG & REKAP HARIAN PER POS */}
         {activeTab === 'nataru' && (
-          <NataruComparisonTab
-            compact
+          <MobileNataruWithRekapSwitcher
             poskos={allPoskos ?? poskos}
             passengerLogs={allPassengerLogs ?? passengerLogs}
             operations={operations}
             selectedOperationId={selectedOperationId}
+            onRefreshPassengerLogs={onRefreshPassengerLogs}
             onFocusMapPosko={
               isExternalOfficer
                 ? undefined
@@ -2335,6 +3557,17 @@ export function MobileApkShell({
               }}
             />
 
+            <BantenWeatherSummaryCard
+              snapshot={weatherSnapshot}
+              loading={weatherLoading}
+              onRefresh={() => void refreshWeather(true)}
+              onFocusLocation={(lat, lng, label) => {
+                setMapFocus({lat, lng, zoom: 12, label});
+                setMapSheetOpen(true);
+              }}
+              variant="mobile-card"
+            />
+
             {onSendBroadcast && onDeleteBroadcast && onMarkBroadcastRead && (
               <AdminBroadcastSection
                 compact
@@ -2343,6 +3576,8 @@ export function MobileApkShell({
                 currentUserUid={userUid}
                 isAdmin={effectiveIsAdmin}
                 effectiveDutyCategory={effectiveDutyCategory}
+                userRoles={userRoles}
+                assignedRoles={userAssignedRoles}
                 onSendBroadcast={onSendBroadcast}
                 onDeleteBroadcast={onDeleteBroadcast}
                 onMarkAsRead={onMarkBroadcastRead}
@@ -2408,23 +3643,39 @@ export function MobileApkShell({
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 p-2.5 text-center">
                   <div className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
-                    {macetCount}
+                    {lalinRecap.isSyncing ? '…' : macetCount}
                   </div>
                   <div className="text-[11px] font-semibold text-red-900 dark:text-red-200">Macet</div>
                 </div>
                 <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 p-2.5 text-center">
                   <div className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                    {padatCount}
+                    {lalinRecap.isSyncing ? '…' : padatCount}
                   </div>
                   <div className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">Padat</div>
                 </div>
                 <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 p-2.5 text-center">
                   <div className="text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {Math.max(0, bantenTraffic.corridors.length - macetCount - padatCount)}
+                    {lalinRecap.isSyncing ? '…' : lalinRecap.lancar}
                   </div>
                   <div className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">Lancar</div>
                 </div>
               </div>
+              {(lalinRecap.ramai > 0 || lalinRecap.rekayasa > 0 || lalinRecap.darurat > 0) && (
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 px-2 py-1.5 text-center">
+                    <span className="text-xs font-bold font-mono text-sky-700 dark:text-sky-300">{lalinRecap.ramai}</span>{' '}
+                    <span className="text-[10px] font-semibold text-sky-900 dark:text-sky-200">Ramai</span>
+                  </div>
+                  <div className="rounded-xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800/70 px-2 py-1.5 text-center">
+                    <span className="text-xs font-bold font-mono text-violet-700 dark:text-violet-300">{lalinRecap.rekayasa}</span>{' '}
+                    <span className="text-[10px] font-semibold text-violet-900 dark:text-violet-200">Rekayasa</span>
+                  </div>
+                  <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 px-2 py-1.5 text-center">
+                    <span className="text-xs font-bold font-mono text-rose-700 dark:text-rose-300">{lalinRecap.darurat}</span>{' '}
+                    <span className="text-[10px] font-semibold text-rose-900 dark:text-rose-200">Darurat</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {bantenTraffic.error && (
@@ -2443,7 +3694,7 @@ export function MobileApkShell({
                     Tetapkan tugas petugas agar dapat mengisi absensi &amp; data.
                   </div>
                 </div>
-                {isBootstrappedAdmin && (
+                {effectiveIsAdmin && (
                   <button
                     type="button"
                     onClick={() => setUserMgmtOpen(true)}
@@ -2587,7 +3838,7 @@ export function MobileApkShell({
                     <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">{displayName}</div>
                     <div className="text-xs font-semibold text-[#C23B26] dark:text-[#FF785E] inline-flex items-center gap-1 mt-0.5">
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{effectiveDutyCategory}</span>
+                      <span className="truncate">{formatDutyCategoryLabel(effectiveDutyCategory)}</span>
                     </div>
                     <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
                       {roleSubtitle} · {userEmail}
@@ -2607,6 +3858,32 @@ export function MobileApkShell({
                 )}
               </div>
 
+              {!effectiveIsAdmin && userRoles.length > 1 && onChangeActiveRoleFilter && (
+                <div className="pt-3 border-t border-[#EFE5DE] dark:border-slate-800 space-y-1.5">
+                  <label
+                    htmlFor="apk-role-switcher"
+                    className="block text-[11px] font-semibold text-stone-600 dark:text-slate-400"
+                  >
+                    Switch Peran Aktif ({userRoles.length} Tugas)
+                  </label>
+                  <select
+                    id="apk-role-switcher"
+                    value={activeRoleFilter}
+                    onChange={(e) =>
+                      onChangeActiveRoleFilter(e.target.value as 'ALL' | CanonicalDutyCategory)
+                    }
+                    className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-amber-50/90 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl text-amber-950 dark:text-amber-200"
+                  >
+                    <option value="ALL">Semua Peran (Gabungan)</option>
+                    {userRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {isActualAdmin && (
                 <div className="pt-3 border-t border-[#EFE5DE] dark:border-slate-800 space-y-1.5">
                   <label
@@ -2621,12 +3898,34 @@ export function MobileApkShell({
                     onChange={(e) => onChangePreviewMode(e.target.value as AdminPreviewMode)}
                     className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-[#FBF7F4] dark:bg-[#24242C] border border-[#E5D4C8] dark:border-slate-700 rounded-xl text-[#1C1917] dark:text-slate-100"
                   >
-                    <option value="auto">Admin Posko (Penuh)</option>
-                    <option value="petugas_lalin">Petugas: Pengatur Lalu Lintas</option>
-                    <option value="petugas_penumpang">Petugas: Data Penumpang</option>
-                    <option value="petugas_luar">Petugas Luar Dishub (Terbatas)</option>
+                    {ADMIN_PREVIEW_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setOrgSheetOpen(true)}
+                className="min-h-[48px] px-4 py-3 rounded-2xl bg-white dark:bg-[#1E1E24] hover:bg-[#FDF0EC] dark:hover:bg-stone-800 border border-[#E5D4C8] dark:border-slate-700 text-[#1C1917] dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+              >
+                <Network className="w-4 h-4 text-[#C23B26] dark:text-[#FF785E]" />
+                <span>Struktur Organisasi Dishub Banten</span>
+              </button>
+              {effectiveIsAdmin && onOpenSuratTugas && (
+                <button
+                  type="button"
+                  onClick={onOpenSuratTugas}
+                  className="min-h-[48px] px-4 py-3 rounded-2xl bg-[#1C1917] dark:bg-sky-700 hover:bg-stone-800 dark:hover:bg-sky-600 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+                >
+                  <FileText className="w-4 h-4 text-amber-300" />
+                  <span>Buat &amp; Cetak Surat Tugas</span>
+                </button>
               )}
             </div>
 
@@ -2653,11 +3952,15 @@ export function MobileApkShell({
               {!(isExternalOfficer || userBadge?.employmentType === 'eksternal') && (
                 <EmployeeDirectorySelect
                   variant="mobile"
+                  hideNip={!effectiveIsAdmin}
+                  orgOfficials={orgOfficials}
                   selectedName={profName}
                   selectedNip={profNrp}
+                  extraEmployees={customEmployees}
                   onSelectEmployee={(emp) => {
                     setProfName(emp.name);
-                    setProfNrp(emp.nip);
+                    if (emp.nip) setProfNrp(emp.nip);
+                    if (emp.jabatan && !profPangkat.trim()) setProfPangkat(emp.jabatan);
                   }}
                 />
               )}
@@ -2688,16 +3991,19 @@ export function MobileApkShell({
                     onChange={(e) => setProfDutyCategory(e.target.value as DutyCategory)}
                     className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-stone-300 dark:border-slate-700 rounded-xl"
                   >
-                    <option value="Koordinator Admin">Admin / Koordinator Posko</option>
-                    <option value="Pengatur Lalu Lintas">Petugas Pengatur Lalu Lintas</option>
-                    <option value="Pendataan Penumpang">Petugas Data Penumpang</option>
+                    <option value="Admin Posko">Admin Posko</option>
+                    {ACTIVITY_TASK_ROLES.map((roleOpt) => (
+                      <option key={roleOpt} value={roleOpt}>
+                        {formatDutyCategoryLabel(roleOpt)}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <input
                     id="apk-prof-duty"
                     type="text"
                     disabled
-                    value={userBadge?.dutyCategory || 'Menunggu Penetapan'}
+                    value={formatDutyCategoryLabel(userBadge?.dutyCategory)}
                     className="w-full min-h-[44px] px-3 py-2 text-sm bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-slate-300 border border-stone-200 dark:border-slate-700 rounded-xl"
                   />
                 )}
@@ -2801,79 +4107,196 @@ export function MobileApkShell({
         </footer>
       </main>
 
-      {/* Crisp White / Night Bottom Navigation Bar Matching PoskoLalin Mockup */}
+      {/* Crisp White / Night Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi Utama APK"
         className="fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-[#16161B] border-t border-[#EADFD7] dark:border-slate-800 pb-safe"
       >
-        <div className={`max-w-lg mx-auto grid ${isExternalOfficer ? 'grid-cols-4' : 'grid-cols-6'} h-[68px] items-center`}>
-          <button
-            type="button"
-            onClick={() => setActiveTab('absensi')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
-              activeTab === 'absensi'
-                ? 'text-[#C23B26] dark:text-[#FF785E]'
-                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
-            }`}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
+        {canViewPassengerData ? (
+          /* 5-Slot Bottom Dock with Raised Center "+ Isi Data" Button for Passenger & Toll Officers */
+          <div className="max-w-lg mx-auto grid grid-cols-5 h-[68px] items-center">
+            <button
+              type="button"
+              onClick={() => setActiveTab('absensi')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'absensi'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
             >
-              <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
-            </svg>
-            <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Absensi</span>
-          </button>
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
+              </svg>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Absensi</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('pengisian')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
-              activeTab === 'pengisian'
-                ? 'text-[#C23B26] dark:text-[#FF785E]'
-                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
-            }`}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke={activeTab === 'pengisian' ? '#FF785E' : '#C23B26'}
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-              className={activeTab === 'pengisian' ? 'opacity-100' : 'opacity-80'}
+            <button
+              type="button"
+              onClick={() => setActiveTab('pengisian')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'pengisian' || activeTab === 'nataru'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
             >
-              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
-            </svg>
-            <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
-              Pengisian
-            </span>
-          </button>
+              <BarChart3 className="w-5 h-5 shrink-0" />
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                Data Pos
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('nataru')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 px-0.5 cursor-pointer transition-colors ${
-              activeTab === 'nataru'
-                ? 'text-[#C23B26] dark:text-[#FF785E]'
-                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
-            }`}
-          >
-            <BarChart3 className="w-5 h-5 shrink-0" />
-            <span className="text-[10px] font-bold tracking-tight leading-tight text-center truncate max-w-full">
-              {isExternalOfficer ? 'Rekap Data' : 'Penumpang'}
-            </span>
-          </button>
+            {/* Center Prominent Action Button: Quick Open Passenger / Toll Input Modal */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!activeOperation || isOfficerMissingAssignment) {
+                  setActiveTab('pengisian');
+                  return;
+                }
+                onOpenAddPassenger();
+              }}
+              aria-label="Isi Data Penumpang atau Kendaraan Toll"
+              className="relative -mt-5 flex flex-col items-center justify-center cursor-pointer group"
+            >
+              <span
+                className={`w-13 h-13 rounded-full flex items-center justify-center text-white shadow-lg ring-4 ring-white dark:ring-[#16161B] transition-transform group-active:scale-95 ${
+                  !activeOperation || isOfficerMissingAssignment
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-[#C23B26] hover:bg-[#A9311E]'
+                }`}
+              >
+                {!activeOperation || isOfficerMissingAssignment ? (
+                  <Lock className="w-5 h-5" />
+                ) : (
+                  <Plus className="w-6 h-6 stroke-[2.5]" />
+                )}
+              </span>
+              <span className="text-[10px] font-extrabold text-[#C23B26] dark:text-[#FF785E] tracking-tight whitespace-nowrap mt-0.5">
+                Isi Data
+              </span>
+            </button>
 
-          {!isExternalOfficer && (
+            <button
+              type="button"
+              onClick={() => setChatSheetOpen(true)}
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                chatSheetOpen
+                  ? 'text-[#128C7E] dark:text-emerald-400'
+                  : 'text-[#128C7E] dark:text-emerald-400 hover:opacity-90'
+              }`}
+            >
+              <div className="relative">
+                <MessageCircle className="w-5 h-5" />
+                {chatUnreadCount > 0 && (
+                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#EA580C] text-white text-[9px] font-bold flex items-center justify-center">
+                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Chat</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('profil')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'profil'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={activeTab === 'profil' ? '#FF785E' : '#17692F'}
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6" />
+              </svg>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Profil</span>
+            </button>
+          </div>
+        ) : (
+          <div className={`max-w-lg mx-auto grid ${isExternalOfficer ? 'grid-cols-4' : 'grid-cols-6'} h-[68px] items-center`}>
+            <button
+              type="button"
+              onClick={() => setActiveTab('absensi')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'absensi'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z" />
+              </svg>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Absensi</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('pengisian')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'pengisian'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={activeTab === 'pengisian' ? '#FF785E' : '#C23B26'}
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+                className={activeTab === 'pengisian' ? 'opacity-100' : 'opacity-80'}
+              >
+                <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+              </svg>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                Laporan
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('nataru')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 px-0.5 cursor-pointer transition-colors ${
+                activeTab === 'nataru'
+                  ? 'text-[#C23B26] dark:text-[#FF785E]'
+                  : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+              }`}
+            >
+              <BarChart3 className="w-5 h-5 shrink-0" />
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                Rekap
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => setChatSheetOpen(true)}
@@ -2895,68 +4318,68 @@ export function MobileApkShell({
                 Chat
               </span>
             </button>
-          )}
 
-          {!isExternalOfficer && (
+            {!isExternalOfficer && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('notifikasi')}
+                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                  activeTab === 'notifikasi'
+                    ? 'text-[#C23B26] dark:text-[#FF785E]'
+                    : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
+                }`}
+              >
+                <div className="relative">
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke={activeTab === 'notifikasi' ? '#FF785E' : '#C23B26'}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                    className={activeTab === 'notifikasi' ? 'opacity-100' : 'opacity-80'}
+                  >
+                    <path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16zM10 21h4" />
+                  </svg>
+                  {notifBadgeCount > 0 && (
+                    <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#C23B26] text-white text-[9px] font-bold flex items-center justify-center">
+                      {notifBadgeCount}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
+                  Notif
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setActiveTab('notifikasi')}
-              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
-                activeTab === 'notifikasi'
+              onClick={() => setActiveTab('profil')}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+                activeTab === 'profil'
                   ? 'text-[#C23B26] dark:text-[#FF785E]'
                   : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
               }`}
             >
-              <div className="relative">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke={activeTab === 'notifikasi' ? '#FF785E' : '#C23B26'}
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                  className={activeTab === 'notifikasi' ? 'opacity-100' : 'opacity-80'}
-                >
-                  <path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16zM10 21h4" />
-                </svg>
-                {notifBadgeCount > 0 && (
-                  <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#C23B26] text-white text-[9px] font-bold flex items-center justify-center">
-                    {notifBadgeCount}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">
-                Notif
-              </span>
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke={activeTab === 'profil' ? '#FF785E' : '#17692F'}
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6" />
+              </svg>
+              <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Profil</span>
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('profil')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
-              activeTab === 'profil'
-                ? 'text-[#C23B26] dark:text-[#FF785E]'
-                : 'text-[#6B574E] dark:text-slate-400 hover:text-[#2B1D18] dark:hover:text-slate-200'
-            }`}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke={activeTab === 'profil' ? '#FF785E' : '#17692F'}
-              strokeWidth="2"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6" />
-            </svg>
-            <span className="text-[10px] font-bold tracking-tight whitespace-nowrap">Profil</span>
-          </button>
-        </div>
+          </div>
+        )}
       </nav>
 
       {/* Geotag Photo Fullscreen Preview Modal */}
@@ -2997,81 +4420,343 @@ export function MobileApkShell({
       {/* Fullscreen Mobile Posko Map Sheet */}
       {mapSheetOpen && !isExternalOfficer && (
         <div className="fixed inset-0 z-50 bg-white dark:bg-[#141418] flex flex-col">
-          <div className="px-4 pb-3 pt-safe border-b border-stone-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-white dark:bg-[#16161B] shrink-0">
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
-                Peta Titik Posko &amp; Lalin Banten
+          <div className="px-4 pb-2.5 pt-safe border-b border-stone-200 dark:border-slate-800 space-y-2 bg-white dark:bg-[#16161B] shrink-0">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                  Peta Titik Posko &amp; Lalin Banten
+                </div>
+                <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
+                  {poskos.length} Posko aktif ·{' '}
+                  {mapEngine === 'google'
+                    ? 'Google Maps & Info Lalin Real-Time'
+                    : 'OSM & TomTom Live'}
+                </div>
               </div>
-              <div className="text-[11px] text-stone-500 dark:text-slate-400 truncate">
-                {poskos.length} Posko aktif · Pantauan arus real-time
-              </div>
+              <button
+                type="button"
+                onClick={() => setMapSheetOpen(false)}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#231C19] dark:bg-slate-800 text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Tutup Peta
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setMapSheetOpen(false)}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[#231C19] dark:bg-slate-800 text-white text-xs font-bold shrink-0 cursor-pointer"
-            >
-              Tutup Peta
-            </button>
+
+            {effectiveIsAdmin && adminDragMode && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-300 dark:border-sky-800 text-sky-900 dark:text-sky-200 text-[11px] font-semibold">
+                <span className="truncate">
+                  Seret pin Posko, Pos PJL, atau Stasiun di peta untuk menggeser geotag.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAdminDragMode(false)}
+                  className="px-2 py-0.5 rounded-lg bg-sky-600 text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                >
+                  Selesai
+                </button>
+              </div>
+            )}
+
+            <EmergencyDisasterBanner
+              compact
+              tsunamiSnapshot={tsunamiSnapshot}
+              fireSnapshot={fireSnapshot}
+              officerFireReports={mobileOfficerFireReports}
+              dismissedKeys={dismissedDisasterKeys}
+              onDismissKey={(k) =>
+                setDismissedDisasterKeys((prev) => new Set(prev).add(k))
+              }
+              onFocusMap={(target) => setMapFocus(target)}
+              onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+              onOpenFireModal={() => setFireModalOpen(true)}
+              canReportFire={canReportFire}
+              onOpenQuickFireReport={() => openQuickFireReport(null)}
+            />
+
+            {weatherSnapshot && weatherSnapshot.alerts.length > 0 && (
+              <WeatherHazardAlertBanner
+                compact
+                alerts={weatherSnapshot.alerts}
+                dismissedIds={dismissedWeatherAlertIds}
+                onDismissAlert={(id) =>
+                  setDismissedWeatherAlertIds((prev) => new Set(prev).add(id))
+                }
+                onFocusAlert={(al) =>
+                  setMapFocus({
+                    lat: al.lat,
+                    lng: al.lng,
+                    zoom: 12,
+                    label: al.targetName,
+                  })
+                }
+                onOpenDetail={() => setWeatherModalOpen(true)}
+              />
+            )}
           </div>
           <div className="flex-1 min-h-0">
-            <PoskoMap
-              fullBleed
-              poskos={poskos}
-              attendances={attendances}
-              assignments={assignments}
-              poskoChats={poskoChats}
-              isAuthenticated
-              currentUserUid={userUid}
-              userBadge={userBadge}
+            {mapEngine === 'google' ? (
+              <PoskoGoogleMap
+                fullBleed
+                poskos={filteredMobilePoskos}
+                attendances={attendances}
+                assignments={assignments}
+                activeOperation={activeOperation}
+                shiftConfig={shiftConfig}
+                poskoChats={poskoChats}
+                isAuthenticated
+                currentUserUid={userUid}
+                userBadge={userBadge}
+                isAdmin={effectiveIsAdmin}
+                effectiveDutyCategory={effectiveDutyCategory}
+                onSendPoskoChat={onSendPoskoChat}
+                onDeletePoskoChat={onDeletePoskoChat}
+                onBackupChatToDrive={onBackupChatToDrive}
+                backingUpChatId={backingUpChatId}
+                focusTarget={mapFocus}
+                trafficLayerEnabled={mobileTrafficEnabled}
+                onTrafficLayerChange={setMobileTrafficEnabled}
+                railwaySnapshot={railwaySnapshot}
+                railwayLayerEnabled={mobileRailwayEnabled}
+                freightLayerEnabled={mobileFreightEnabled}
+                onOpenQuickFreightReport={canReportFreight ? openQuickFreightReport : undefined}
+                asdpSnapshot={asdpSnapshot}
+                asdpLayerEnabled={mobileAsdpEnabled}
+                alkiLayerEnabled={mobileAlkiEnabled}
+                vesselFilter={vesselFilter}
+                onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
+                weatherSnapshot={weatherSnapshot}
+                weatherLayerEnabled={mobileWeatherEnabled}
+                onOpenWeatherModal={() => setWeatherModalOpen(true)}
+                flightSnapshot={flightSnapshot}
+                flightLayerEnabled={mobileFlightEnabled}
+                onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+                tsunamiSnapshot={tsunamiSnapshot}
+                tsunamiLayerEnabled={mobileTsunamiEnabled}
+                onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+                fireSnapshot={fireSnapshot}
+                fireLayerEnabled={mobileFireEnabled}
+                onOpenFireModal={() => setFireModalOpen(true)}
+                onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
+                adminDragMode={Boolean(effectiveIsAdmin && adminDragMode)}
+                onMovePoskoCoords={effectiveIsAdmin ? onMovePoskoCoords : undefined}
+                onMoveRailwayPointCoords={effectiveIsAdmin ? onMoveRailwayPointCoords : undefined}
+                onResetRailwayPointCoords={effectiveIsAdmin ? onResetRailwayPointCoords : undefined}
+                onFallbackToOsm={() => handleSelectMapEngine('osm')}
+              />
+            ) : (
+              <PoskoMap
+                fullBleed
+                poskos={filteredMobilePoskos}
+                attendances={attendances}
+                assignments={assignments}
+                activeOperation={activeOperation}
+                shiftConfig={shiftConfig}
+                poskoChats={poskoChats}
+                isAuthenticated
+                currentUserUid={userUid}
+                userBadge={userBadge}
+                isAdmin={effectiveIsAdmin}
+                effectiveDutyCategory={effectiveDutyCategory}
+                onSendPoskoChat={onSendPoskoChat}
+                onDeletePoskoChat={onDeletePoskoChat}
+                onBackupChatToDrive={onBackupChatToDrive}
+                backingUpChatId={backingUpChatId}
+                focusTarget={mapFocus}
+                trafficRefreshTrigger={trafficRefreshTrigger}
+                onBantenTrafficUpdate={onBantenTrafficUpdate}
+                onTomTomIncidentsUpdate={onTomTomIncidentsUpdate}
+                trafficLayerEnabled={mobileTrafficEnabled}
+                onTrafficLayerChange={setMobileTrafficEnabled}
+                railwaySnapshot={railwaySnapshot}
+                railwayLayerEnabled={mobileRailwayEnabled}
+                freightLayerEnabled={mobileFreightEnabled}
+                onOpenQuickFreightReport={canReportFreight ? openQuickFreightReport : undefined}
+                asdpSnapshot={asdpSnapshot}
+                asdpLayerEnabled={mobileAsdpEnabled}
+                alkiLayerEnabled={mobileAlkiEnabled}
+                vesselFilter={vesselFilter}
+                onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
+                weatherSnapshot={weatherSnapshot}
+                weatherLayerEnabled={mobileWeatherEnabled}
+                onOpenWeatherModal={() => setWeatherModalOpen(true)}
+                flightSnapshot={flightSnapshot}
+                flightLayerEnabled={mobileFlightEnabled}
+                onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+                tsunamiSnapshot={tsunamiSnapshot}
+                tsunamiLayerEnabled={mobileTsunamiEnabled}
+                onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+                fireSnapshot={fireSnapshot}
+                fireLayerEnabled={mobileFireEnabled}
+                onOpenFireModal={() => setFireModalOpen(true)}
+                onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
+                adminDragMode={Boolean(effectiveIsAdmin && adminDragMode)}
+                onMovePoskoCoords={effectiveIsAdmin ? onMovePoskoCoords : undefined}
+                onMoveRailwayPointCoords={effectiveIsAdmin ? onMoveRailwayPointCoords : undefined}
+                onResetRailwayPointCoords={effectiveIsAdmin ? onResetRailwayPointCoords : undefined}
+              />
+            )}
+          </div>
+
+          {/* Bilah Kontrol Peta Bawah (7 Kategori Scroll Horizontal + Legenda Status) */}
+          <div className="shrink-0 bg-white dark:bg-[#16161B] border-t border-stone-200 dark:border-slate-800 px-2.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5">
+            <MapControlToolbar
+              variant="sheet"
+              mapEngine={mapEngine}
+              onSelectMapEngine={handleSelectMapEngine}
+              showPosGroup={showPosGroup}
+              onTogglePosGroup={() => setShowPosGroup((v) => !v)}
+              posPamCount={mobilePosPamCount}
+              showHubGroup={showHubGroup}
+              onToggleHubGroup={() => setShowHubGroup((v) => !v)}
+              dataHubCount={mobileDataHubCount}
               isAdmin={effectiveIsAdmin}
-              onSendPoskoChat={onSendPoskoChat}
-              onDeletePoskoChat={onDeletePoskoChat}
-              onBackupChatToDrive={onBackupChatToDrive}
-              backingUpChatId={backingUpChatId}
-              focusTarget={mapFocus}
-              trafficRefreshTrigger={trafficRefreshTrigger}
-              onBantenTrafficUpdate={onBantenTrafficUpdate}
-              onTomTomIncidentsUpdate={onTomTomIncidentsUpdate}
+              adminDragMode={adminDragMode}
+              onToggleAdminDragMode={() => setAdminDragMode((v) => !v)}
+              asdpLayerEnabled={mobileAsdpEnabled}
+              onToggleAsdpLayer={() => setMobileAsdpEnabled((v) => !v)}
+              vesselCount={getFilteredSeaVesselCount(asdpSnapshot, vesselFilter)}
+              vesselFilter={vesselFilter}
+              onChangeVesselFilter={setVesselFilter}
+              alkiLayerEnabled={mobileAlkiEnabled}
+              onToggleAlkiLayer={() => setMobileAlkiEnabled((v) => !v)}
+              flightLayerEnabled={mobileFlightEnabled}
+              onToggleFlightLayer={() => setMobileFlightEnabled((v) => !v)}
+              flightCount={flightSnapshot?.activeFlights.length ?? 0}
+              flightLoadHigh={flightSnapshot?.cgkSummary.terminalLoadLevel === 'TINGGI'}
+              railwayLayerEnabled={mobileRailwayEnabled}
+              onToggleRailwayLayer={() => setMobileRailwayEnabled((v) => !v)}
+              trainCount={railwaySnapshot.activeTrains.length}
+              hasRailwayAlert={railwaySnapshot.activeAlerts.length > 0}
+              freightLayerEnabled={mobileFreightEnabled}
+              onToggleFreightLayer={() => setMobileFreightEnabled((v) => !v)}
+              freightSimEnabled={freightSimEnabled}
+              onToggleFreightSim={() => setFreightSimEnabled((v) => !v)}
+              freightCount={mobileFreightTrainCount}
+              canReportFreight={canReportFreight}
+              onOpenQuickFreightReport={() => openQuickFreightReport(null)}
+              weatherLayerEnabled={mobileWeatherEnabled}
+              onToggleWeatherLayer={() => setMobileWeatherEnabled((v) => !v)}
+              weatherCount={getWeatherPointCount(weatherSnapshot)}
+              hasWeatherAlert={(weatherSnapshot?.alerts.length ?? 0) > 0}
+              onOpenWeatherModal={() => setWeatherModalOpen(true)}
+              tsunamiLayerEnabled={mobileTsunamiEnabled}
+              onToggleTsunamiLayer={() => setMobileTsunamiEnabled((v) => !v)}
+              hasTsunamiAlert={mobileHasTsunamiAlert}
+              tsunamiWarningLevel={tsunamiSnapshot?.warningLevel || 'AMAN'}
+              onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+              fireLayerEnabled={mobileFireEnabled}
+              onToggleFireLayer={() => setMobileFireEnabled((v) => !v)}
+              fireIncidentCount={mobileFireIncidentCount}
+              onOpenFireModal={() => setFireModalOpen(true)}
+              canReportFire={canReportFire}
+              onOpenQuickFireReport={() => openQuickFireReport(null)}
+              railwaySyncLive={syncStatus.sourceMode === 'live_api'}
+              onOpenRailwaySchedule={() => setScheduleModalOpen(true)}
+              asdpAisLive={asdpSnapshot?.aisMode === 'LIVE_AIS'}
+              onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
+              onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+            />
+
+            <MapBottomLegendBar
+              variant="sheet"
+              railwayLayerEnabled={mobileRailwayEnabled}
+              trainCount={railwaySnapshot.activeTrains.length}
+              freightLayerEnabled={mobileFreightEnabled}
+              freightCount={mobileFreightTrainCount}
+              asdpLayerEnabled={mobileAsdpEnabled}
+              vesselCount={getFilteredSeaVesselCount(asdpSnapshot, vesselFilter)}
+              asdpAisLive={asdpSnapshot?.aisMode === 'LIVE_AIS'}
+              alkiLayerEnabled={mobileAlkiEnabled}
+              flightLayerEnabled={mobileFlightEnabled}
+              flightCount={flightSnapshot?.activeFlights.length ?? 0}
+              mapEngine={mapEngine}
+              trafficLayerEnabled={mobileTrafficEnabled}
+              onToggleTrafficLayer={() => setMobileTrafficEnabled((v) => !v)}
+              tomTomKeyPresent={Boolean(getTomTomApiKey())}
+              tomTomLocked={Boolean(getTomTomLockReason())}
+              trafficLoading={bantenTraffic.loading}
+              trafficLastCheckedAt={bantenTraffic.lastCheckedAt}
+              onRefreshTraffic={onRefreshTraffic}
             />
           </div>
         </div>
       )}
 
       {/* Fullscreen Mobile WhatsApp-Style Posko Chat Page */}
-      {!isExternalOfficer && (
-        <PoskoChatBoxWidget
-          fullScreen
-          isOpen={chatSheetOpen}
-          onToggleOpen={() => setChatSheetOpen((v) => !v)}
-          poskos={poskos}
-          assignments={assignments}
-          messages={poskoChats}
-          isAuthenticated
-          currentUserUid={userUid}
-          userBadge={userBadge}
-          userDisplayName={displayName}
-          isAdmin={effectiveIsAdmin}
-          driveConnected={driveConnected}
-          onConnectDrive={onConnectDrive}
-          onSendMessage={onSendPoskoChat}
-          onDeleteMessage={onDeletePoskoChat}
-          onBackupChatToDrive={onBackupChatToDrive}
-          backingUpChatId={backingUpChatId}
-          onFocusPosko={(p) => {
-            setChatSheetOpen(false);
-            setMapFocus({lat: p.lat, lng: p.lng, zoom: 14, label: p.name});
-            setMapSheetOpen(true);
-          }}
-        />
-      )}
+      <PoskoChatBoxWidget
+        fullScreen
+        isOpen={chatSheetOpen}
+        onToggleOpen={() => setChatSheetOpen((v) => !v)}
+        poskos={poskos}
+        assignments={assignments}
+        messages={poskoChats}
+        sessionContacts={sessionContacts}
+        activeOperationId={activeOperation?.id}
+        isAuthenticated
+        currentUserUid={userUid}
+        userBadge={userBadge}
+        userDisplayName={displayName}
+        isAdmin={effectiveIsAdmin}
+        effectiveDutyCategory={effectiveDutyCategory}
+        activeRoles={activeRoles}
+        driveConnected={driveConnected}
+        onConnectDrive={onConnectDrive}
+        onSendMessage={onSendPoskoChat}
+        onDeleteMessage={onDeletePoskoChat}
+        onBackupChatToDrive={onBackupChatToDrive}
+        backingUpChatId={backingUpChatId}
+        onFocusPosko={
+          isExternalOfficer
+            ? undefined
+            : (p) => {
+                setChatSheetOpen(false);
+                setMapFocus({
+                  lat: p.lat,
+                  lng: p.lng,
+                  zoom: 14,
+                  label: p.name,
+                  targetKind: 'posko',
+                  targetId: p.id,
+                  focusNonce: Date.now(),
+                });
+                setMapSheetOpen(true);
+              }
+        }
+        onFocusCoords={
+          isExternalOfficer
+            ? undefined
+            : (lat, lng, label) => {
+                setChatSheetOpen(false);
+                setMapFocus({lat, lng, zoom: 16, label, focusNonce: Date.now()});
+                setMapSheetOpen(true);
+              }
+        }
+        onOpenQuickFireReport={
+          canReportFire
+            ? (prefill) => {
+                setChatSheetOpen(false);
+                openQuickFireReport(prefill);
+              }
+            : undefined
+        }
+        onOpenQuickFreightReport={
+          canReportFreight
+            ? (prefill) => {
+                setChatSheetOpen(false);
+                openQuickFreightReport({posko: prefill});
+              }
+            : undefined
+        }
+      />
 
-      {/* Admin User Management Sheet */}
-      {userMgmtOpen && isBootstrappedAdmin && (
+      {/* Admin User & Employee Directory Management Sheet */}
+      {userMgmtOpen && effectiveIsAdmin && (
         <div className="fixed inset-0 z-50 bg-slate-900/55 dark:bg-black/75 flex flex-col justify-end">
           <div className="bg-white dark:bg-[#1E1E24] rounded-t-3xl h-[88dvh] flex flex-col overflow-hidden">
             <div className="px-4 py-3.5 border-b border-stone-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-              <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100">Penetapan Jenis Petugas</div>
+              <div className="text-sm font-bold text-[#1C1917] dark:text-slate-100">
+                Pegawai Dishub &amp; Penetapan Tugas
+              </div>
               <button
                 type="button"
                 onClick={() => setUserMgmtOpen(false)}
@@ -3085,8 +4770,15 @@ export function MobileApkShell({
               <UserManagementPanel
                 users={allUsers}
                 privateInfoByUid={userPrivateInfoByUid}
+                poskos={poskos}
                 currentUserUid={userUid}
                 isLoading={dataLoading}
+                canManageUsers={isBootstrappedAdmin}
+                customEmployees={customEmployees}
+                employeeMasters={employeeMasters}
+                onAddCustomEmployee={onAddCustomEmployee}
+                onDeleteCustomEmployee={onDeleteCustomEmployee}
+                onUpdateMasterEmployee={onUpdateMasterEmployee}
                 onUpdateUserRole={onUpdateUserRole}
                 onToggleDisable={onToggleUserDisabled}
                 onResetUser={onResetUser}
@@ -3109,6 +4801,319 @@ export function MobileApkShell({
           poskos={poskos}
         />
       )}
+
+      {/* Fullscreen Mobile Struktur Organisasi Sheet */}
+      {orgSheetOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 dark:bg-black/75 flex flex-col justify-end">
+          <div className="bg-white dark:bg-[#1E1E24] rounded-t-3xl h-[90dvh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-stone-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Network className="w-4 h-4 text-[#C23B26] shrink-0" />
+                <span className="text-sm font-bold text-[#1C1917] dark:text-slate-100 truncate">
+                  Struktur Organisasi Dishub Banten
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrgSheetOpen(false)}
+                aria-label="Tutup struktur organisasi"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-stone-600 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 pb-safe">
+              <OrgStructurePanel
+                officials={orgOfficials}
+                employeeMasters={employeeMasters}
+                isAdmin={effectiveIsAdmin}
+                onSaveOfficial={onSaveOrgOfficial}
+                onDeleteOfficial={onDeleteOrgOfficial}
+                onSeedDefaults={onSeedOrgOfficials}
+                onOpenSuratTugas={
+                  effectiveIsAdmin && onOpenSuratTugas
+                    ? () => {
+                        setOrgSheetOpen(false);
+                        onOpenSuratTugas();
+                      }
+                    : undefined
+                }
+                compact
+              />
+            </div>
+          </div>
+        </div>
+      )}
+      {!isExternalOfficer && (
+        <>
+          <OfficialRailwayScheduleModal
+            open={scheduleModalOpen}
+            onClose={() => setScheduleModalOpen(false)}
+            snapshot={railwaySnapshot}
+            syncStatus={syncStatus}
+            onRefreshSync={() => refreshOfficialSchedules(true)}
+            freightSimEnabled={freightSimEnabled}
+            onToggleFreightSim={(next) => {
+              setFreightSimEnabled(next);
+              if (next) {
+                setMobileRailwayEnabled(true);
+                setMobileFreightEnabled(true);
+              }
+            }}
+            freightSimScenario={freightSimScenario}
+            onChangeFreightScenario={setFreightSimScenario}
+            onOpenQuickFreightReport={
+              canReportFreight ? () => openQuickFreightReport(null) : undefined
+            }
+            onFocusTrain={(tr) => {
+              setMobileRailwayEnabled(true);
+              if (tr.isFreight) setMobileFreightEnabled(true);
+              setMapFocus({
+                lat: tr.lat,
+                lng: tr.lng,
+                zoom: 14,
+                label: `${tr.trainNumber} · ${tr.routeLabel}`,
+                targetKind: 'train',
+                targetId: tr.tripId,
+                focusNonce: Date.now(),
+              });
+              setMapSheetOpen(true);
+            }}
+          />
+          <AsdpScheduleModal
+            open={asdpScheduleModalOpen}
+            onClose={() => setAsdpScheduleModalOpen(false)}
+            snapshot={asdpSnapshot}
+            scheduleOverrides={asdpScheduleOverrides}
+            isAdmin={effectiveIsAdmin}
+            vesselFilter={vesselFilter}
+            onVesselFilterChange={setVesselFilter}
+            onSaveOverride={onSaveAsdpScheduleOverride}
+            onResetOverride={onResetAsdpScheduleOverride}
+            onFocusVessel={(vessel) => {
+              setMapFocus({
+                lat: vessel.lat,
+                lng: vessel.lng,
+                zoom: 13,
+                label: `${vessel.vesselName} · ${vessel.directionLabel}`,
+              });
+              setMapSheetOpen(true);
+            }}
+            onFocusBantenVessel={(vessel) => {
+              setMapFocus({
+                lat: vessel.lat,
+                lng: vessel.lng,
+                zoom: 12,
+                label: `${vessel.vesselName} · ${vessel.corridorName}`,
+              });
+              setMapSheetOpen(true);
+            }}
+            onFocusPort={(port) => {
+              setMobileAsdpEnabled(true);
+              setMapFocus({
+                lat: port.lat,
+                lng: port.lng,
+                zoom: 13,
+                label: `${port.name} (${port.categoryLabel})`,
+              });
+              setMapSheetOpen(true);
+            }}
+          />
+          <BantenWeatherModal
+            open={weatherModalOpen}
+            onClose={() => setWeatherModalOpen(false)}
+            snapshot={weatherSnapshot}
+            loading={weatherLoading}
+            onRefresh={() => void refreshWeather(true)}
+            onFocusLocation={(lat, lng, label) => {
+              setMapFocus({lat, lng, zoom: 12, label});
+              setMapSheetOpen(true);
+            }}
+          />
+          <FlightScheduleModal
+            open={flightScheduleModalOpen}
+            onClose={() => setFlightScheduleModalOpen(false)}
+            snapshot={flightSnapshot}
+            loading={flightSyncLoading}
+            onRefresh={() => void refreshFlights(true)}
+            onFocusFlight={(flight) => {
+              setMapFocus({
+                lat: flight.lat,
+                lng: flight.lng,
+                zoom: 12,
+                label: `${flight.flightNumber} · ${flight.airline}`,
+              });
+              setMapSheetOpen(true);
+            }}
+            onFocusAirport={(airportId) => {
+              const ap = BANTEN_AIRPORT_TERMINALS.find((a) => a.airportId === airportId);
+              setMapFocus({
+                lat: ap?.lat ?? CGK_RUNWAY_CENTER.lat,
+                lng: ap?.lng ?? CGK_RUNWAY_CENTER.lng,
+                zoom: 13,
+                label: ap?.name ?? 'Bandara Soekarno-Hatta (CGK)',
+              });
+              setMapSheetOpen(true);
+            }}
+          />
+          <TsunamiEarlyWarningModal
+            open={tsunamiModalOpen}
+            onClose={() => setTsunamiModalOpen(false)}
+            snapshot={tsunamiSnapshot}
+            loading={tsunamiLoading}
+            simulationActive={tsunamiSimulationActive}
+            onToggleSimulation={(next) => {
+              setTsunamiSimulationActive(next);
+              if (next) setMobileTsunamiEnabled(true);
+            }}
+            onRefresh={() => void refreshTsunami(true)}
+            onFocusMap={(target) => {
+              setMobileTsunamiEnabled(true);
+              setMapFocus(target);
+              setMapSheetOpen(true);
+            }}
+          />
+          <FireHotspotModal
+            open={fireModalOpen}
+            onClose={() => setFireModalOpen(false)}
+            snapshot={fireSnapshot}
+            officerReports={mobileOfficerFireReports}
+            loading={fireLoading}
+            simulationActive={fireSimulationActive}
+            onToggleSimulation={(next) => {
+              setFireSimulationActive(next);
+              if (next) setMobileFireEnabled(true);
+            }}
+            onRefresh={() => void refreshFire(true)}
+            onFocusMap={(target) => {
+              setMobileFireEnabled(true);
+              setMapFocus(target);
+              setMapSheetOpen(true);
+            }}
+            canReportFire={canReportFire}
+            onOpenQuickReport={() => openQuickFireReport(null)}
+          />
+          {canReportFire && onSendPoskoChat && (
+            <FireReportQuickModal
+              open={quickFireModalOpen}
+              onClose={() => setQuickFireModalOpen(false)}
+              poskos={poskos}
+              assignments={assignments}
+              userBadge={userBadge}
+              isAdmin={effectiveIsAdmin}
+              initialPosko={quickFirePrefillPosko}
+              onSendMessage={onSendPoskoChat}
+              onSubmitted={(lat, lng, label) => {
+                setMobileFireEnabled(true);
+                setMapFocus({
+                  lat,
+                  lng,
+                  zoom: 15,
+                  label,
+                  focusNonce: Date.now(),
+                });
+                setMapSheetOpen(true);
+              }}
+            />
+          )}
+          {canReportFreight && onSendPoskoChat && (
+            <FreightReportQuickModal
+              open={quickFreightModalOpen}
+              onClose={() => setQuickFreightModalOpen(false)}
+              poskos={poskos}
+              assignments={assignments}
+              userBadge={userBadge}
+              isAdmin={effectiveIsAdmin}
+              prefill={quickFreightPrefill}
+              onSendMessage={onSendPoskoChat}
+              onSubmitted={(lat, lng, label, pjlId) => {
+                setMobileRailwayEnabled(true);
+                setMobileFreightEnabled(true);
+                setMapFocus({
+                  lat,
+                  lng,
+                  zoom: 15,
+                  label,
+                  targetKind: pjlId ? 'pjl' : 'freight_report',
+                  targetId: pjlId ?? undefined,
+                  focusNonce: Date.now(),
+                });
+                setMapSheetOpen(true);
+              }}
+            />
+          )}
+        </>
+      )}
+
+      <InputGuidelinesModal
+        isOpen={inputGuideOpen}
+        onClose={() => setInputGuideOpen(false)}
+        activeOperationName={activeOperation?.name}
+      />
     </div>
   );
 }
+
+function MobileNataruWithRekapSwitcher({
+  poskos,
+  passengerLogs,
+  operations,
+  selectedOperationId,
+  onRefreshPassengerLogs,
+  onFocusMapPosko,
+}: {
+  poskos: Posko[];
+  passengerLogs: PassengerLog[];
+  operations: Operation[];
+  selectedOperationId: string;
+  onRefreshPassengerLogs?: () => Promise<void>;
+  onFocusMapPosko?: (lat: number, lng: number, label: string) => void;
+}) {
+  const [subView, setSubView] = useState<'rekap_pos' | 'comparison'>('rekap_pos');
+
+  return (
+    <div className="space-y-3">
+      <div className="inline-flex w-full rounded-2xl bg-stone-100 dark:bg-[#1E1E24] p-1 border border-[#EADFD7] dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setSubView('rekap_pos')}
+          className={`flex-1 py-2 px-3 text-xs font-bold rounded-xl transition-colors cursor-pointer ${
+            subView === 'rekap_pos'
+              ? 'bg-white dark:bg-[#2A2A34] text-[#C23B26] dark:text-[#FF785E] shadow-2xs'
+              : 'text-stone-600 dark:text-slate-400'
+          }`}
+        >
+          Rekap Harian per Pos
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubView('comparison')}
+          className={`flex-1 py-2 px-3 text-xs font-bold rounded-xl transition-colors cursor-pointer ${
+            subView === 'comparison'
+              ? 'bg-white dark:bg-[#2A2A34] text-[#C23B26] dark:text-[#FF785E] shadow-2xs'
+              : 'text-stone-600 dark:text-slate-400'
+          }`}
+        >
+          Perbandingan Simpul
+        </button>
+      </div>
+
+      {subView === 'rekap_pos' ? (
+        <RekapHarianPosPage
+          passengerLogs={passengerLogs}
+          onRefreshLogs={onRefreshPassengerLogs}
+        />
+      ) : (
+        <NataruComparisonTab
+          compact
+          poskos={poskos}
+          passengerLogs={passengerLogs}
+          operations={operations}
+          selectedOperationId={selectedOperationId}
+          onFocusMapPosko={onFocusMapPosko}
+        />
+      )}
+    </div>
+  );
+}
+

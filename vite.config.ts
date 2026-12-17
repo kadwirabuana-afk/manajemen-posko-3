@@ -22,6 +22,14 @@ export default defineConfig(({mode}) => {
   if (resolvedTomTomKey && !process.env.VITE_TOMTOM_API_KEY) {
     process.env.VITE_TOMTOM_API_KEY = resolvedTomTomKey;
   }
+  const resolvedOpenWatersKey =
+    process.env.VITE_OPENWATERS_API_KEY ||
+    process.env.OPENWATERS_API_KEY ||
+    env.VITE_OPENWATERS_API_KEY ||
+    env.OPENWATERS_API_KEY;
+  if (resolvedOpenWatersKey && !process.env.VITE_OPENWATERS_API_KEY) {
+    process.env.VITE_OPENWATERS_API_KEY = resolvedOpenWatersKey;
+  }
 
   return {
     plugins: [
@@ -29,7 +37,13 @@ export default defineConfig(({mode}) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg', 'assets/dishub-banten-logo.png'],
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'assets/dishub-banten-logo.png',
+          'sw-background.js',
+        ],
         manifest: {
           id: '/',
           name: 'PoskoLalin Dishub Provinsi Banten',
@@ -63,7 +77,7 @@ export default defineConfig(({mode}) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3}'],
           globIgnores: [
             '**/assets/aistudio/image_*',
             '**/assets/aistudio/*.html',
@@ -72,8 +86,9 @@ export default defineConfig(({mode}) => {
             '**/assets/aistudio/*.properties',
             '**/assets/aistudio/WhatsApp_*',
           ],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/__/, /^\/api/],
+          importScripts: ['/sw-background.js'],
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
@@ -106,10 +121,70 @@ export default defineConfig(({mode}) => {
                 },
               },
             },
+            {
+              urlPattern: /\/audio\/.*\.mp3/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'poskolalin-audio-cache-v3',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/banten-weather/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'poskolalin-weather-api',
+                networkTimeoutSeconds: 5,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/banten-flights/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'poskolalin-flights-api',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 10,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/banten-ais/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'poskolalin-ais-api',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 5,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
+          type: 'classic',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -148,7 +223,7 @@ export default defineConfig(({mode}) => {
     },
     preview: {
       host: '0.0.0.0',
-      port: 3000,
+      port: Number(process.env.PORT) || 3000,
       allowedHosts: true as const,
     },
   };

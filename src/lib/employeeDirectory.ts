@@ -1,7 +1,23 @@
+import type {CustomDishubEmployee, OrgOfficial, OrgUnitCode} from '../types/posko';
+
 export interface DishubEmployeeRecord {
   no: number;
+  employeeId?: string;
+  sourceBaseId?: string;
   name: string;
   nip: string;
+  rankOrGroup?: string;
+  agency?: string;
+  isCustom?: boolean;
+  customId?: string;
+  jabatan?: string;
+  unit?: string;
+  unitCode?: OrgUnitCode;
+  officialId?: string;
+}
+
+export function getDeterministicBaseEmployeeId(no: number): string {
+  return `base_emp_${String(no).padStart(3, '0')}`;
 }
 
 export const DISHUB_BANTEN_EMPLOYEES: DishubEmployeeRecord[] = [
@@ -353,27 +369,165 @@ export const DISHUB_BANTEN_EMPLOYEES: DishubEmployeeRecord[] = [
   {no: 346, name: 'ZUHA AMALIA HAYATI, S.E', nip: '19930907 202521 2 047'},
 ].sort((a, b) => a.no - b.no);
 
+export function mergeDishubEmployees(
+  extraEmployees: CustomDishubEmployee[] = [],
+  orgOfficials: OrgOfficial[] = []
+): DishubEmployeeRecord[] {
+  const overrideByBaseId = new Map<string, CustomDishubEmployee>();
+  const customAdditions: DishubEmployeeRecord[] = [];
+
+  extraEmployees.forEach((emp) => {
+    const baseId = (emp.sourceBaseId || '').trim();
+    if (baseId) {
+      overrideByBaseId.set(baseId, emp);
+      return;
+    }
+    if (emp.isActive !== false && emp.name.trim().length >= 2) {
+      customAdditions.push({
+        no: DISHUB_BANTEN_EMPLOYEES.length + customAdditions.length + 1,
+        employeeId: emp.id,
+        name: emp.name.trim(),
+        nip: emp.nip.trim(),
+        rankOrGroup: emp.rankOrGroup?.trim() || undefined,
+        jabatan: emp.positionTitle?.trim() || undefined,
+        unit: emp.unit?.trim() || undefined,
+        unitCode: emp.unitCode || undefined,
+        agency: emp.agency?.trim() || 'Dinas Perhubungan Provinsi Banten',
+        officialId: emp.officialId?.trim() || undefined,
+        isCustom: true,
+        customId: emp.id,
+      });
+    }
+  });
+
+  const resolvedStaticBase: DishubEmployeeRecord[] = [];
+  for (const baseEmp of DISHUB_BANTEN_EMPLOYEES) {
+    const deterministicId = getDeterministicBaseEmployeeId(baseEmp.no);
+    const override = overrideByBaseId.get(deterministicId) || overrideByBaseId.get(baseEmp.employeeId || '');
+    if (override) {
+      if (override.isActive === false) {
+        continue;
+      }
+      resolvedStaticBase.push({
+        no: baseEmp.no,
+        employeeId: override.id,
+        sourceBaseId: deterministicId,
+        name: override.name.trim() || baseEmp.name,
+        nip: override.nip.trim(),
+        rankOrGroup: override.rankOrGroup?.trim() || undefined,
+        jabatan: override.positionTitle?.trim() || undefined,
+        unit: override.unit?.trim() || undefined,
+        unitCode: override.unitCode || undefined,
+        agency: override.agency?.trim() || 'Dinas Perhubungan Provinsi Banten',
+        officialId: override.officialId?.trim() || undefined,
+        isCustom: true,
+        customId: override.id,
+      });
+    } else {
+      resolvedStaticBase.push({
+        ...baseEmp,
+        employeeId: deterministicId,
+        sourceBaseId: deterministicId,
+        agency: 'Dinas Perhubungan Provinsi Banten',
+      });
+    }
+  }
+
+  const structuralById = new Map<string, OrgOfficial>();
+  const structuralByEmployeeId = new Map<string, OrgOfficial>();
+  const structuralByNip = new Map<string, OrgOfficial>();
+  const structuralByBase = new Map<string, OrgOfficial>();
+  const remainingStructural = new Map<string, OrgOfficial>();
+
+  orgOfficials.forEach((off) => {
+    if (off.isActive !== false && off.name.trim().length >= 2) {
+      remainingStructural.set(off.id, off);
+      structuralById.set(off.id, off);
+      if (off.employeeId?.trim()) {
+        structuralByEmployeeId.set(off.employeeId.trim(), off);
+      }
+      const normNip = normalizeOfficialIdDigits(off.nip || '');
+      if (isFullOfficialIdLength(normNip)) {
+        structuralByNip.set(normNip, off);
+      }
+      structuralByBase.set(normalizePersonNameBase(off.name), off);
+    }
+  });
+
+  const mergedBase = [...customAdditions, ...resolvedStaticBase].map((emp) => {
+    const empNip = normalizeOfficialIdDigits(emp.nip || '');
+    const matchedStruct =
+      (emp.officialId ? structuralById.get(emp.officialId) : undefined) ||
+      (emp.employeeId ? structuralByEmployeeId.get(emp.employeeId) : undefined) ||
+      (emp.sourceBaseId ? structuralByEmployeeId.get(emp.sourceBaseId) : undefined) ||
+      (isFullOfficialIdLength(empNip) ? structuralByNip.get(empNip) : undefined) ||
+      structuralByBase.get(normalizePersonNameBase(emp.name));
+
+    if (!matchedStruct) return emp;
+    remainingStructural.delete(matchedStruct.id);
+    return {
+      ...emp,
+      nip: matchedStruct.nip?.trim() || emp.nip,
+      jabatan: matchedStruct.jabatan || emp.jabatan,
+      unit: matchedStruct.unit || emp.unit,
+      unitCode: matchedStruct.unitCode || emp.unitCode,
+      officialId: matchedStruct.id,
+    };
+  });
+
+  let extraNo = DISHUB_BANTEN_EMPLOYEES.length + customAdditions.length + 1;
+  const structuralAdditions: DishubEmployeeRecord[] = [];
+  remainingStructural.forEach((off) => {
+    structuralAdditions.push({
+      no: extraNo++,
+      employeeId: off.employeeId?.trim() || off.id,
+      name: off.name.trim(),
+      nip: (off.nip || '').trim(),
+      jabatan: off.jabatan,
+      unit: off.unit,
+      unitCode: off.unitCode,
+      officialId: off.id,
+      agency: 'Dinas Perhubungan Provinsi Banten',
+    });
+  });
+
+  return [...structuralAdditions, ...mergedBase];
+}
+
 export function searchDishubEmployees(
   query: string,
-  limit = 12
+  limit = 12,
+  extraEmployees: CustomDishubEmployee[] = [],
+  orgOfficials: OrgOfficial[] = []
 ): DishubEmployeeRecord[] {
+  const allEmployees = mergeDishubEmployees(extraEmployees, orgOfficials);
   const q = query.trim().toLowerCase();
-  const compactQ = q.replace(/\s+/g, '');
+  const compactQ = normalizeOfficialIdDigits(q) || q.replace(/\s+/g, '');
   if (!q) {
-    return DISHUB_BANTEN_EMPLOYEES.slice(0, limit);
+    return allEmployees.slice(0, limit);
   }
   const startsWithMatches: DishubEmployeeRecord[] = [];
   const containsMatches: DishubEmployeeRecord[] = [];
 
-  for (const emp of DISHUB_BANTEN_EMPLOYEES) {
+  for (const emp of allEmployees) {
     const nameLower = emp.name.toLowerCase();
-    const nipCompact = emp.nip.replace(/\s+/g, '').toLowerCase();
-    if (nameLower.startsWith(q) || (compactQ && nipCompact.startsWith(compactQ))) {
+    const baseLower = normalizePersonNameBase(emp.name);
+    const nipCompact = normalizeOfficialIdDigits(emp.nip);
+    const jabatanLower = (emp.jabatan || '').toLowerCase();
+    const unitLower = (emp.unit || '').toLowerCase();
+    if (
+      nameLower.startsWith(q) ||
+      baseLower.startsWith(q) ||
+      (compactQ && nipCompact.startsWith(compactQ))
+    ) {
       startsWithMatches.push(emp);
     } else if (
       nameLower.includes(q) ||
+      baseLower.includes(q) ||
       emp.nip.toLowerCase().includes(q) ||
-      (compactQ && nipCompact.includes(compactQ))
+      (compactQ && nipCompact.includes(compactQ)) ||
+      jabatanLower.includes(q) ||
+      unitLower.includes(q)
     ) {
       containsMatches.push(emp);
     }
@@ -385,11 +539,92 @@ export function searchDishubEmployees(
   return [...startsWithMatches, ...containsMatches].slice(0, limit);
 }
 
-export function normalizeNipString(nip: string): string {
-  return nip.replace(/[\s.-]+/g, '').trim();
+export type EmploymentIdKind = 'PNS' | 'PPPK' | 'NON_ASN';
+
+export interface OfficialIdInspection {
+  /** Canonical primary key containing digits only (unified across NIP & NI PPPK). */
+  normalizedId: string;
+  /** Number of extracted digits. */
+  digitLength: number;
+  /** Separate reporting/display classification without splitting the primary key. */
+  idKind: EmploymentIdKind;
+  /** True when ID is exactly 18 digits. */
+  isValid18: boolean;
+  /** True when non-empty digits exist but length is < 18 (truncated) or > 18. */
+  needsValidation: boolean;
+  /** Human-readable note when needsValidation is true. */
+  validationNote?: string;
 }
 
-function normalizePersonNameFull(name: string): string {
+/**
+ * Canonical ID normalization helper for NIP (18 digits) and NI PPPK (18 digits).
+ * Strips labels ("NIP.", "NI PPPK.", "NI P3K", "NRP"), spaces, dots, hyphens, and quotes,
+ * returning digits only as a single unified primary key.
+ */
+export function normalizeOfficialIdDigits(raw?: string | null): string {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const withoutLabels = text
+    .replace(/\b(?:NI\.?\s*P(?:PPK|3K)|NIPPPK|NIP|NRP)\b\s*[.:/-]?\s*/gi, ' ')
+    .replace(/['"`’‘“”]/g, '');
+  return withoutLabels.replace(/\D/g, '');
+}
+
+export function isFullOfficialIdLength(normalizedDigits: string): boolean {
+  return normalizedDigits.length >= 18;
+}
+
+/**
+ * Inspects a raw NIP / NI PPPK string, producing both the unified digit-only primary key
+ * and separate PNS/PPPK + 18-digit validation metadata.
+ */
+export function inspectOfficialEmployeeId(
+  raw?: string | null,
+  explicitHint?: 'PNS' | 'PPPK'
+): OfficialIdInspection {
+  const source = String(raw || '').trim();
+  const normalizedId = normalizeOfficialIdDigits(source);
+  const digitLength = normalizedId.length;
+
+  const hasPppkLabel = /\b(?:ni\.?\s*p(?:ppk|3k)|nipppk|pppk)\b/i.test(source);
+  const hasNipLabel = /\bnip\b/i.test(source) && !hasPppkLabel;
+  const looksLikePppkNumber = /^\d{8}(?:20[1-9]\d)21\d{0,5}$/.test(normalizedId);
+
+  let idKind: EmploymentIdKind = 'NON_ASN';
+  if (digitLength > 0) {
+    if (explicitHint === 'PPPK' || hasPppkLabel || looksLikePppkNumber) {
+      idKind = 'PPPK';
+    } else if (explicitHint === 'PNS' || hasNipLabel || digitLength >= 18) {
+      idKind = 'PNS';
+    } else if (digitLength >= 8) {
+      idKind = 'PNS';
+    }
+  }
+
+  const isValid18 = digitLength === 18;
+  const needsValidation = digitLength > 0 && digitLength !== 18;
+  let validationNote: string | undefined;
+  if (digitLength > 0 && digitLength < 18) {
+    validationNote = `Perlu validasi: nomor ID hanya ${digitLength} digit (< 18 digit / terpotong)`;
+  } else if (digitLength > 18) {
+    validationNote = `Perlu validasi: nomor ID ${digitLength} digit (melebihi 18 digit)`;
+  }
+
+  return {
+    normalizedId,
+    digitLength,
+    idKind,
+    isValid18,
+    needsValidation,
+    validationNote,
+  };
+}
+
+export function normalizeNipString(nip?: string | null): string {
+  return normalizeOfficialIdDigits(nip);
+}
+
+export function normalizePersonNameFull(name: string): string {
   return name
     .toLowerCase()
     .replace(/\s*,\s*/g, ', ')
@@ -397,35 +632,57 @@ function normalizePersonNameFull(name: string): string {
     .trim();
 }
 
-function normalizePersonNameBase(name: string): string {
-  const withoutDegree = name.split(',')[0] || name;
-  return withoutDegree
+export function normalizePersonNameBase(name: string): string {
+  let clean = (name.split(',')[0] || name)
     .toLowerCase()
-    .replace(/\b(h|hj|drs|dr|ir)\.\s*/gi, '')
+    .replace(/['’`]/g, '')
     .replace(/\./g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  let prev = '';
+  while (clean !== prev) {
+    prev = clean;
+    clean = clean.replace(/^(prof|dr|drs|dra|drg|ir|h|hj|kh)\b\s*/i, '').trim();
+  }
+
+  prev = '';
+  while (clean !== prev) {
+    prev = clean;
+    clean = clean
+      .replace(
+        /\s+(se|sh|st|sm|si|spd|spdi|skom|ssos|sap|sak|sip|smn|sstp|amd|mt|mm|msi|me|ma|mh|mpd|mtru|atd|llaj|sy|mak)\b$/i,
+        ''
+      )
+      .trim();
+  }
+
+  return clean;
 }
 
 /**
- * Matches an officer's submitted Name AND non-empty NIP against DISHUB_BANTEN_EMPLOYEES.
- * Records without a registered NIP (nip === '') never auto-match and always require Admin review.
+ * Matches an officer's submitted Name AND complete (18-digit) NIP/NI PPPK against
+ * DISHUB_BANTEN_EMPLOYEES plus any custom employees added by Admin in Firestore.
+ * Truncated (< 18 digits) or unregistered IDs never auto-match and always require Admin review.
  */
 export function matchDishubEmployeeByNameAndNip(
   nameInput: string,
-  nipInput: string
+  nipInput: string,
+  extraEmployees: CustomDishubEmployee[] = [],
+  orgOfficials: OrgOfficial[] = []
 ): DishubEmployeeRecord | null {
-  const normalizedNip = normalizeNipString(nipInput);
+  const normalizedNip = normalizeOfficialIdDigits(nipInput);
   const normalizedNameFull = normalizePersonNameFull(nameInput);
   const normalizedNameBase = normalizePersonNameBase(nameInput);
 
-  if (normalizedNip.length < 8 || normalizedNameBase.length < 2) {
+  if (!isFullOfficialIdLength(normalizedNip) || normalizedNameBase.length < 2) {
     return null;
   }
 
-  for (const emp of DISHUB_BANTEN_EMPLOYEES) {
-    const empNip = normalizeNipString(emp.nip);
-    if (!empNip || empNip.length < 8) continue;
+  const allEmployees = mergeDishubEmployees(extraEmployees, orgOfficials);
+  for (const emp of allEmployees) {
+    const empNip = normalizeOfficialIdDigits(emp.nip);
+    if (!isFullOfficialIdLength(empNip)) continue;
     if (empNip !== normalizedNip) continue;
 
     const empNameFull = normalizePersonNameFull(emp.name);

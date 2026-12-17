@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertCircle,
   BarChart3,
@@ -88,18 +88,40 @@ export function NataruComparisonTab({
   poskos,
   passengerLogs,
   operations,
+  selectedOperationId,
   onFocusMapPosko,
   compact = false,
 }: NataruComparisonTabProps) {
   const {isDark} = useTheme();
 
-  const [filters, setFilters] = useState<NataruComparisonFilters>(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState<NataruComparisonFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    operationId: selectedOperationId || 'ALL',
+  }));
   const [deltaMode, setDeltaMode] = useState<'node' | 'day'>('node');
   const [showAuditNotes, setShowAuditNotes] = useState(false);
   const [showMapMatrix, setShowMapMatrix] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+
+  // Sync active operation when header selector changes
+  useEffect(() => {
+    if (!selectedOperationId) return;
+    setFilters((prev) =>
+      prev.operationId === selectedOperationId
+        ? prev
+        : {...prev, operationId: selectedOperationId}
+    );
+  }, [selectedOperationId]);
+
+  const selectedOperation = useMemo(
+    () =>
+      filters.operationId === 'ALL'
+        ? null
+        : operations.find((op) => op.id === filters.operationId) || null,
+    [operations, filters.operationId]
+  );
 
   // Interactive hover states for 4 charts
   const [hoveredLineIdx, setHoveredLineIdx] = useState<number | null>(null);
@@ -119,8 +141,9 @@ export function NataruComparisonTab({
         poskos,
         passengerLogs,
         filters,
+        activeOperation: selectedOperation,
       }),
-    [poskos, passengerLogs, filters]
+    [poskos, passengerLogs, filters, selectedOperation]
   );
 
   // Node dropdown choices filtered by group + metric + map match
@@ -136,12 +159,15 @@ export function NataruComparisonTab({
   }, [filters.group, filters.metricFamily, poskos]);
 
   const periodLabel = useMemo(() => {
+    if (result.isCustomPeriodAligned && selectedOperation) {
+      return `${selectedOperation.name} (${result.livePeriodSummary}) vs Ref. 2025`;
+    }
     if (filters.period === 'natal') return 'Arus Natal (24–27 Des)';
     if (filters.period === 'tahun_baru') return 'Arus Tahun Baru (28 Des–1 Jan)';
     const dStart = NATARU_DAYS[filters.startDayIndex]?.shortLabel || '24 Des';
     const dEnd = NATARU_DAYS[filters.endDayIndex]?.shortLabel || '01 Jan';
     return `${dStart} – ${dEnd}`;
-  }, [filters.period, filters.startDayIndex, filters.endDayIndex]);
+  }, [filters.period, filters.startDayIndex, filters.endDayIndex, result.isCustomPeriodAligned, result.livePeriodSummary, selectedOperation]);
 
   const metricLabel = useMemo(() => {
     const fam =
@@ -669,7 +695,12 @@ export function NataruComparisonTab({
           </div>
           <button
             type="button"
-            onClick={() => setFilters(DEFAULT_FILTERS)}
+            onClick={() =>
+              setFilters({
+                ...DEFAULT_FILTERS,
+                operationId: selectedOperationId || 'ALL',
+              })
+            }
             className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />

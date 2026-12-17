@@ -28,8 +28,16 @@
         },
         "kesatuan": {
           "type": "string",
-          "maxLength": 50,
+          "maxLength": 80,
           "enum": [
+            "Pimpinan Dinas",
+            "Kelompok Jabatan Fungsional",
+            "Sub Bagian Umum dan Kepegawaian",
+            "Bidang Prasarana dan Perlengkapan Jalan",
+            "Bidang Lalu Lintas Jalan",
+            "Bidang Angkutan dan Pengembangan Transportasi",
+            "Bidang Perhubungan Laut, Udara dan Perkeretaapian",
+            "UPTD Pengelola Prasarana Perhubungan",
             "Bidang Lalu Lintas (LLAJ)",
             "Bidang Angkutan & Terminal",
             "Pengawasan & Pengendalian (Wasdal)",
@@ -43,11 +51,58 @@
           "maxLength": 40,
           "enum": [
             "Menunggu Penetapan",
+            "Pengolah Data",
+            "Petugas Gatur Lalin",
+            "Petugas PJL",
+            "Koordinator Pos",
+            "Petugas Patroli",
+            "Petugas Pengawasan",
+            "Driver Kendaraan",
+            "Petugas BKO",
+            "Admin Posko",
             "Pengatur Lalu Lintas",
             "Pendataan Penumpang",
             "Petugas Luar Dishub",
             "Koordinator Admin"
           ]
+        },
+        "secondaryDutyCategory": {
+          "type": "string",
+          "maxLength": 40,
+          "enum": [
+            "",
+            "Menunggu Penetapan",
+            "Pengolah Data",
+            "Petugas Gatur Lalin",
+            "Petugas PJL",
+            "Koordinator Pos",
+            "Petugas Patroli",
+            "Petugas Pengawasan",
+            "Driver Kendaraan",
+            "Petugas BKO",
+            "Admin Posko"
+          ]
+        },
+        "assignedPoskoIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "bkoStartDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "bkoEndDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "bkoExpiresAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "role": {
           "type": "string",
@@ -165,12 +220,30 @@
           "type": "string",
           "maxLength": 50,
           "enum": [
+            "Angkutan Lebaran (Angleb)",
+            "Gatur Lalin Harian",
+            "Operasi Khusus",
             "Idul Fitri / Mudik",
             "Natal & Tahun Baru",
             "Libur Nasional",
             "Arus Balik",
             "Kegiatan Khusus"
           ]
+        },
+        "skNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "shift1Time": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 50
+        },
+        "shift2Time": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 50
         },
         "startDate": {
           "type": "string",
@@ -181,6 +254,13 @@
           "type": "string",
           "minLength": 10,
           "maxLength": 20
+        },
+        "effectiveDates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 20
+          }
         },
         "status": {
           "type": "string",
@@ -238,7 +318,7 @@
         },
         "name": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 2,
           "maxLength": 100
         },
         "type": {
@@ -248,6 +328,7 @@
             "Pos Pam",
             "Pos Yan",
             "Pos Terpadu",
+            "POS PJL",
             "Pos Pantau",
             "Terminal",
             "Bandara",
@@ -275,7 +356,7 @@
         },
         "commanderName": {
           "type": "string",
-          "minLength": 2,
+          "minLength": 0,
           "maxLength": 100
         },
         "isActive": {
@@ -342,6 +423,11 @@
           "minLength": 2,
           "maxLength": 100
         },
+        "employeeId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
         "officerName": {
           "type": "string",
           "minLength": 2,
@@ -355,17 +441,85 @@
         "officerRole": {
           "type": "string",
           "maxLength": 40,
-          "enum": ["Pengatur Lalu Lintas", "Pendataan Penumpang"]
+          "enum": [
+            "Pengolah Data",
+            "Petugas Gatur Lalin",
+            "Petugas PJL",
+            "Koordinator Pos",
+            "Petugas Patroli",
+            "Petugas Pengawasan",
+            "Driver Kendaraan",
+            "Petugas BKO",
+            "Pengatur Lalu Lintas",
+            "Pendataan Penumpang"
+          ]
+        },
+        "officerRoles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "officialId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "jabatan": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "agency": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "isBko": {
+          "type": "boolean"
+        },
+        "externalInstitution": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
         },
         "hubCategory": {
           "type": "string",
           "maxLength": 30,
           "enum": ["Jalur Lalu Lintas", "Stasiun", "Terminal", "Pelabuhan", "Bandara", "Toll"]
         },
+        "patrolCorridorId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "patrolCorridorName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
         "shift": {
           "type": "string",
           "minLength": 5,
           "maxLength": 50
+        },
+        "assignedDates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 20
+          }
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280
         },
         "isActive": {
           "type": "boolean"
@@ -403,7 +557,7 @@
     },
     "PassengerLog": {
       "title": "PassengerLog",
-      "description": "Daily passenger count entry for Stasiun, Terminal, Pelabuhan, and Bandara submitted exclusively by Petugas Pengambil Data.",
+      "description": "Daily passenger and vehicle count entry for Stasiun, Terminal, Pelabuhan, Bandara, and Toll submitted by Pengolah Data, Petugas BKO, or officers assigned to Terminal, Stasiun, Pelabuhan, or Toll.",
       "type": "object",
       "properties": {
         "id": {
@@ -582,8 +736,16 @@
         },
         "kesatuan": {
           "type": "string",
-          "maxLength": 50,
+          "maxLength": 80,
           "enum": [
+            "Pimpinan Dinas",
+            "Kelompok Jabatan Fungsional",
+            "Sub Bagian Umum dan Kepegawaian",
+            "Bidang Prasarana dan Perlengkapan Jalan",
+            "Bidang Lalu Lintas Jalan",
+            "Bidang Angkutan dan Pengembangan Transportasi",
+            "Bidang Perhubungan Laut, Udara dan Perkeretaapian",
+            "UPTD Pengelola Prasarana Perhubungan",
             "Bidang Lalu Lintas (LLAJ)",
             "Bidang Angkutan & Terminal",
             "Pengawasan & Pengendalian (Wasdal)",
@@ -628,6 +790,28 @@
         },
         "geofenceValid": {
           "type": "boolean"
+        },
+        "patrolCorridorName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "validationMode": {
+          "type": "string",
+          "enum": ["posko_radius", "patrol_corridor", "mobile_banten", "admin_override"]
+        },
+        "attendanceTaskRole": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "startLat": {
+          "type": "number"
+        },
+        "startLng": {
+          "type": "number"
+        },
+        "distanceMovedMeters": {
+          "type": "number"
         },
         "photoDataUrl": {
           "type": "string",
@@ -867,7 +1051,19 @@
         },
         "targetAudience": {
           "type": "string",
-          "enum": ["Semua Petugas", "Pengatur Lalu Lintas", "Pendataan Penumpang"]
+          "enum": [
+            "Semua Petugas",
+            "Pengolah Data",
+            "Petugas Gatur Lalin",
+            "Petugas PJL",
+            "Koordinator Pos",
+            "Petugas Patroli",
+            "Petugas Pengawasan",
+            "Driver Kendaraan",
+            "Petugas BKO",
+            "Pengatur Lalu Lintas",
+            "Pendataan Penumpang"
+          ]
         },
         "senderName": {
           "type": "string",
@@ -933,6 +1129,12 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "chatCategory": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "enum": ["pribadi", "grup_data", "grup_lalin", "global"]
+        },
         "poskoId": {
           "type": "string",
           "minLength": 1,
@@ -958,6 +1160,7 @@
             "Padat",
             "Macet",
             "Rekayasa Lalin",
+            "Kereta Lewat",
             "Kejadian Darurat"
           ]
         },
@@ -996,6 +1199,17 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 60
+        },
+        "recipientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
         },
         "replyToId": {
           "type": "string",
@@ -1041,6 +1255,17 @@
           "minLength": 0,
           "maxLength": 128
         },
+        "reportLat": {
+          "type": "number"
+        },
+        "reportLng": {
+          "type": "number"
+        },
+        "corridorName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
         "isActive": {
           "type": "boolean"
         },
@@ -1063,6 +1288,599 @@
         "senderRoleLabel",
         "isActive",
         "createdAt"
+      ]
+    },
+    "DishubEmployee": {
+      "title": "DishubEmployee",
+      "description": "Custom Dishub Banten employee directory record added by Admin for employee lookup and auto-verification.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "nip": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "sourceBaseId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "rankOrGroup": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "positionTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "agency": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "unitCode": {
+          "type": "string",
+          "enum": [
+            "",
+            "PIMPINAN",
+            "FUNGSIONAL",
+            "UMPEG",
+            "PRASARANA",
+            "LALIN",
+            "ANGKUTAN",
+            "HUBLA_UDARA_KA",
+            "UPTD"
+          ]
+        },
+        "officialId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "nip",
+        "isActive",
+        "addedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgOfficial": {
+      "title": "OrgOfficial",
+      "description": "Centralized Dishub Provinsi Banten structural official record (public-safe fields only; NIP isolated in /private/nip).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "jabatan": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "unitCode": {
+          "type": "string",
+          "enum": [
+            "PIMPINAN",
+            "FUNGSIONAL",
+            "UMPEG",
+            "PRASARANA",
+            "LALIN",
+            "ANGKUTAN",
+            "HUBLA_UDARA_KA",
+            "UPTD"
+          ]
+        },
+        "atasanLangsung": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "employeeId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "jabatan",
+        "unit",
+        "unitCode",
+        "atasanLangsung",
+        "sortOrder",
+        "isActive",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrgOfficialPrivateNip": {
+      "title": "OrgOfficialPrivateNip",
+      "description": "Admin-only NIP storage for structural officials (hidden from public and non-admin views).",
+      "type": "object",
+      "properties": {
+        "officialId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nip": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["officialId", "nip", "updatedByUid", "updatedAt"]
+    },
+    "RailwayPointOverride": {
+      "title": "RailwayPointOverride",
+      "description": "Admin-adjusted geotag coordinates for priority Pos PJL and Banten railway stations.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pointKind": {
+          "type": "string",
+          "enum": ["pjl", "station"]
+        },
+        "targetKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lng": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "pointKind", "targetKey", "lat", "lng", "isActive", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "AsdpScheduleOverride": {
+      "title": "AsdpScheduleOverride",
+      "description": "Admin-adjusted ASDP Merak-Bakauheni vessel docking, departure (ETD), and arrival (ETA) timetable overrides.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vesselName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "dermagaNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+        },
+        "serviceType": {
+          "type": "string",
+          "enum": ["REGULER", "EKSEKUTIF"]
+        },
+        "dockingTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "departureTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "arrivalTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "vesselName",
+        "dermagaNumber",
+        "serviceType",
+        "dockingTime",
+        "departureTime",
+        "arrivalTime",
+        "isActive",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "1-on-1 private chat message strictly isolated between senderUid and recipientUid within an active operation session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatCategory": {
+          "type": "string",
+          "enum": ["pribadi"]
+        },
+        "poskoId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "poskoCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "poskoName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "condition": {
+          "type": "string",
+          "maxLength": 30,
+          "enum": [
+            "Lancar",
+            "Ramai Lancar",
+            "Padat",
+            "Macet",
+            "Rekayasa Lalin",
+            "Kereta Lewat",
+            "Kejadian Darurat"
+          ]
+        },
+        "templateLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "senderFirstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "senderPoskoCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "senderRoleLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "recipientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "replyToId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "replyToSender": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "replyToSnippet": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "attachmentName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "attachmentMimeType": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "attachmentSize": {
+          "type": "number"
+        },
+        "attachmentDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 220000
+        },
+        "driveFileUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "driveFileId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "reportLat": {
+          "type": "number"
+        },
+        "reportLng": {
+          "type": "number"
+        },
+        "corridorName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "operationId",
+        "chatCategory",
+        "poskoId",
+        "poskoCode",
+        "poskoName",
+        "condition",
+        "templateLabel",
+        "message",
+        "senderUid",
+        "senderName",
+        "senderRoleLabel",
+        "recipientUid",
+        "recipientName",
+        "isActive",
+        "createdAt"
+      ]
+    },
+    "SessionContact": {
+      "title": "SessionContact",
+      "description": "PII-free active session contact directory entry published by signed-in operational officers for chat discovery.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "firstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "roleLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "poskoId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "poskoCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "poskoName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "canDataChat": {
+          "type": "boolean"
+        },
+        "canLalinChat": {
+          "type": "boolean"
+        },
+        "isAdmin": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "operationId",
+        "displayName",
+        "firstName",
+        "roleLabel",
+        "canDataChat",
+        "canLalinChat",
+        "isAdmin",
+        "isActive",
+        "updatedAt"
       ]
     }
   },
@@ -1107,7 +1925,7 @@
       "schema": {
         "$ref": "#/entities/PassengerLog"
       },
-      "description": "Daily passenger counts across Stasiun, Terminal, Pelabuhan, and Bandara."
+      "description": "Daily passenger and vehicle counts across Stasiun, Terminal, Pelabuhan, Bandara, and Toll."
     },
     "/attendances/{attendanceId}": {
       "schema": {
@@ -1144,6 +1962,48 @@
         "$ref": "#/entities/PoskoChatMessage"
       },
       "description": "Per-Posko real-time templated traffic situation reports shown inside Posko location marker popups."
+    },
+    "/dishubEmployees/{employeeId}": {
+      "schema": {
+        "$ref": "#/entities/DishubEmployee"
+      },
+      "description": "Admin-managed additional Dishub Banten employee directory entries for first-login verification and assignment pickers."
+    },
+    "/orgOfficials/{officialId}": {
+      "schema": {
+        "$ref": "#/entities/OrgOfficial"
+      },
+      "description": "Centralized Dishub Provinsi Banten structural official positions (NIP excluded)."
+    },
+    "/orgOfficials/{officialId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/OrgOfficialPrivateNip"
+      },
+      "description": "Admin-only structural official NIP subcollection (never readable publicly)."
+    },
+    "/railwayPointOverrides/{pointId}": {
+      "schema": {
+        "$ref": "#/entities/RailwayPointOverride"
+      },
+      "description": "Admin-adjusted geotag coordinates for Pos PJL and Banten railway station markers."
+    },
+    "/asdpScheduleOverrides/{tripId}": {
+      "schema": {
+        "$ref": "#/entities/AsdpScheduleOverride"
+      },
+      "description": "Admin-adjusted ASDP Merak-Bakauheni ferry docking, ETD, and ETA schedule overrides."
+    },
+    "/directMessages/{dmId}": {
+      "schema": {
+        "$ref": "#/entities/DirectMessage"
+      },
+      "description": "1-on-1 private chat messages strictly accessible only to senderUid and recipientUid."
+    },
+    "/sessionContacts/{userId}": {
+      "schema": {
+        "$ref": "#/entities/SessionContact"
+      },
+      "description": "PII-free active operational user presence contacts for session-scoped chat."
     }
   }
 }

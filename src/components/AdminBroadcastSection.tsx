@@ -10,12 +10,16 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type {
-  AdminBroadcast,
-  BroadcastAudience,
-  BroadcastPriority,
-  BroadcastReadReceipt,
-  DutyCategory,
+import {
+  ACTIVITY_TASK_ROLES,
+  normalizeDutyCategory,
+  type AdminBroadcast,
+  type BroadcastAudience,
+  type BroadcastPriority,
+  type BroadcastReadReceipt,
+  type CanonicalDutyCategory,
+  type DutyCategory,
+  type OfficerTaskRole,
 } from '../types/posko';
 import {FIELD_LIMITS, generateSafeId, sanitizeText, validateAdminBroadcastPayload} from '../lib/validation';
 
@@ -25,6 +29,8 @@ interface AdminBroadcastSectionProps {
   currentUserUid: string;
   isAdmin: boolean;
   effectiveDutyCategory: DutyCategory;
+  userRoles?: CanonicalDutyCategory[];
+  assignedRoles?: OfficerTaskRole[];
   compact?: boolean;
   onSendBroadcast: (payload: {
     id: string;
@@ -58,12 +64,31 @@ const PRIORITY_STYLE: Record<
   },
 };
 
+export function doesAudienceMatchDutyCategory(
+  targetAudience: BroadcastAudience,
+  dutyCategory: DutyCategory
+): boolean {
+  if (targetAudience === dutyCategory) return true;
+  const normalized = normalizeDutyCategory(dutyCategory);
+  return targetAudience === normalized;
+}
+
+export function doesAudienceMatchRoles(
+  targetAudience: BroadcastAudience,
+  roles: DutyCategory[]
+): boolean {
+  if (targetAudience === 'Semua Petugas') return true;
+  return roles.some((r) => doesAudienceMatchDutyCategory(targetAudience, r));
+}
+
 export function AdminBroadcastSection({
   broadcasts,
   readReceiptsByBroadcast,
   currentUserUid,
   isAdmin,
   effectiveDutyCategory,
+  userRoles = [],
+  assignedRoles = [],
   compact = false,
   onSendBroadcast,
   onDeleteBroadcast,
@@ -79,10 +104,13 @@ export function AdminBroadcastSection({
   const [expandedReceiptsId, setExpandedReceiptsId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const combinedRoles: DutyCategory[] = [effectiveDutyCategory, ...userRoles];
+
   const visibleBroadcasts = broadcasts.filter((b) => {
     if (isAdmin) return true;
     if (b.targetAudience === 'Semua Petugas') return true;
-    return b.targetAudience === effectiveDutyCategory;
+    if (assignedRoles.includes(b.targetAudience as OfficerTaskRole)) return true;
+    return doesAudienceMatchRoles(b.targetAudience, combinedRoles);
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -188,8 +216,11 @@ export function AdminBroadcastSection({
               className="px-3 py-2 text-xs font-semibold bg-white dark:bg-[#25252D] border border-[#EADFD7] dark:border-[#3A3A47] rounded-xl text-[#2B1D18] dark:text-stone-100"
             >
               <option value="Semua Petugas">Target: Semua Petugas</option>
-              <option value="Pengatur Lalu Lintas">Target: Pengatur Lalu Lintas</option>
-              <option value="Pendataan Penumpang">Target: Pendataan Penumpang</option>
+              {ACTIVITY_TASK_ROLES.map((roleOpt) => (
+                <option key={roleOpt} value={roleOpt}>
+                  Target: {roleOpt}
+                </option>
+              ))}
             </select>
           </div>
 

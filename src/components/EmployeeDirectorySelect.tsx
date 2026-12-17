@@ -1,13 +1,23 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Check, ChevronDown, Search, UserCheck, X} from 'lucide-react';
+import type {CustomDishubEmployee, OrgOfficial, OrgUnitCode} from '../types/posko';
 import {
-  DISHUB_BANTEN_EMPLOYEES,
+  ORG_UNIT_DEFINITIONS,
+  formatOfficialNameWithJabatan,
+} from '../lib/dishubStructure';
+import {
+  isFullOfficialIdLength,
+  mergeDishubEmployees,
+  normalizeOfficialIdDigits,
   searchDishubEmployees,
   type DishubEmployeeRecord,
 } from '../lib/employeeDirectory';
 
 interface EmployeeDirectorySelectProps {
   onSelectEmployee: (employee: DishubEmployeeRecord) => void;
+  extraEmployees?: CustomDishubEmployee[];
+  orgOfficials?: OrgOfficial[];
+  hideNip?: boolean;
   selectedName?: string;
   selectedNip?: string;
   variant?: 'desktop' | 'mobile' | 'compact';
@@ -18,34 +28,79 @@ interface EmployeeDirectorySelectProps {
 
 export function EmployeeDirectorySelect({
   onSelectEmployee,
+  extraEmployees = [],
+  orgOfficials = [],
+  hideNip = false,
   selectedName = '',
   selectedNip = '',
   variant = 'desktop',
-  label = 'Sumber Data Pegawai Dishub Banten',
-  placeholder = `Cari nama atau NIP dari ${DISHUB_BANTEN_EMPLOYEES.length} pegawai...`,
-  helperText = 'Pilih nama pegawai untuk mengisi otomatis Nama Lengkap dan NIP.',
+  label = 'Sumber Data Pegawai & Struktural Dishub Banten',
+  placeholder,
+  helperText = 'Pilih nama pejabat struktural atau pegawai untuk mengisi otomatis.',
 }: EmployeeDirectorySelectProps) {
   const [query, setQuery] = useState('');
+  const [unitFilter, setUnitFilter] = useState<'ALL' | 'STRUCTURAL' | OrgUnitCode>('ALL');
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [lastPicked, setLastPicked] = useState<DishubEmployeeRecord | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const results = useMemo(() => searchDishubEmployees(query, 35), [query]);
+  const allEmployees = useMemo(
+    () => mergeDishubEmployees(extraEmployees, orgOfficials),
+    [extraEmployees, orgOfficials]
+  );
+
+  const effectivePlaceholder =
+    placeholder || `Cari nama, jabatan, unit, atau NIP (${allEmployees.length} pegawai)...`;
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (unitFilter === 'ALL' && !q) {
+      // Tampilkan pejabat struktural (termasuk Plt. Kepala Dinas & Sekretaris) di bagian atas, lalu daftar pegawai
+      const structuralFirst = allEmployees.filter((emp) => Boolean(emp.officialId));
+      const others = allEmployees.filter((emp) => !emp.officialId);
+      return [...structuralFirst, ...others].slice(0, 45);
+    }
+
+    let pool = allEmployees;
+    if (unitFilter === 'STRUCTURAL') {
+      pool = pool.filter((emp) => Boolean(emp.officialId));
+    } else if (unitFilter !== 'ALL') {
+      pool = pool.filter((emp) => emp.unitCode === unitFilter);
+    }
+
+    if (!q) {
+      return pool.slice(0, 45);
+    }
+
+    const baseSearch = searchDishubEmployees(query, 80, extraEmployees, orgOfficials);
+    const allowedNos = new Set(pool.map((p) => `${p.no}-${p.name}`));
+    const filteredBase = baseSearch.filter((emp) => allowedNos.has(`${emp.no}-${emp.name}`));
+
+    // Tambahkan match berdasarkan jabatan atau unit struktural
+    const structuralMatches = pool.filter((emp) => {
+      if (filteredBase.some((b) => b.name === emp.name && b.nip === emp.nip)) return false;
+      const hay = `${emp.jabatan || ''} ${emp.unit || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    return [...filteredBase, ...structuralMatches].slice(0, 45);
+  }, [query, unitFilter, allEmployees, extraEmployees, orgOfficials]);
 
   const matchedCurrent = useMemo(() => {
     const cleanName = selectedName.trim().toLowerCase();
-    const cleanNip = selectedNip.replace(/\s+/g, '').toLowerCase();
+    const cleanNip = normalizeOfficialIdDigits(selectedNip);
     if (!cleanName && !cleanNip) return null;
     return (
-      DISHUB_BANTEN_EMPLOYEES.find((emp) => {
-        if (cleanNip && emp.nip && emp.nip.replace(/\s+/g, '').toLowerCase() === cleanNip) {
+      allEmployees.find((emp) => {
+        const empNip = normalizeOfficialIdDigits(emp.nip);
+        if (isFullOfficialIdLength(cleanNip) && empNip === cleanNip) {
           return true;
         }
         return cleanName !== '' && emp.name.toLowerCase() === cleanName;
       }) || null
     );
-  }, [selectedName, selectedNip]);
+  }, [allEmployees, selectedName, selectedNip]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -131,9 +186,70 @@ export function EmployeeDirectorySelect({
               : 'bg-white dark:bg-[#2A2A35] text-slate-600 dark:text-stone-300 border-slate-200 dark:border-[#3A3A47]'
           }`}
         >
-          {DISHUB_BANTEN_EMPLOYEES.length} Pegawai Terdata
+          {allEmployees.length} Pegawai Terdata
         </span>
       </div>
+
+      {orgOfficials.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter Unit atau Jabatan Struktural"
+            value={unitFilter}
+            onChange={(e) => {
+              setUnitFilter(e.target.value as 'ALL' | 'STRUCTURAL' | OrgUnitCode);
+              setIsOpen(true);
+            }}
+            className="w-full sm:w-auto flex-1 px-2.5 py-1.5 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg text-slate-700 dark:text-stone-200 font-medium"
+          >
+            <option value="ALL">Semua Pegawai &amp; Struktural ({allEmployees.length})</option>
+            <option value="STRUCTURAL">Hanya Pejabat Struktural Dishub Banten</option>
+            {ORG_UNIT_DEFINITIONS.map((u) => (
+              <option key={u.code} value={u.code}>
+                {u.sectionCode}. {u.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Pilih Langsung dari Daftar Struktural per Unit"
+            value=""
+            onChange={(e) => {
+              const pickedOff = orgOfficials.find((o) => o.id === e.target.value);
+              if (!pickedOff || !pickedOff.name.trim()) return;
+              const matched =
+                allEmployees.find((emp) => emp.officialId === pickedOff.id) ||
+                ({
+                  no: 0,
+                  name: pickedOff.name,
+                  nip: pickedOff.nip || '',
+                  jabatan: pickedOff.jabatan,
+                  unit: pickedOff.unit,
+                  unitCode: pickedOff.unitCode,
+                  officialId: pickedOff.id,
+                } as DishubEmployeeRecord);
+              handlePick(matched);
+            }}
+            className="w-full sm:w-auto flex-1 px-2.5 py-1.5 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg text-slate-700 dark:text-stone-200"
+          >
+            <option value="">-- Pilih per Unit Struktural --</option>
+            {ORG_UNIT_DEFINITIONS.map((unitDef) => {
+              const unitItems = orgOfficials.filter(
+                (o) => o.unitCode === unitDef.code && o.isActive !== false && o.name.trim()
+              );
+              if (unitItems.length === 0) return null;
+              return (
+                <optgroup key={unitDef.code} label={`${unitDef.sectionCode}. ${unitDef.label}`}>
+                  {unitItems.map((off) => (
+                    <option key={off.id} value={off.id}>
+                      {formatOfficialNameWithJabatan(off)}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+        </div>
+      )}
 
       <div className="relative">
         <Search
@@ -153,7 +269,7 @@ export function EmployeeDirectorySelect({
             if (!isOpen) setIsOpen(true);
           }}
           onKeyDown={handleKeyDown}
-          placeholder={placeholder}
+          placeholder={effectivePlaceholder}
           className={`w-full bg-white dark:bg-[#1B1B22] border text-slate-900 dark:text-stone-100 placeholder:text-slate-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 ${inputPadding}`}
         />
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -194,11 +310,11 @@ export function EmployeeDirectorySelect({
               </div>
             ) : (
               results.map((emp, idx) => {
-                const isSelected = matchedCurrent?.no === emp.no;
+                const isSelected = matchedCurrent?.name === emp.name && matchedCurrent?.no === emp.no;
                 const isHighlighted = idx === highlightedIndex;
                 return (
                   <button
-                    key={emp.no}
+                    key={emp.customId || emp.officialId || `emp-${emp.no}-${emp.name}`}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
@@ -213,12 +329,32 @@ export function EmployeeDirectorySelect({
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-stone-100 truncate">
-                        <span className="text-slate-400 dark:text-stone-500 font-mono mr-1.5">#{emp.no}</span>
-                        {emp.name}
+                      <div className="text-xs font-semibold text-slate-900 dark:text-stone-100 truncate flex items-center gap-1.5">
+                        {emp.no > 0 && (
+                          <span className="text-slate-400 dark:text-stone-500 font-mono">#{emp.no}</span>
+                        )}
+                        <span className="truncate">
+                          {emp.name}
+                          {emp.jabatan ? ` - ${emp.jabatan}` : ''}
+                        </span>
+                        {emp.officialId && (
+                          <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0">
+                            Struktural
+                          </span>
+                        )}
+                        {emp.isCustom && (
+                          <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
+                            Baru
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-stone-400 mt-0.5">
-                        {emp.nip ? `NIP: ${emp.nip}` : 'Non-ASN / NIP belum terdata'}
+                      <div className="text-[11px] text-slate-500 dark:text-stone-400 mt-0.5 flex flex-wrap gap-x-2">
+                        {emp.unit && <span className="font-medium">{emp.unit}</span>}
+                        {!hideNip && (
+                          <span className="font-mono">
+                            {emp.nip ? `NIP: ${emp.nip}` : 'Non-ASN / NIP belum terdata'}
+                          </span>
+                        )}
                       </div>
                     </div>
                     {isSelected && (
@@ -232,9 +368,9 @@ export function EmployeeDirectorySelect({
                 );
               })
             )}
-            {results.length >= 35 && (
+            {results.length >= 45 && (
               <div className="px-3 py-1.5 bg-slate-50 dark:bg-[#25252D] text-[11px] text-slate-500 dark:text-stone-400 text-center">
-                Menampilkan 35 hasil teratas. Ketik nama atau NIP lebih spesifik untuk menyaring.
+                Menampilkan 45 hasil teratas. Ketik nama, jabatan, atau NIP untuk menyaring.
               </div>
             )}
           </div>
@@ -248,10 +384,15 @@ export function EmployeeDirectorySelect({
           }`}
         >
           <span className="font-semibold text-emerald-700 dark:text-emerald-400">Terhubung data pegawai:</span>
-          <span className="font-medium text-slate-900 dark:text-stone-100">{activeBadge.name}</span>
-          <span className="font-mono text-slate-500 dark:text-stone-400">
-            ({activeBadge.nip || 'NIP belum terdata'})
+          <span className="font-medium text-slate-900 dark:text-stone-100">
+            {activeBadge.name}
+            {activeBadge.jabatan ? ` - ${activeBadge.jabatan}` : ''}
           </span>
+          {!hideNip && (
+            <span className="font-mono text-slate-500 dark:text-stone-400">
+              ({activeBadge.nip || 'NIP belum terdata'})
+            </span>
+          )}
         </div>
       ) : (
         <p className={`text-[11px] ${isMobile ? 'text-[#6B574E] dark:text-stone-400' : 'text-slate-500 dark:text-stone-400'}`}>

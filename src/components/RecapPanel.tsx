@@ -20,6 +20,7 @@ import {
   DUTY_STATUS_OPTIONS,
   KESATUAN_OPTIONS,
   SHIFT_OPTIONS,
+  normalizeKesatuan,
   type Attendance,
   type AttendanceVerificationStatus,
   type DutyStatus,
@@ -31,6 +32,7 @@ import {
   formatDistance,
   isSafeHttpsUrl,
 } from '../lib/validation';
+import {inspectOfficialEmployeeId, normalizeOfficialIdDigits} from '../lib/employeeDirectory';
 import {type DrivePhotoFile} from '../lib/googleDrive';
 
 interface RecapPanelProps {
@@ -39,6 +41,9 @@ interface RecapPanelProps {
   operationName: string;
   shiftOptions?: string[];
   isAdmin?: boolean;
+  isDataProcessor?: boolean;
+  coordinatorPoskoIds?: string[];
+  currentUserUid?: string | null;
   isLoading: boolean;
   onFocusMap?: (lat: number, lng: number, label: string) => void;
   onUpdateStatus: (attendance: Attendance, nextStatus: DutyStatus) => Promise<void>;
@@ -82,6 +87,9 @@ export function RecapPanel({
   operationName,
   shiftOptions = SHIFT_OPTIONS,
   isAdmin = true,
+  isDataProcessor = false,
+  coordinatorPoskoIds = [],
+  currentUserUid = null,
   isLoading,
   onFocusMap,
   onUpdateStatus,
@@ -97,6 +105,8 @@ export function RecapPanel({
   onVerifyAttendance,
   onOpenLeadershipReport,
 }: RecapPanelProps) {
+  const isCoordinator = coordinatorPoskoIds.length > 0;
+  const canViewPoskoRecap = isAdmin || isDataProcessor || isCoordinator;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPoskoFilter, setSelectedPoskoFilter] = useState<string>('ALL');
   const [selectedShiftFilter, setSelectedShiftFilter] = useState<string>('ALL');
@@ -118,8 +128,16 @@ export function RecapPanel({
     return map;
   }, [driveFiles]);
 
+  const visibleRecapPoskos = useMemo(() => {
+    if (isAdmin || isDataProcessor) return poskos;
+    if (coordinatorPoskoIds.length > 0) {
+      return poskos.filter((p) => coordinatorPoskoIds.includes(p.id));
+    }
+    return poskos;
+  }, [poskos, isAdmin, isDataProcessor, coordinatorPoskoIds]);
+
   const poskoRecaps = useMemo(() => {
-    return poskos.map((posko) => {
+    return visibleRecapPoskos.map((posko) => {
       const items = attendances.filter((a) => a.poskoId === posko.id);
       const aktif = items.filter((a) =>
         ['Hadir', 'Patroli Jalur', 'Pengaturan Lalin'].includes(a.dutyStatus)
@@ -146,11 +164,11 @@ export function RecapPanel({
         pct,
       };
     });
-  }, [poskos, attendances]);
+  }, [visibleRecapPoskos, attendances]);
 
   const kesatuanRecaps = useMemo(() => {
     return KESATUAN_OPTIONS.map((unit) => {
-      const unitItems = attendances.filter((a) => a.kesatuan === unit);
+      const unitItems = attendances.filter((a) => normalizeKesatuan(a.kesatuan) === unit);
       const aktif = unitItems.filter((a) =>
         ['Hadir', 'Patroli Jalur', 'Pengaturan Lalin'].includes(a.dutyStatus)
       ).length;
@@ -164,14 +182,16 @@ export function RecapPanel({
 
   const filteredAttendances = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qDigits = normalizeOfficialIdDigits(searchQuery);
     return attendances.filter((a) => {
       if (selectedPoskoFilter !== 'ALL' && a.poskoId !== selectedPoskoFilter) return false;
       if (selectedShiftFilter !== 'ALL' && a.shift !== selectedShiftFilter) return false;
       if (selectedStatusFilter !== 'ALL' && a.dutyStatus !== selectedStatusFilter) return false;
       if (q) {
+        const cleanAttId = normalizeOfficialIdDigits(a.nrp || '');
         const hay =
-          `${a.officerName} ${a.nrp} ${a.pangkat} ${a.poskoName} ${a.kesatuan}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+          `${a.officerName} ${a.nrp} ${cleanAttId} ${a.pangkat} ${a.poskoName} ${a.kesatuan}`.toLowerCase();
+        if (!hay.includes(q) && !(qDigits && cleanAttId.includes(qDigits))) return false;
       }
       return true;
     });
@@ -185,8 +205,8 @@ export function RecapPanel({
 
   return (
     <div className="space-y-6">
-      {/* Section 1: Ringkasan Personal (Petugas) atau Rekapitulasi per Posko (Admin) */}
-      {!isAdmin ? (
+      {/* Section 1: Ringkasan Personal (Petugas) atau Rekapitulasi per Posko (Admin/Pengolah Data/Koordinator Pos) */}
+      {!canViewPoskoRecap ? (
         <section className="bg-white dark:bg-stone-900 border border-slate-200 dark:border-stone-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -194,8 +214,8 @@ export function RecapPanel({
                 Absensi Kamera Geotag Saya
               </h2>
               <p className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
-                Rekam kehadiran memakai kamera perangkat dengan verifikasi radius 100 meter titik
-                Pos Pam.
+                Rekam kehadiran memakai kamera perangkat dengan verifikasi radius Posko, koridor patroli,
+                atau absensi mobile wilayah Banten.
               </p>
             </div>
             {(onOpenCheckIn || onOpenActivityPhoto) && (
@@ -231,7 +251,7 @@ export function RecapPanel({
               </div>
             </div>
             <div className="p-4">
-              <div className="text-xs text-slate-500 dark:text-stone-400">Sesuai Radius 100m</div>
+              <div className="text-xs text-slate-500 dark:text-stone-400">Sesuai Radius / Mobile</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-1">
                 {validRadiusCount}
               </div>
@@ -250,12 +270,16 @@ export function RecapPanel({
                 Rekapitulasi Kehadiran per Posko Dishub Banten
               </h2>
               <p className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
-                Perbandingan target kekuatan personel terhadap petugas aktif di lapangan.
+                {isAdmin
+                  ? 'Perbandingan target kekuatan personel terhadap petugas aktif di lapangan.'
+                  : isDataProcessor
+                    ? 'Akses baca penuh Pengolah Data untuk rekapitulasi & unduh CSV seluruh posko.'
+                    : 'Peran Koordinator Pos: pantau dan verifikasi absensi anggota di posko penugasan Anda.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs text-slate-500 dark:text-stone-400 font-mono tabular-nums">
-                {poskos.length} Posko Terdaftar
+                {visibleRecapPoskos.length} Posko
               </span>
               {onOpenActivityPhoto && (
                 <button
@@ -403,13 +427,13 @@ export function RecapPanel({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-stone-100">
-              {isAdmin
+              {canViewPoskoRecap
                 ? 'Daftar Absensi Kamera Geotag & Koordinat Petugas Real-Time'
                 : 'Riwayat Absensi Kamera Geotag Saya'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
-              Verifikasi bukti foto kamera geotag, kesesuaian radius 100 meter, persetujuan luar
-              radius/izin, serta status kirim ke Drive &amp; Sheet.
+              Verifikasi bukti foto kamera geotag, kesesuaian radius posko, koridor patroli, atau
+              absensi mobile wilayah Banten serta status kirim ke Drive &amp; Sheet.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -524,6 +548,16 @@ export function RecapPanel({
                 {filteredAttendances.map((att) => {
                   const isBusy = updatingId === att.id;
                   const isFinished = att.dutyStatus === 'Selesai Tugas';
+                  const isOwnRecord = Boolean(currentUserUid && att.recordedByUid === currentUserUid);
+                  const isCoordinatorForRow = coordinatorPoskoIds.includes(att.poskoId);
+                  const canMutateRow = isAdmin || isOwnRecord || isCoordinatorForRow;
+                  const canVerifyRow = Boolean(onVerifyAttendance && (isAdmin || isCoordinatorForRow));
+                  const isMobileAtt = att.validationMode === 'mobile_banten';
+                  const isPatrolAtt = att.validationMode === 'patrol_corridor';
+                  const movedMeters =
+                    typeof att.distanceMovedMeters === 'number' && att.distanceMovedMeters > 0
+                      ? Math.round(att.distanceMovedMeters)
+                      : 0;
                   const updatedTime = att.updatedAt?.toDate
                     ? att.updatedAt.toDate().toLocaleTimeString('id-ID', {
                         hour: '2-digit',
@@ -573,8 +607,19 @@ export function RecapPanel({
                         </div>
                         <div className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
                           {att.kesatuan}
-                          {att.nrp ? ` · NIP ${att.nrp}` : ''}
+                          {(() => {
+                            const idMeta = inspectOfficialEmployeeId(att.nrp || '');
+                            if (!idMeta.normalizedId) return null;
+                            return ` · ${idMeta.idKind === 'PPPK' ? 'NI PPPK' : 'NIP'} ${idMeta.normalizedId}`;
+                          })()}
                         </div>
+                        {att.attendanceTaskRole && (
+                          <div className="mt-1">
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                              Tugas: {att.attendanceTaskRole}
+                            </span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-3">
@@ -585,10 +630,10 @@ export function RecapPanel({
                       </td>
 
                       <td className="py-3 px-3">
-                        {isFinished ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-stone-400">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Selesai Tugas
+                        {isFinished || !canMutateRow ? (
+                          <span className={`inline-flex items-center gap-1 text-xs font-semibold ${statusTextColor(att.dutyStatus)}`}>
+                            {isFinished && <CheckCircle2 className="w-3.5 h-3.5" />}
+                            {att.dutyStatus}
                           </span>
                         ) : (
                           <select
@@ -623,7 +668,18 @@ export function RecapPanel({
                               Disetujui
                             </span>
                           )}
-                          {(!att.geofenceValid || att.dutyStatus === 'Izin') && (
+                          {isMobileAtt && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                              Mobile / Bergerak
+                            </span>
+                          )}
+                          {isPatrolAtt && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                              Patroli Koridor
+                            </span>
+                          )}
+                          {((!att.geofenceValid && !isPatrolAtt && !isMobileAtt) ||
+                            att.dutyStatus === 'Izin') && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                               {att.dutyStatus === 'Izin' ? 'Perlu Cek Izin' : 'Luar Radius'}
                             </span>
@@ -634,7 +690,7 @@ export function RecapPanel({
                             “{att.verificationNote}”
                           </div>
                         )}
-                        {isAdmin && onVerifyAttendance && (
+                        {canVerifyRow && (
                           <div className="mt-1.5">
                             {verifyingId === att.id ? (
                               <div className="p-2 bg-slate-50 dark:bg-stone-800 border border-slate-200 dark:border-stone-700 rounded-lg space-y-1.5 w-48">
@@ -664,7 +720,7 @@ export function RecapPanel({
                                     type="button"
                                     disabled={isBusy}
                                     onClick={async () => {
-                                      await onVerifyAttendance(
+                                      await onVerifyAttendance!(
                                         att,
                                         verifyDraftStatus,
                                         verifyDraftNote
@@ -712,36 +768,76 @@ export function RecapPanel({
                             <div className="font-mono tabular-nums text-xs text-slate-800 dark:text-stone-200">
                               {att.lat.toFixed(6)}, {att.lng.toFixed(6)}
                             </div>
-                            <div className="text-[11px] flex items-center gap-1 mt-0.5">
-                              <span
-                                className={`font-medium ${
-                                  att.geofenceValid ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
-                                }`}
-                              >
-                                {formatDistance(att.distanceFromPoskoMeters)} (
-                                {att.geofenceValid ? 'Sesuai Radius' : 'Luar Radius'})
-                              </span>
+                            <div className="text-[11px] flex items-center gap-1 mt-0.5 flex-wrap">
+                              {isMobileAtt ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                                  Absensi Mobile / Bergerak
+                                </span>
+                              ) : isPatrolAtt ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                  Patroli Koridor
+                                </span>
+                              ) : (
+                                <span
+                                  className={`font-medium ${
+                                    att.geofenceValid ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                                  }`}
+                                >
+                                  {formatDistance(att.distanceFromPoskoMeters)} (
+                                  {att.geofenceValid ? 'Sesuai Radius' : 'Luar Radius'})
+                                </span>
+                              )}
                               <span className="text-slate-400">·</span>
                               <span className="text-slate-500 dark:text-stone-400">±{Math.round(att.accuracyMeters)}m</span>
                             </div>
+                            {isPatrolAtt && att.patrolCorridorName && (
+                              <div className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate max-w-[210px] mt-0.5">
+                                {att.patrolCorridorName} ({formatDistance(att.distanceFromPoskoMeters)} dr Posko)
+                              </div>
+                            )}
+                            {movedMeters > 0 && (
+                              <div className="text-[11px] text-sky-700 dark:text-sky-400 font-medium mt-0.5">
+                                Pergerakan GPS: {formatDistance(movedMeters)}
+                              </div>
+                            )}
                           </button>
                         ) : (
                           <div className="text-left">
                             <div className="font-mono tabular-nums text-xs text-slate-800 dark:text-stone-200">
                               {att.lat.toFixed(6)}, {att.lng.toFixed(6)}
                             </div>
-                            <div className="text-[11px] flex items-center gap-1 mt-0.5">
-                              <span
-                                className={`font-medium ${
-                                  att.geofenceValid ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
-                                }`}
-                              >
-                                {formatDistance(att.distanceFromPoskoMeters)} (
-                                {att.geofenceValid ? 'Sesuai Radius' : 'Luar Radius'})
-                              </span>
+                            <div className="text-[11px] flex items-center gap-1 mt-0.5 flex-wrap">
+                              {isMobileAtt ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                                  Absensi Mobile / Bergerak
+                                </span>
+                              ) : isPatrolAtt ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                  Patroli Koridor
+                                </span>
+                              ) : (
+                                <span
+                                  className={`font-medium ${
+                                    att.geofenceValid ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                                  }`}
+                                >
+                                  {formatDistance(att.distanceFromPoskoMeters)} (
+                                  {att.geofenceValid ? 'Sesuai Radius' : 'Luar Radius'})
+                                </span>
+                              )}
                               <span className="text-slate-400">·</span>
                               <span className="text-slate-500 dark:text-stone-400">±{Math.round(att.accuracyMeters)}m</span>
                             </div>
+                            {isPatrolAtt && att.patrolCorridorName && (
+                              <div className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate max-w-[210px] mt-0.5">
+                                {att.patrolCorridorName} ({formatDistance(att.distanceFromPoskoMeters)} dr Posko)
+                              </div>
+                            )}
+                            {movedMeters > 0 && (
+                              <div className="text-[11px] text-sky-700 dark:text-sky-400 font-medium mt-0.5">
+                                Pergerakan GPS: {formatDistance(movedMeters)}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -829,7 +925,7 @@ export function RecapPanel({
                               <MapPin className="w-4 h-4" />
                             </button>
                           )}
-                          {!isFinished && (
+                          {!isFinished && canMutateRow && (
                             <button
                               type="button"
                               disabled={isBusy}
@@ -840,15 +936,17 @@ export function RecapPanel({
                               <LocateFixed className="w-4 h-4" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onDeleteAttendance(att)}
-                            title="Hapus Catatan"
-                            className="p-1.5 text-slate-500 dark:text-stone-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 disabled:opacity-50 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => onDeleteAttendance(att)}
+                              title="Hapus Catatan"
+                              className="p-1.5 text-slate-500 dark:text-stone-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 disabled:opacity-50 rounded-md transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -896,22 +994,54 @@ export function RecapPanel({
                   {previewAttendance.lat.toFixed(6)}, {previewAttendance.lng.toFixed(6)}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span>Jarak dari Posko:</span>
-                <span
-                  className={`font-semibold inline-flex items-center gap-1 ${
-                    previewAttendance.geofenceValid ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
-                  }`}
-                >
-                  {previewAttendance.geofenceValid ? (
+              <div className="flex items-center justify-between gap-2">
+                <span>Validasi Lokasi:</span>
+                {previewAttendance.validationMode === 'mobile_banten' ? (
+                  <span className="font-semibold inline-flex items-center gap-1 text-sky-700 dark:text-sky-400">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                  ) : (
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                  )}
-                  {formatDistance(previewAttendance.distanceFromPoskoMeters)} (
-                  {previewAttendance.geofenceValid ? 'Sesuai Radius' : 'Di Luar Radius'})
-                </span>
+                    Absensi Mobile / Bergerak (Wilayah Banten)
+                  </span>
+                ) : previewAttendance.validationMode === 'patrol_corridor' ? (
+                  <span className="font-semibold inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Patroli Koridor
+                    {previewAttendance.patrolCorridorName
+                      ? ` · ${previewAttendance.patrolCorridorName}`
+                      : ''}
+                  </span>
+                ) : (
+                  <span
+                    className={`font-semibold inline-flex items-center gap-1 ${
+                      previewAttendance.geofenceValid ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                    }`}
+                  >
+                    {previewAttendance.geofenceValid ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                    )}
+                    {formatDistance(previewAttendance.distanceFromPoskoMeters)} (
+                    {previewAttendance.geofenceValid ? 'Sesuai Radius' : 'Di Luar Radius'})
+                  </span>
+                )}
               </div>
+              {previewAttendance.attendanceTaskRole && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Tugas Saat Absen:</span>
+                  <span className="font-semibold text-slate-900 dark:text-stone-100">
+                    {previewAttendance.attendanceTaskRole}
+                  </span>
+                </div>
+              )}
+              {typeof previewAttendance.distanceMovedMeters === 'number' &&
+                previewAttendance.distanceMovedMeters > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Pergerakan Awal–Akhir:</span>
+                    <span className="font-semibold text-sky-700 dark:text-sky-400">
+                      {formatDistance(previewAttendance.distanceMovedMeters)}
+                    </span>
+                  </div>
+                )}
             </div>
           </div>
         </div>

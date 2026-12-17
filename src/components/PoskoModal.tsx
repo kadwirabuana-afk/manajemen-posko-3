@@ -1,19 +1,25 @@
 import React, {useEffect, useState} from 'react';
-import {Crosshair, LocateFixed, Plus, ShieldAlert, Trash2, Users, X} from 'lucide-react';
+import {Check, Crosshair, LocateFixed, Plus, ShieldAlert, Trash2, Users, X} from 'lucide-react';
 import {
+  ACTIVITY_TASK_ROLES,
   BANTEN_HUB_PRESETS,
   HOLIDAY_TYPE_OPTIONS,
   HUB_CATEGORY_OPTIONS,
-  OFFICER_TASK_ROLES,
   PASSENGER_LOCATION_TYPES,
   POSKO_POST_TYPES,
   SHIFT_OPTIONS,
+  formatDutyCategoryLabel,
   isPassengerLocationType,
+  normalizeDutyCategory,
+  normalizePoskoType,
+  type ActivityTaskRole,
+  type CustomDishubEmployee,
   type HolidayType,
   type HubCategory,
   type OfficerTaskRole,
   type Operation,
   type OperationStatus,
+  type OrgOfficial,
   type Posko,
   type PoskoAssignment,
   type PoskoType,
@@ -23,14 +29,25 @@ import {
 import {
   DEFAULT_ATTENDANCE_RADIUS_METERS,
   FIELD_LIMITS,
+  buildDateRangeList,
   clampLat,
   clampLng,
+  formatAssignmentRolesLabel,
+  formatEffectiveDatesSummary,
+  formatShortIndoDateLabel,
   generateSafeId,
+  getAssignmentRoles,
+  getOperationEffectiveDates,
   getTodayDateString,
+  normalizeEffectiveDatesList,
+  parseFlexibleDateListInput,
   sanitizeText,
   validateOperationPayload,
   validatePoskoPayload,
 } from '../lib/validation';
+import {BANTEN_TRAFFIC_CORRIDORS} from '../lib/bantenTraffic';
+import {ORG_UNIT_DEFINITIONS, formatOfficialNameWithJabatan} from '../lib/dishubStructure';
+import {inspectOfficialEmployeeId, normalizeOfficialIdDigits} from '../lib/employeeDirectory';
 import {EmployeeDirectorySelect} from './EmployeeDirectorySelect';
 
 export interface PoskoFormPayload {
@@ -50,11 +67,22 @@ export interface PoskoFormPayload {
 
 export interface PoskoAssignmentDraft {
   id: string;
+  employeeId?: string;
   officerName: string;
   nip: string;
   officerRole: OfficerTaskRole;
+  officerRoles?: OfficerTaskRole[];
+  officialId?: string;
+  jabatan?: string;
+  unit?: string;
+  isBko?: boolean;
+  externalInstitution?: string;
   hubCategory: HubCategory;
   shift: ShiftKerja;
+  assignedDates?: string[];
+  notes?: string;
+  patrolCorridorId?: string;
+  patrolCorridorName?: string;
 }
 
 export interface OperationFormPayload {
@@ -63,6 +91,7 @@ export interface OperationFormPayload {
   holidayType: HolidayType;
   startDate: string;
   endDate: string;
+  effectiveDates?: string[];
   status: OperationStatus;
 }
 
@@ -85,10 +114,12 @@ interface PoskoModalProps {
   operations: Operation[];
   shiftOptions?: string[];
   registeredUsers?: UserBadge[];
+  extraEmployees?: CustomDishubEmployee[];
+  orgOfficials?: OrgOfficial[];
 }
 
-function getDefaultCodePrefix(locationType: PoskoType): string {
-  switch (locationType) {
+function getDefaultCodePrefix(locationType: PoskoType | string): string {
+  switch (normalizePoskoType(locationType)) {
     case 'Terminal':
       return 'TRM';
     case 'Bandara':
@@ -103,8 +134,8 @@ function getDefaultCodePrefix(locationType: PoskoType): string {
       return 'POS-YAN';
     case 'Pos Terpadu':
       return 'POS-TPD';
-    case 'Pos Pantau':
-      return 'POS-PNT';
+    case 'POS PJL':
+      return 'POS-PJL';
     default:
       return 'POS-PAM';
   }
@@ -125,6 +156,8 @@ export function PoskoModal({
   operations,
   shiftOptions = SHIFT_OPTIONS,
   registeredUsers = [],
+  extraEmployees = [],
+  orgOfficials = [],
 }: PoskoModalProps) {
   // Posko / Lokasi state
   const [operationId, setOperationId] = useState(activeOperationId);
@@ -139,19 +172,28 @@ export function PoskoModal({
   const [commanderName, setCommanderName] = useState('');
   const [isActive, setIsActive] = useState(true);
 
-  // Assigned officers ("siapa saja petugasnya" — Pengatur Lalu Lintas atau Petugas Pengisian Data)
+  // Assigned officers (multi-role across 8 canonical tasks + BKO external institution)
   const [assignments, setAssignments] = useState<PoskoAssignmentDraft[]>([]);
+  const [draftEmployeeId, setDraftEmployeeId] = useState('');
   const [draftName, setDraftName] = useState('');
   const [draftNip, setDraftNip] = useState('');
-  const [draftRole, setDraftRole] = useState<OfficerTaskRole>('Pengatur Lalu Lintas');
+  const [draftRoles, setDraftRoles] = useState<OfficerTaskRole[]>(['Petugas Gatur Lalin']);
+  const [draftOfficialId, setDraftOfficialId] = useState('');
+  const [draftJabatan, setDraftJabatan] = useState('');
+  const [draftUnit, setDraftUnit] = useState('');
+  const [draftExternalInstitution, setDraftExternalInstitution] = useState('');
   const [draftHub, setDraftHub] = useState<HubCategory>('Jalur Lalu Lintas');
   const [draftShift, setDraftShift] = useState<ShiftKerja>(shiftOptions[0] || SHIFT_OPTIONS[0]);
+  const [draftPatrolCorridorId, setDraftPatrolCorridorId] = useState<string>('');
+  const [draftPatrolCorridorCustom, setDraftPatrolCorridorCustom] = useState<string>('');
 
   // Operation state
   const [opName, setOpName] = useState('');
   const [holidayType, setHolidayType] = useState<HolidayType>('Idul Fitri / Mudik');
   const [startDate, setStartDate] = useState(getTodayDateString());
   const [endDate, setEndDate] = useState(getTodayDateString());
+  const [effectiveDates, setEffectiveDates] = useState<string[]>([getTodayDateString()]);
+  const [effectiveDateInput, setEffectiveDateInput] = useState('');
   const [opStatus, setOpStatus] = useState<OperationStatus>('active');
 
   const [isLocating, setIsLocating] = useState(false);
@@ -159,19 +201,26 @@ export function PoskoModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const isDataHub = isPassengerLocationType(type);
+  const draftHasPatrol = draftRoles.includes('Petugas Patroli');
+  const draftHasBko = draftRoles.includes('Petugas BKO');
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setDraftEmployeeId('');
     setDraftName('');
     setDraftNip('');
+    setDraftOfficialId('');
+    setDraftJabatan('');
+    setDraftUnit('');
+    setDraftExternalInstitution('');
     setDraftShift(shiftOptions[0] || SHIFT_OPTIONS[0]);
 
     if (editingPosko) {
       setOperationId(editingPosko.operationId);
       setCode(editingPosko.code);
       setName(editingPosko.name);
-      setType(editingPosko.type);
+      setType(normalizePoskoType(editingPosko.type));
       setCorridor(editingPosko.corridor);
       setLat(editingPosko.lat);
       setLng(editingPosko.lng);
@@ -180,20 +229,33 @@ export function PoskoModal({
       setCommanderName(editingPosko.commanderName);
       setIsActive(editingPosko.isActive);
       if (isPassengerLocationType(editingPosko.type)) {
-        setDraftRole('Pendataan Penumpang');
+        setDraftRoles(['Pengolah Data']);
         setDraftHub(editingPosko.type);
       } else {
-        setDraftRole('Pengatur Lalu Lintas');
+        setDraftRoles(['Petugas Gatur Lalin']);
         setDraftHub('Jalur Lalu Lintas');
       }
+      setDraftPatrolCorridorId('');
+      setDraftPatrolCorridorCustom('');
       setAssignments(
         existingAssignments.map((a) => ({
           id: a.id,
+          ...(a.employeeId ? {employeeId: a.employeeId} : {}),
           officerName: a.officerName,
           nip: a.nip,
           officerRole: a.officerRole,
+          officerRoles: getAssignmentRoles(a),
+          ...(a.officialId ? {officialId: a.officialId} : {}),
+          ...(a.jabatan ? {jabatan: a.jabatan} : {}),
+          ...(a.unit ? {unit: a.unit} : {}),
+          ...(a.isBko ? {isBko: a.isBko} : {}),
+          ...(a.externalInstitution ? {externalInstitution: a.externalInstitution} : {}),
           hubCategory: a.hubCategory,
           shift: a.shift,
+          ...(Array.isArray(a.assignedDates) ? {assignedDates: a.assignedDates} : {}),
+          ...(a.notes ? {notes: a.notes} : {}),
+          ...(a.patrolCorridorId ? {patrolCorridorId: a.patrolCorridorId} : {}),
+          ...(a.patrolCorridorName ? {patrolCorridorName: a.patrolCorridorName} : {}),
         }))
       );
     } else {
@@ -210,8 +272,10 @@ export function PoskoModal({
       setTargetPersonnel(8);
       setCommanderName('');
       setIsActive(true);
-      setDraftRole('Pengatur Lalu Lintas');
+      setDraftRoles(['Petugas Gatur Lalin']);
       setDraftHub('Jalur Lalu Lintas');
+      setDraftPatrolCorridorId('');
+      setDraftPatrolCorridorCustom('');
       setAssignments([]);
     }
 
@@ -220,12 +284,17 @@ export function PoskoModal({
       setHolidayType(editingOperation.holidayType);
       setStartDate(editingOperation.startDate);
       setEndDate(editingOperation.endDate);
+      setEffectiveDates(getOperationEffectiveDates(editingOperation));
+      setEffectiveDateInput('');
       setOpStatus(editingOperation.status);
     } else {
+      const today = getTodayDateString();
       setOpName('');
       setHolidayType('Idul Fitri / Mudik');
-      setStartDate(getTodayDateString());
-      setEndDate(getTodayDateString());
+      setStartDate(today);
+      setEndDate(today);
+      setEffectiveDates([today]);
+      setEffectiveDateInput('');
       setOpStatus('active');
     }
     // Initialize form fields only when modal opens or editing target changes
@@ -245,10 +314,10 @@ export function PoskoModal({
     setType(nextType);
     const nextIsDataHub = isPassengerLocationType(nextType);
     if (nextIsDataHub) {
-      setDraftRole('Pendataan Penumpang');
+      setDraftRoles(['Pengolah Data']);
       setDraftHub(nextType);
     } else {
-      setDraftRole('Pengatur Lalu Lintas');
+      setDraftRoles(['Petugas Gatur Lalin']);
       setDraftHub('Jalur Lalu Lintas');
     }
     if (!editingPosko) {
@@ -278,26 +347,87 @@ export function PoskoModal({
     );
   };
 
+  const toggleDraftRole = (role: ActivityTaskRole) => {
+    setDraftRoles((prev) => {
+      const exists = prev.includes(role);
+      const next = exists
+        ? prev.length > 1
+          ? prev.filter((r) => r !== role)
+          : prev
+        : [...prev, role];
+      if (next.includes('Petugas Patroli')) {
+        setDraftHub('Jalur Lalu Lintas');
+      }
+      return next;
+    });
+  };
+
+  const resolveDraftPatrolFields = (): {
+    patrolCorridorId?: string;
+    patrolCorridorName?: string;
+  } => {
+    if (!draftRoles.includes('Petugas Patroli')) return {};
+    if (draftPatrolCorridorId === '__custom__') {
+      const customName = sanitizeText(draftPatrolCorridorCustom, FIELD_LIMITS.corridorMax);
+      const fallbackCorridor = sanitizeText(corridor, FIELD_LIMITS.corridorMax);
+      const resolvedName = customName || fallbackCorridor;
+      return resolvedName ? {patrolCorridorName: resolvedName} : {};
+    }
+    if (draftPatrolCorridorId) {
+      const matched = BANTEN_TRAFFIC_CORRIDORS.find((c) => c.id === draftPatrolCorridorId);
+      if (matched) {
+        return {
+          patrolCorridorId: matched.id,
+          patrolCorridorName: sanitizeText(matched.name, FIELD_LIMITS.corridorMax),
+        };
+      }
+    }
+    const anchorCorridor = sanitizeText(corridor, FIELD_LIMITS.corridorMax);
+    return anchorCorridor ? {patrolCorridorName: anchorCorridor} : {};
+  };
+
+  const buildDraftPayload = (cleanName: string): PoskoAssignmentDraft => {
+    const primaryRole = draftRoles[0] || 'Petugas Gatur Lalin';
+    const patrolFields = resolveDraftPatrolFields();
+    const isBko = draftRoles.includes('Petugas BKO');
+    const cleanInstitution = sanitizeText(draftExternalInstitution, FIELD_LIMITS.institutionMax);
+
+    return {
+      id: generateSafeId('asg'),
+      ...(draftEmployeeId && !isBko ? {employeeId: draftEmployeeId} : {}),
+      officerName: cleanName,
+      nip: normalizeOfficialIdDigits(sanitizeText(draftNip, FIELD_LIMITS.nrpMax)),
+      officerRole: primaryRole,
+      officerRoles: [...draftRoles],
+      ...(draftOfficialId ? {officialId: draftOfficialId} : {}),
+      ...(draftJabatan ? {jabatan: sanitizeText(draftJabatan, 120)} : {}),
+      ...(draftUnit ? {unit: sanitizeText(draftUnit, 120)} : {}),
+      ...(isBko ? {isBko: true, externalInstitution: cleanInstitution} : {}),
+      hubCategory: draftRoles.includes('Petugas Patroli') ? 'Jalur Lalu Lintas' : draftHub,
+      shift: draftShift,
+      ...patrolFields,
+    };
+  };
+
   const handleAddOfficerDraft = () => {
     const cleanName = sanitizeText(draftName, FIELD_LIMITS.nameMax);
     if (cleanName.length < FIELD_LIMITS.nameMin) {
       setError('Masukkan nama petugas minimal 2 karakter sebelum menambahkan.');
       return;
     }
+    if (draftHasBko && sanitizeText(draftExternalInstitution, FIELD_LIMITS.institutionMax).length < 2) {
+      setError('Untuk Petugas BKO, kolom Asal Instansi wajib diisi minimal 2 karakter.');
+      return;
+    }
     setError(null);
-    setAssignments((prev) => [
-      ...prev,
-      {
-        id: generateSafeId('asg'),
-        officerName: cleanName,
-        nip: sanitizeText(draftNip, FIELD_LIMITS.nrpMax),
-        officerRole: draftRole,
-        hubCategory: draftHub,
-        shift: draftShift,
-      },
-    ]);
+    setAssignments((prev) => [...prev, buildDraftPayload(cleanName)]);
+    setDraftEmployeeId('');
     setDraftName('');
     setDraftNip('');
+    setDraftOfficialId('');
+    setDraftJabatan('');
+    setDraftUnit('');
+    setDraftExternalInstitution('');
   };
 
   const handleRemoveOfficerDraft = (id: string) => {
@@ -310,12 +440,14 @@ export function PoskoModal({
 
     if (mode === 'operation') {
       const isEditOp = Boolean(editingOperation);
+      const cleanEffectiveDates = normalizeEffectiveDatesList(effectiveDates, startDate, endDate);
       const payload: OperationFormPayload = {
         id: editingOperation ? editingOperation.id : generateSafeId('ops'),
         name: sanitizeText(opName, FIELD_LIMITS.opNameMax),
         holidayType,
         startDate,
         endDate,
+        effectiveDates: cleanEffectiveDates,
         status: opStatus,
       };
       const errMsg = validateOperationPayload(payload);
@@ -340,14 +472,11 @@ export function PoskoModal({
     const finalAssignments = [...assignments];
     const pendingName = sanitizeText(draftName, FIELD_LIMITS.nameMax);
     if (pendingName.length >= FIELD_LIMITS.nameMin) {
-      finalAssignments.push({
-        id: generateSafeId('asg'),
-        officerName: pendingName,
-        nip: sanitizeText(draftNip, FIELD_LIMITS.nrpMax),
-        officerRole: draftRole,
-        hubCategory: draftHub,
-        shift: draftShift,
-      });
+      if (draftHasBko && sanitizeText(draftExternalInstitution, FIELD_LIMITS.institutionMax).length < 2) {
+        setError('Untuk Petugas BKO yang sedang diisi, Asal Instansi wajib diisi minimal 2 karakter.');
+        return;
+      }
+      finalAssignments.push(buildDraftPayload(pendingName));
     }
 
     const payload: PoskoFormPayload = {
@@ -488,7 +617,17 @@ export function PoskoModal({
                     type="date"
                     required
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setStartDate(nextStart);
+                      const nextEnd = nextStart > endDate ? nextStart : endDate;
+                      if (nextStart > endDate) setEndDate(nextEnd);
+                      const range = buildDateRangeList(nextStart, nextEnd, 62);
+                      setEffectiveDates((prev) => {
+                        const kept = prev.filter((d) => range.includes(d));
+                        return kept.length > 0 ? kept : range;
+                      });
+                    }}
                     className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg"
                   />
                 </div>
@@ -501,11 +640,109 @@ export function PoskoModal({
                     type="date"
                     required
                     value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
+                    onChange={(e) => {
+                      const nextEnd = e.target.value;
+                      setEndDate(nextEnd);
+                      const range = buildDateRangeList(startDate, nextEnd, 62);
+                      setEffectiveDates((prev) => {
+                        const kept = prev.filter((d) => range.includes(d));
+                        return kept.length > 0 ? kept : range;
+                      });
+                    }}
                     className="w-full px-3 py-2.5 text-sm font-mono bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg"
                   />
                 </div>
               </div>
+
+              {(() => {
+                const allRangeDates = buildDateRangeList(startDate, endDate, 62);
+                const selectedSet = new Set(effectiveDates);
+                const skippedCount = Math.max(0, allRangeDates.length - effectiveDates.length);
+                return (
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#1B1B22] border border-slate-200 dark:border-[#32323D] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-slate-800 dark:text-stone-200">
+                          Tanggal Efektif Pelaksanaan (Bisa Loncat)
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-stone-400">
+                          {formatEffectiveDatesSummary(effectiveDates, startDate, endDate)}
+                          {skippedCount > 0 ? ` · ${skippedCount} hari libur/dilewati` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEffectiveDates(allRangeDates)}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-white dark:bg-[#24242C] border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-stone-200 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          Pilih Semua
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEffectiveDates([])}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-white dark:bg-[#24242C] border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-stone-300 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          Kosongkan
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={effectiveDateInput}
+                        onChange={(e) => setEffectiveDateInput(e.target.value)}
+                        placeholder="Tempel daftar tanggal, misal: 23, 24, 30, 31"
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-white dark:bg-[#141419] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-stone-100 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parsed = parseFlexibleDateListInput(effectiveDateInput, startDate, endDate);
+                          if (parsed.length === 0) {
+                            setError('Daftar tanggal tidak dikenali. Gunakan format angka hari seperti "23, 24, 30, 31".');
+                            return;
+                          }
+                          setError(null);
+                          setEffectiveDates(parsed);
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white rounded-lg shrink-0"
+                      >
+                        Terapkan
+                      </button>
+                    </div>
+
+                    {allRangeDates.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pt-0.5">
+                        {allRangeDates.map((iso) => {
+                          const active = selectedSet.has(iso);
+                          return (
+                            <button
+                              key={iso}
+                              type="button"
+                              onClick={() =>
+                                setEffectiveDates((prev) =>
+                                  prev.includes(iso)
+                                    ? prev.filter((d) => d !== iso)
+                                    : [...prev, iso].sort()
+                                )
+                              }
+                              className={`px-2 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                                active
+                                  ? 'bg-sky-600 border-sky-600 text-white'
+                                  : 'bg-white dark:bg-[#141419] border-slate-300 dark:border-slate-700 text-slate-500 dark:text-stone-400 line-through'
+                              }`}
+                            >
+                              {formatShortIndoDateLabel(iso)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </>
           ) : (
             <>
@@ -520,7 +757,7 @@ export function PoskoModal({
                   onChange={(e) => handleChangeLocationType(e.target.value as PoskoType)}
                   className="w-full px-3 py-2.5 text-sm font-medium bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-600"
                 >
-                  <optgroup label="Pos Pengamanan (Pengatur Lalu Lintas)">
+                  <optgroup label="Pos Pengamanan / Pelayanan / Terpadu / POS PJL">
                     {POSKO_POST_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {t}
@@ -625,16 +862,47 @@ export function PoskoModal({
                   <label htmlFor="pos-cmd" className="block text-xs font-semibold text-slate-700 dark:text-stone-300">
                     {isDataHub ? `Koordinator ${type}` : 'Koordinator Pos Pam'}
                   </label>
-                  <input
-                    id="pos-cmd"
-                    type="text"
-                    required
-                    maxLength={FIELD_LIMITS.nameMax}
-                    value={commanderName}
-                    onChange={(e) => setCommanderName(e.target.value)}
-                    placeholder="Contoh: Budi Santoso, S.SiT"
-                    className="w-full px-3 py-2.5 text-sm bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg"
-                  />
+                  <div className="space-y-1.5">
+                    {orgOfficials.length > 0 && (
+                      <select
+                        aria-label="Pilih Koordinator dari Data Struktural"
+                        value=""
+                        onChange={(e) => {
+                          const picked = orgOfficials.find((o) => o.id === e.target.value);
+                          if (picked && picked.name.trim()) {
+                            setCommanderName(picked.name);
+                          }
+                        }}
+                        className="w-full px-2.5 py-2 text-xs bg-slate-50 dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-700 dark:text-stone-200 rounded-lg"
+                      >
+                        <option value="">-- Pilih cepat dari Pejabat Struktural (opsional) --</option>
+                        {ORG_UNIT_DEFINITIONS.map((unitDef) => {
+                          const items = orgOfficials.filter(
+                            (o) => o.unitCode === unitDef.code && o.isActive !== false && o.name.trim()
+                          );
+                          if (items.length === 0) return null;
+                          return (
+                            <optgroup key={unitDef.code} label={`${unitDef.sectionCode}. ${unitDef.label}`}>
+                              {items.map((off) => (
+                                <option key={off.id} value={off.id}>
+                                  {formatOfficialNameWithJabatan(off)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          );
+                        })}
+                      </select>
+                    )}
+                    <input
+                      id="pos-cmd"
+                      type="text"
+                      maxLength={FIELD_LIMITS.nameMax}
+                      value={commanderName}
+                      onChange={(e) => setCommanderName(e.target.value)}
+                      placeholder="Contoh: Entis Basari Ilyas, S.Pd., M.M."
+                      className="w-full px-3 py-2.5 text-sm bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -739,53 +1007,117 @@ export function PoskoModal({
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-stone-400">
                       {isDataHub
-                        ? `Tambahkan petugas pengisian data yang bertugas di ${type} ini. Nama petugas otomatis berwarna biru jika sudah absen hadir dan abu-abu jika belum hadir.`
-                        : 'Tambahkan petugas Pengatur Lalu Lintas yang ditempatkan di Pos Pam ini (warna nama berubah biru saat hadir).'}
+                        ? `Tambahkan petugas yang bertugas di ${type} ini (semua petugas yang ditugaskan di Terminal, Stasiun, Pelabuhan, dan Toll dapat mengisi data di lokasi penugasan). Nama petugas otomatis berwarna biru jika sudah absen hadir dan abu-abu jika belum hadir.`
+                        : 'Tambahkan personel sesuai Tugas Dalam Kegiatan (Gatur Lalin, PJL, Koordinator Pos, Patroli, Pengawasan, Driver, Pengolah Data, atau BKO).'}
                     </p>
                   </div>
                 </div>
 
                 <div className="bg-slate-50 dark:bg-[#23232B] border border-slate-200 dark:border-[#32323D] rounded-lg p-3 space-y-2.5">
-                  <EmployeeDirectorySelect
-                    variant="compact"
-                    label="Pilih Cepat dari Data Pegawai Dishub Banten"
-                    helperText="Cari nama atau NIP pegawai untuk mengisi otomatis kolom petugas di bawah."
-                    selectedName={draftName}
-                    selectedNip={draftNip}
-                    onSelectEmployee={(emp) => {
-                      setDraftName(emp.name);
-                      setDraftNip(emp.nip);
-                    }}
-                  />
+                  <div className="flex flex-wrap items-center gap-1.5 pb-1 border-b border-slate-200/80 dark:border-[#32323D]">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-stone-400 mr-1">
+                      Sumber Personel:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftRoles((prev) => {
+                          const withoutBko = prev.filter((r) => r !== 'Petugas BKO');
+                          return withoutBko.length > 0
+                            ? withoutBko
+                            : [isDataHub ? 'Pengolah Data' : 'Petugas Gatur Lalin'];
+                        });
+                        setDraftExternalInstitution('');
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        !draftHasBko
+                          ? 'bg-slate-900 dark:bg-sky-700 text-white border-slate-900 dark:border-sky-600'
+                          : 'bg-white dark:bg-[#1B1B22] text-slate-700 dark:text-stone-200 border-slate-300 dark:border-[#3A3A47]'
+                      }`}
+                    >
+                      Pegawai Dishub Banten
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftOfficialId('');
+                        setDraftJabatan('');
+                        setDraftUnit('');
+                        setDraftRoles((prev) =>
+                          prev.includes('Petugas BKO') ? prev : [...prev, 'Petugas BKO']
+                        );
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        draftHasBko
+                          ? 'bg-violet-700 text-white border-violet-700'
+                          : 'bg-white dark:bg-[#1B1B22] text-slate-700 dark:text-stone-200 border-slate-300 dark:border-[#3A3A47]'
+                      }`}
+                    >
+                      Petugas BKO (Luar Dishub)
+                    </button>
+                  </div>
 
-                  {registeredUsers.length > 0 && (
-                    <div>
-                      <select
-                        aria-label="Pilih dari akun petugas terdaftar"
-                        value=""
-                        onChange={(e) => {
-                          const picked = registeredUsers.find((u) => u.uid === e.target.value);
-                          if (!picked) return;
-                          setDraftName(picked.displayName);
-                          setDraftNip(picked.nrp || '');
-                          if (picked.dutyCategory === 'Pendataan Penumpang') {
-                            setDraftRole('Pendataan Penumpang');
-                          } else if (picked.dutyCategory === 'Pengatur Lalu Lintas') {
-                            setDraftRole('Pengatur Lalu Lintas');
-                          }
+                  {!draftHasBko && (
+                    <>
+                      <EmployeeDirectorySelect
+                        variant="compact"
+                        label="Pilih Cepat dari Struktural & Pegawai Dishub Banten"
+                        helperText="Cari atau filter per unit (termasuk Plt. Kepala Dinas & Sekretaris) untuk mengisi otomatis."
+                        selectedName={draftName}
+                        selectedNip={draftNip}
+                        extraEmployees={extraEmployees}
+                        orgOfficials={orgOfficials}
+                        onSelectEmployee={(emp) => {
+                          setDraftEmployeeId(emp.employeeId || emp.customId || emp.sourceBaseId || '');
+                          setDraftName(emp.name);
+                          setDraftNip(emp.nip);
+                          setDraftOfficialId(emp.officialId || '');
+                          setDraftJabatan(emp.jabatan || '');
+                          setDraftUnit(emp.unit || '');
                         }}
-                        className="w-full px-3 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg text-slate-700 dark:text-stone-200"
-                      >
-                        <option value="">
-                          + Atau pilih dari akun petugas yang sudah login (opsional)...
-                        </option>
-                        {registeredUsers.map((u) => (
-                          <option key={u.uid} value={u.uid}>
-                            {u.displayName} {u.nrp ? `(${u.nrp})` : ''} — {u.dutyCategory}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                      />
+
+                      {registeredUsers.length > 0 && (
+                        <div>
+                          <select
+                            aria-label="Pilih dari akun petugas terdaftar"
+                            value=""
+                            onChange={(e) => {
+                              const picked = registeredUsers.find((u) => u.uid === e.target.value);
+                              if (!picked) return;
+                              setDraftEmployeeId('');
+                              setDraftName(picked.displayName);
+                              setDraftNip(picked.nrp || '');
+                              setDraftOfficialId('');
+                              setDraftJabatan(picked.pangkat || '');
+                              setDraftUnit(picked.kesatuan || '');
+                              const normDuty = normalizeDutyCategory(picked.dutyCategory, picked.role);
+                              if ((ACTIVITY_TASK_ROLES as readonly string[]).includes(normDuty)) {
+                                const taskRole = normDuty as OfficerTaskRole;
+                                setDraftRoles([taskRole]);
+                                if (taskRole === 'Petugas Patroli') {
+                                  setDraftHub('Jalur Lalu Lintas');
+                                }
+                                if (taskRole === 'Petugas BKO') {
+                                  setDraftExternalInstitution(picked.externalInstitution || '');
+                                }
+                              }
+                            }}
+                            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg text-slate-700 dark:text-stone-200"
+                          >
+                            <option value="">
+                              + Atau pilih dari akun petugas yang sudah login (opsional)...
+                            </option>
+                            {registeredUsers.map((u) => (
+                              <option key={u.uid} value={u.uid}>
+                                {u.displayName} {u.nrp ? `(${u.nrp})` : ''} —{' '}
+                                {formatDutyCategoryLabel(u.dutyCategory)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </>
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -793,39 +1125,86 @@ export function PoskoModal({
                       type="text"
                       maxLength={FIELD_LIMITS.nameMax}
                       value={draftName}
-                      onChange={(e) => setDraftName(e.target.value)}
-                      placeholder="Nama Petugas (contoh: Andi Pratama)"
+                      onChange={(e) => {
+                        setDraftName(e.target.value);
+                        if (!e.target.value.trim()) {
+                          setDraftEmployeeId('');
+                          setDraftOfficialId('');
+                          setDraftJabatan('');
+                          setDraftUnit('');
+                        }
+                      }}
+                      placeholder={
+                        draftHasBko
+                          ? 'Nama Petugas BKO * (input manual)'
+                          : 'Nama Petugas / Pejabat Struktural'
+                      }
                       className="px-3 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg"
                     />
                     <input
                       type="text"
                       maxLength={FIELD_LIMITS.nrpMax}
                       value={draftNip}
-                      onChange={(e) => setDraftNip(e.target.value)}
-                      placeholder="NIP / No. Pegawai (opsional)"
+                      onChange={(e) => setDraftNip(normalizeOfficialIdDigits(e.target.value))}
+                      placeholder="NIP / NI PPPK / NRP (angka saja)"
                       className="px-3 py-2 text-xs font-mono bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] text-slate-900 dark:text-stone-100 rounded-lg"
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
-                    <select
-                      aria-label="Peran Petugas"
-                      value={draftRole}
-                      onChange={(e) => setDraftRole(e.target.value as OfficerTaskRole)}
-                      className="px-2.5 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg font-medium text-slate-800 dark:text-stone-100"
-                    >
-                      {OFFICER_TASK_ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r === 'Pendataan Penumpang' ? 'Petugas Pengisian Data' : r}
-                        </option>
-                      ))}
-                    </select>
+                  {/* Multi-role Tugas Dalam Kegiatan */}
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-700 dark:text-stone-300">
+                      Tugas Dalam Kegiatan (1 orang boleh memilih lebih dari 1 peran):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ACTIVITY_TASK_ROLES.map((role) => {
+                        const selected = draftRoles.includes(role);
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() => toggleDraftRole(role)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              selected
+                                ? role === 'Petugas BKO'
+                                  ? 'bg-violet-700 text-white border-violet-700'
+                                  : role === 'Petugas Patroli'
+                                    ? 'bg-amber-600 text-white border-amber-600'
+                                    : 'bg-[#C23B26] text-white border-[#C23B26]'
+                                : 'bg-white dark:bg-[#1B1B22] text-slate-700 dark:text-stone-200 border-slate-300 dark:border-[#3A3A47] hover:bg-slate-100 dark:hover:bg-[#2A2A35]'
+                            }`}
+                          >
+                            {selected && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{role}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
+                  {draftHasBko && (
+                    <div className="p-2.5 rounded-lg bg-violet-50 dark:bg-violet-950/35 border border-violet-200 dark:border-violet-800/70 space-y-1.5">
+                      <div className="text-[11px] font-bold text-violet-900 dark:text-violet-200">
+                        Petugas BKO (di luar Dinas Perhubungan Provinsi Banten)
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={FIELD_LIMITS.institutionMax}
+                        value={draftExternalInstitution}
+                        onChange={(e) => setDraftExternalInstitution(e.target.value)}
+                        placeholder="Asal Instansi * (contoh: Ditlantas Polda Banten / Kodim / Jasa Raharja)"
+                        className="w-full px-3 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-violet-300 dark:border-violet-700 text-slate-900 dark:text-stone-100 rounded-lg"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
                     <select
                       aria-label="Kategori Simpul / Jalur"
                       value={draftHub}
+                      disabled={draftHasPatrol}
                       onChange={(e) => setDraftHub(e.target.value as HubCategory)}
-                      className="px-2.5 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg text-slate-700 dark:text-stone-200"
+                      className="px-2.5 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-slate-300 dark:border-[#3A3A47] rounded-lg text-slate-700 dark:text-stone-200 disabled:opacity-60"
                     >
                       {HUB_CATEGORY_OPTIONS.map((h) => (
                         <option key={h} value={h}>
@@ -850,57 +1229,110 @@ export function PoskoModal({
                       <button
                         type="button"
                         onClick={handleAddOfficerDraft}
-                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shrink-0 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg shrink-0 whitespace-nowrap cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Tambah
                       </button>
                     </div>
                   </div>
+
+                  {draftHasPatrol && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-[#32323D] space-y-2">
+                      <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                        Ruas / Koridor Patroli Dinamis (Posko ini menjadi titik pelaporan induk):
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          aria-label="Koridor Patroli Petugas"
+                          value={draftPatrolCorridorId}
+                          onChange={(e) => setDraftPatrolCorridorId(e.target.value)}
+                          className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-amber-300 dark:border-amber-700/70 rounded-lg text-slate-900 dark:text-stone-100"
+                        >
+                          <option value="">
+                            Ikuti Ruas Posko Induk ({corridor.trim() || 'Ruas Posko'})
+                          </option>
+                          {BANTEN_TRAFFIC_CORRIDORS.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                          <option value="__custom__">+ Tulis Ruas Patroli Manual...</option>
+                        </select>
+                        {draftPatrolCorridorId === '__custom__' && (
+                          <input
+                            type="text"
+                            maxLength={FIELD_LIMITS.corridorMax}
+                            value={draftPatrolCorridorCustom}
+                            onChange={(e) => setDraftPatrolCorridorCustom(e.target.value)}
+                            placeholder="Contoh: Jalur Wisata Anyer – Cinangka"
+                            className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#1B1B22] border border-amber-300 dark:border-amber-700/70 rounded-lg text-slate-900 dark:text-stone-100"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {assignments.length > 0 && (
-                  <div className="border border-slate-200 dark:border-[#32323D] rounded-lg divide-y divide-slate-200 dark:divide-[#2C2C36] max-h-44 overflow-y-auto">
-                    {assignments.map((asg, index) => (
-                      <div
-                        key={asg.id}
-                        className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-white dark:bg-[#1B1B22]"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 dark:text-stone-100 truncate">
-                            {index + 1}. {asg.officerName}
-                            {asg.nip ? (
-                              <span className="font-mono font-normal text-slate-500 dark:text-stone-400">
-                                {' '}
-                                · NIP {asg.nip}
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className="text-slate-600 dark:text-stone-400">
-                            <span
-                              className={
-                                asg.officerRole === 'Pengatur Lalu Lintas'
-                                  ? 'font-medium text-sky-700 dark:text-sky-400'
-                                  : 'font-medium text-emerald-700 dark:text-emerald-400'
-                              }
-                            >
-                              {asg.officerRole === 'Pendataan Penumpang'
-                                ? 'Petugas Pengisian Data'
-                                : asg.officerRole}
-                            </span>{' '}
-                            · {asg.hubCategory} · {asg.shift}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveOfficerDraft(asg.id)}
-                          aria-label={`Hapus ${asg.officerName}`}
-                          className="p-1 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded shrink-0"
+                  <div className="border border-slate-200 dark:border-[#32323D] rounded-lg divide-y divide-slate-200 dark:divide-[#2C2C36] max-h-48 overflow-y-auto">
+                    {assignments.map((asg, index) => {
+                      const rolesLabel = formatAssignmentRolesLabel(asg);
+                      const hasPatrol = getAssignmentRoles(asg).includes('Petugas Patroli');
+                      return (
+                        <div
+                          key={asg.id}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-white dark:bg-[#1B1B22]"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 dark:text-stone-100 truncate">
+                              {index + 1}. {asg.officerName}
+                              {asg.jabatan ? (
+                                <span className="font-normal text-slate-600 dark:text-stone-300">
+                                  {' '}
+                                  - {asg.jabatan}
+                                </span>
+                              ) : null}
+                              {(() => {
+                                const idMeta = inspectOfficialEmployeeId(asg.nip || '');
+                                if (!idMeta.normalizedId) return null;
+                                return (
+                                  <span className="font-mono font-normal text-slate-500 dark:text-stone-400">
+                                    {' '}
+                                    · {idMeta.idKind === 'PPPK' ? 'NI PPPK' : 'NIP'}{' '}
+                                    {idMeta.normalizedId}
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                            <div className="text-slate-600 dark:text-stone-400">
+                              <span className="font-medium text-[#C23B26] dark:text-[#FF785E]">
+                                {rolesLabel}
+                              </span>
+                              {asg.isBko && asg.externalInstitution ? (
+                                <span className="font-medium text-violet-700 dark:text-violet-300">
+                                  {' '}
+                                  · Instansi: {asg.externalInstitution}
+                                </span>
+                              ) : null}
+                              {' · '}
+                              {hasPatrol
+                                ? `Koridor: ${asg.patrolCorridorName || corridor || 'Posko Induk'}`
+                                : asg.hubCategory}{' '}
+                              · {asg.shift}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOfficerDraft(asg.id)}
+                            aria-label={`Hapus ${asg.officerName}`}
+                            className="p-1 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded shrink-0 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

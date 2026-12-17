@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  BookOpen,
   Camera,
   CheckCircle2,
   LocateFixed,
@@ -10,7 +11,16 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {InputGuidelinesModal} from './InputGuidelinesModal';
 import {
+  getUserDutyRoles,
+  isAdminDutyCategory,
+  isMobileUnrestrictedRole,
+  isOperationalDutyCategory,
+  normalizeKesatuan,
+  requiresLiveCameraRole,
+  type AttendanceValidationMode,
+  type DutyCategory,
   type Posko,
   type PoskoAssignment,
   type ShiftScheduleConfig,
@@ -26,11 +36,15 @@ import {
   formatDistance,
   generateSafeId,
   getTodayDateString,
+  isPatrolOfficerAssignment,
   renderGeotagPhotoToDataUrl,
   resolveOfficerAssignedPoskoAndShift,
   sanitizeText,
   validateAttendancePayload,
+  validateMobileBantenLocation,
+  validatePatrolLocation,
 } from '../lib/validation';
+import {normalizeOfficialIdDigits} from '../lib/employeeDirectory';
 import {type CheckInModalMode, type CheckInSubmission} from './CheckInModal';
 
 interface ApkCameraGeotagProps {
@@ -44,6 +58,7 @@ interface ApkCameraGeotagProps {
   currentUserUid: string;
   isAdmin: boolean;
   userBadge: UserBadge | null;
+  effectiveDutyCategory?: DutyCategory;
   mode: CheckInModalMode;
   onSubmit: (payload: CheckInSubmission) => Promise<void>;
 }
@@ -78,10 +93,25 @@ export function ApkCameraGeotag({
   currentUserUid,
   isAdmin,
   userBadge,
+  effectiveDutyCategory,
   mode,
   onSubmit,
 }: ApkCameraGeotagProps) {
   const isActivityReport = mode === 'activity_report';
+
+  const selectableTaskRoles = useMemo(() => {
+    const roles = getUserDutyRoles(userBadge).filter(
+      (r) => isOperationalDutyCategory(r) && !isAdminDutyCategory(r)
+    );
+    if (roles.length === 0 && effectiveDutyCategory && isOperationalDutyCategory(effectiveDutyCategory)) {
+      return [effectiveDutyCategory];
+    }
+    return roles;
+  }, [userBadge, effectiveDutyCategory]);
+
+  const [selectedTaskRole, setSelectedTaskRole] = useState<DutyCategory>(
+    () => effectiveDutyCategory || selectableTaskRoles[0] || 'Petugas Gatur Lalin'
+  );
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -104,6 +134,7 @@ export function ApkCameraGeotag({
   const [isSaving, setIsSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [inputGuideOpen, setInputGuideOpen] = useState(false);
 
   const stopCameraStream = useCallback(() => {
     if (streamRef.current) {
@@ -121,7 +152,7 @@ export function ApkCameraGeotag({
       stopCameraStream();
       setCameraError(null);
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setCameraError('Kamera langsung tidak tersedia. Gunakan tombol Kamera Perangkat.');
+        setCameraError('Kamera langsung tidak tersedia pada perangkat ini.');
         return;
       }
       try {
@@ -136,7 +167,7 @@ export function ApkCameraGeotag({
         }
         setCameraActive(true);
       } catch {
-        setCameraError('Izin kamera belum aktif. Izinkan kamera atau gunakan Kamera Perangkat.');
+        setCameraError('Izin kamera belum aktif. Izinkan akses kamera perangkat untuk melanjutkan.');
       }
     },
     [stopCameraStream]
@@ -182,6 +213,13 @@ export function ApkCameraGeotag({
       return;
     }
 
+    const defaultRole =
+      (effectiveDutyCategory && selectableTaskRoles.includes(effectiveDutyCategory)
+        ? effectiveDutyCategory
+        : selectableTaskRoles[0]) ||
+      effectiveDutyCategory ||
+      'Petugas Gatur Lalin';
+    setSelectedTaskRole(defaultRole);
     setLat(null);
     setLng(null);
     setAccuracyMeters(null);
@@ -219,6 +257,9 @@ export function ApkCameraGeotag({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, mode]);
 
+  const activeTaskRole: DutyCategory =
+    selectableTaskRoles.length > 0 ? selectedTaskRole : effectiveDutyCategory || userBadge?.dutyCategory || 'Petugas Gatur Lalin';
+
   const resolvedAssignment = useMemo(
     () =>
       resolveOfficerAssignedPoskoAndShift({
@@ -228,13 +269,24 @@ export function ApkCameraGeotag({
         shiftConfig,
         gpsLat: lat,
         gpsLng: lng,
+        preferredTaskRole: activeTaskRole,
       }),
-    [userBadge, poskos, assignments, shiftConfig, lat, lng]
+    [userBadge, poskos, assignments, shiftConfig, lat, lng, activeTaskRole]
   );
 
   if (!isOpen) return null;
 
   const targetPosko = resolvedAssignment.posko;
+  const hasMultipleTaskRoles = selectableTaskRoles.length > 1;
+  const isPatrolOfficer =
+    activeTaskRole === 'Petugas Patroli' ||
+    (!hasMultipleTaskRoles && isPatrolOfficerAssignment(userBadge, resolvedAssignment.assignment));
+  const isMobileUnrestricted = isMobileUnrestrictedRole(activeTaskRole) || isPatrolOfficer;
+  const mustUseLiveCamera = requiresLiveCameraRole(activeTaskRole) || (!hasMultipleTaskRoles && isPatrolOfficer);
+
+  const activePatrolCorridorName = isMobileUnrestricted
+    ? resolvedAssignment.assignment?.patrolCorridorName || targetPosko?.corridor
+    : undefined;
   const radiusMeters = targetPosko?.radiusMeters ?? DEFAULT_ATTENDANCE_RADIUS_METERS;
   const distanceMeters =
     targetPosko && lat !== null && lng !== null
@@ -244,15 +296,42 @@ export function ApkCameraGeotag({
     lat !== null && lng !== null && accuracyMeters !== null && distanceMeters !== null;
   const withinRadius = gpsReady && distanceMeters <= radiusMeters;
 
+  const evaluateLocation = (useLat: number, useLng: number, useAcc: number) => {
+    if (isPatrolOfficer) {
+      return validatePatrolLocation({
+        lat: useLat,
+        lng: useLng,
+        accuracyMeters: useAcc,
+        anchorPosko: targetPosko,
+        patrolCorridorId: resolvedAssignment.assignment?.patrolCorridorId,
+        patrolCorridorName: activePatrolCorridorName,
+      });
+    }
+    if (isMobileUnrestricted) {
+      return validateMobileBantenLocation({
+        lat: useLat,
+        lng: useLng,
+        accuracyMeters: useAcc,
+        anchorPosko: targetPosko,
+        taskRoleLabel: activeTaskRole,
+      });
+    }
+    return null;
+  };
+
+  const mobileEval = gpsReady ? evaluateLocation(lat, lng, accuracyMeters) : null;
+  const locationValid = mobileEval ? mobileEval.valid : withinRadius;
+
   const isLockedOutsideRadius =
-    !isActivityReport && (!gpsReady || (!withinRadius && !(isAdmin && adminOverrideOutside)));
+    !isActivityReport && (!gpsReady || (!locationValid && !(isAdmin && adminOverrideOutside)));
 
   const canCapture =
     Boolean(targetPosko) &&
     gpsReady &&
     !isSaving &&
     !savedBanner &&
-    !isLockedOutsideRadius;
+    !isLockedOutsideRadius &&
+    (!mustUseLiveCamera || cameraActive);
 
   // Radar dot normalized offset (center = Posko, dashed ring = radiusMeters)
   let officerDotOffset = {x: 0, y: 0};
@@ -289,15 +368,33 @@ export function ApkCameraGeotag({
     }
 
     const dist = calculateDistanceMeters(useLat, useLng, targetPosko.lat, targetPosko.lng);
-    const isGeofenceValid = dist <= radiusMeters;
+    const evalAtCapture = evaluateLocation(useLat, useLng, useAcc);
+    const isGeofenceValid = evalAtCapture ? evalAtCapture.valid : dist <= radiusMeters;
+    const resolvedValidationMode: AttendanceValidationMode = evalAtCapture
+      ? evalAtCapture.valid
+        ? evalAtCapture.validationMode
+        : isAdmin && adminOverrideOutside
+          ? 'admin_override'
+          : evalAtCapture.validationMode
+      : isGeofenceValid
+        ? 'posko_radius'
+        : isAdmin && adminOverrideOutside
+          ? 'admin_override'
+          : 'posko_radius';
 
     if (!isActivityReport && !isGeofenceValid && !(isAdmin && adminOverrideOutside)) {
       setSubmitError(
-        `Terkunci: Anda berada ${formatDistance(dist)} dari posko (batas radius ${radiusMeters} m).`
+        evalAtCapture
+          ? evalAtCapture.reason
+          : `Terkunci: Anda berada ${formatDistance(dist)} dari posko (batas radius ${radiusMeters} m).`
       );
       return;
     }
 
+    const resolvedCorridorLabel = sanitizeText(
+      evalAtCapture?.matchedCorridorName || activePatrolCorridorName || '',
+      FIELD_LIMITS.corridorMax
+    );
     const stampedDataUrl = renderGeotagPhotoToDataUrl(source, {
       operationName: operationLabel,
       poskoName: poskoLabel,
@@ -307,6 +404,8 @@ export function ApkCameraGeotag({
       distanceMeters: dist,
       radiusMeters,
       capturedAtLabel: formatWibClockLabel(captureTime),
+      validationMode: resolvedValidationMode,
+      patrolCorridorName: resolvedCorridorLabel || undefined,
     });
 
     if (!stampedDataUrl) {
@@ -318,6 +417,8 @@ export function ApkCameraGeotag({
       userBadge?.displayName || 'Petugas Dishub Banten',
       FIELD_LIMITS.nameMax
     );
+    const clampedLat = clampLat(useLat);
+    const clampedLng = clampLng(useLng);
     const cleanPayload: CheckInSubmission = {
       id: generateSafeId('att'),
       operationId: activeOperationId,
@@ -325,17 +426,25 @@ export function ApkCameraGeotag({
       poskoName: sanitizeText(targetPosko.name, FIELD_LIMITS.nameMax),
       userId: currentUserUid,
       officerName: officerName.length >= 2 ? officerName : 'Petugas Dishub Banten',
-      nrp: sanitizeText(userBadge?.nrp || '', FIELD_LIMITS.nrpMax),
+      nrp: normalizeOfficialIdDigits(sanitizeText(userBadge?.nrp || '', FIELD_LIMITS.nrpMax)),
       pangkat: sanitizeText(userBadge?.pangkat || '', FIELD_LIMITS.pangkatMax),
-      kesatuan: userBadge?.kesatuan || 'Bidang Lalu Lintas (LLAJ)',
+      kesatuan: normalizeKesatuan(userBadge?.kesatuan),
       shift: resolvedAssignment.shift,
       dutyStatus: dutyStatusLabel,
-      lat: clampLat(useLat),
-      lng: clampLng(useLng),
+      lat: clampedLat,
+      lng: clampedLng,
+      startLat: clampedLat,
+      startLng: clampedLng,
+      distanceMovedMeters: 0,
+      attendanceTaskRole: activeTaskRole,
       accuracyMeters: Math.max(0, Math.min(FIELD_LIMITS.accuracyMax, Math.round(useAcc))),
       coordSource: 'gps_camera',
       distanceFromPoskoMeters: dist,
       geofenceValid: isGeofenceValid,
+      validationMode: resolvedValidationMode,
+      ...(isMobileUnrestricted && resolvedCorridorLabel
+        ? {patrolCorridorName: resolvedCorridorLabel}
+        : {}),
       photoDataUrl: stampedDataUrl,
       driveFileUrl: '',
       capturedAtIso: captureTime.toISOString(),
@@ -372,6 +481,10 @@ export function ApkCameraGeotag({
   const handleTapCapture = async () => {
     if (!canCapture || lat === null || lng === null || accuracyMeters === null) return;
     if (!videoRef.current || !cameraActive) {
+      if (mustUseLiveCamera) {
+        setSubmitError('Kamera langsung wajib aktif untuk peran ini (galeri dinonaktifkan).');
+        return;
+      }
       fileInputRef.current?.click();
       return;
     }
@@ -379,6 +492,7 @@ export function ApkCameraGeotag({
   };
 
   const handleFallbackFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (mustUseLiveCamera) return;
     const file = e.target.files?.[0];
     if (!file || lat === null || lng === null || accuracyMeters === null) return;
     const reader = new FileReader();
@@ -399,8 +513,8 @@ export function ApkCameraGeotag({
   };
 
   const buttonReady = isActivityReport
-    ? gpsReady
-    : withinRadius || (isAdmin && adminOverrideOutside);
+    ? gpsReady && (!mustUseLiveCamera || cameraActive)
+    : (locationValid || (isAdmin && adminOverrideOutside)) && (!mustUseLiveCamera || cameraActive);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#111111] text-white flex flex-col justify-between overflow-hidden select-none">
@@ -420,14 +534,25 @@ export function ApkCameraGeotag({
           <p className="text-xs text-stone-300 max-w-xs leading-relaxed">
             {cameraError || 'Membuka kamera geotag penuh...'}
           </p>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] px-4 py-2 rounded-full bg-white/15 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Buka Kamera Perangkat</span>
-          </button>
+          {mustUseLiveCamera ? (
+            <button
+              type="button"
+              onClick={() => void startCameraStream(facingMode)}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-white/15 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Aktifkan Kamera Langsung</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-white/15 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Buka Kamera Perangkat</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -450,7 +575,11 @@ export function ApkCameraGeotag({
               <div className="text-[15px] font-bold text-white truncate">
                 {targetPosko ? targetPosko.name : 'Pos Pam Dishub Banten'}
               </div>
-              <div className="text-[11px] text-white/70 truncate">{operationLabel}</div>
+              <div className="text-[11px] text-white/70 truncate">
+                {isMobileUnrestricted
+                  ? `${activeTaskRole} · ${activePatrolCorridorName || 'Wilayah Banten'}`
+                  : operationLabel}
+              </div>
             </div>
           </div>
 
@@ -458,6 +587,16 @@ export function ApkCameraGeotag({
             <span className="text-[15px] font-bold font-mono tabular-nums text-white mr-1">
               {shortTimeLabel}
             </span>
+            <button
+              type="button"
+              onClick={() => setInputGuideOpen(true)}
+              aria-label="Pedoman Input Petugas"
+              title="Pedoman Input Petugas"
+              className="min-h-[36px] px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 flex items-center gap-1 text-[10px] font-bold text-white cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Pedoman</span>
+            </button>
             <button
               type="button"
               onClick={refreshSingleGps}
@@ -476,6 +615,32 @@ export function ApkCameraGeotag({
             </button>
           </div>
         </div>
+
+        {/* Multi-role Task Selector in APK Camera Screen */}
+        {hasMultipleTaskRoles && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+            <span className="text-[10px] font-semibold text-white/80 mr-1">
+              Absen sbg:
+            </span>
+            {selectableTaskRoles.map((roleOpt) => {
+              const active = activeTaskRole === roleOpt;
+              return (
+                <button
+                  key={roleOpt}
+                  type="button"
+                  onClick={() => setSelectedTaskRole(roleOpt)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#C23B26] text-white border-[#FF8A75]'
+                      : 'bg-black/45 text-white/80 border-white/25 hover:bg-black/65'
+                  }`}
+                >
+                  {roleOpt}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Center Dashed Geofence Circle + Live Status & Coordinates */}
@@ -492,7 +657,7 @@ export function ApkCameraGeotag({
               cy="140"
               r="128"
               fill="none"
-              stroke={!gpsReady ? '#ffffff' : withinRadius ? '#ffffff' : '#fca5a5'}
+              stroke={!gpsReady ? '#ffffff' : locationValid ? '#ffffff' : '#fca5a5'}
               strokeWidth="2"
               strokeDasharray="6 8"
               opacity="0.85"
@@ -507,7 +672,7 @@ export function ApkCameraGeotag({
                 transform: `translate(${officerDotOffset.x * 1.4}px, ${officerDotOffset.y * 1.4}px)`,
               }}
               className={`absolute w-3.5 h-3.5 rounded-full border-2 border-[#111111] shadow-md transition-transform duration-300 ${
-                withinRadius ? 'bg-emerald-400' : 'bg-amber-300'
+                locationValid ? 'bg-emerald-400' : 'bg-amber-300'
               }`}
             />
           )}
@@ -518,7 +683,7 @@ export function ApkCameraGeotag({
             className={`text-base font-bold ${
               !gpsReady
                 ? 'text-white'
-                : withinRadius
+                : locationValid
                   ? 'text-white'
                   : isActivityReport
                     ? 'text-sky-200'
@@ -530,6 +695,16 @@ export function ApkCameraGeotag({
                 <RefreshCw className="w-4 h-4 animate-spin" />
                 <span>Mencari GPS…</span>
               </span>
+            ) : mobileEval ? (
+              mobileEval.valid ? (
+                mobileEval.validationMode === 'posko_radius'
+                  ? `Di posko induk · ${formatDistance(distanceMeters)}`
+                  : mobileEval.validationMode === 'mobile_banten'
+                    ? `Absensi Mobile / Bergerak · ${activeTaskRole}`
+                    : `Di jalur patroli · ${mobileEval.matchedCorridorName}`
+              ) : (
+                mobileEval.reason
+              )
             ) : withinRadius ? (
               `Di dalam radius · ${formatDistance(distanceMeters)} dari posko`
             ) : isActivityReport ? (
@@ -542,8 +717,13 @@ export function ApkCameraGeotag({
           <div className="text-[13px] text-[#BDB1AA] font-mono tabular-nums">
             {gpsReady
               ? `${lat.toFixed(4)}, ${lng.toFixed(4)} · akurasi ${Math.round(accuracyMeters)} m`
-              : `${liveClockLabel} · radius ${radiusMeters} m`}
+              : `${liveClockLabel} · ${isMobileUnrestricted ? 'bebas lokasi wilayah Banten' : `radius ${radiusMeters} m`}`}
           </div>
+          {mustUseLiveCamera && (
+            <div className="text-[11px] font-semibold text-amber-300">
+              Wajib Kamera Langsung (Unggah Galeri Dinonaktifkan)
+            </div>
+          )}
         </div>
       </div>
 
@@ -566,7 +746,7 @@ export function ApkCameraGeotag({
 
         <div className="flex items-center justify-between gap-2 text-sm text-white">
           <span className="font-medium truncate">
-            {resolvedAssignment.shift} · {dutyStatusLabel}
+            {resolvedAssignment.shift} · {dutyStatusLabel} ({activeTaskRole})
           </span>
           <span className="text-xs font-mono tabular-nums text-white/70 shrink-0">
             {shortTimeLabel} WIB
@@ -574,7 +754,7 @@ export function ApkCameraGeotag({
         </div>
 
         {/* Admin Override when Outside Radius */}
-        {!isActivityReport && isAdmin && gpsReady && !withinRadius && (
+        {!isActivityReport && isAdmin && gpsReady && !locationValid && (
           <button
             type="button"
             onClick={() => setAdminOverrideOutside((v) => !v)}
@@ -590,15 +770,17 @@ export function ApkCameraGeotag({
           </button>
         )}
 
-        {/* Hidden Native Camera Fallback Input */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={handleFallbackFileChange}
-          className="hidden"
-        />
+        {/* Hidden Native Camera Fallback Input (only when not live-camera restricted) */}
+        {!mustUseLiveCamera && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFallbackFileChange}
+            className="hidden"
+          />
+        )}
 
         {/* Shutter + Kirim Absen Row */}
         <div className="flex items-center gap-4">
@@ -640,11 +822,15 @@ export function ApkCameraGeotag({
               ? 'Menyimpan...'
               : !gpsReady
                 ? 'Menunggu GPS…'
-                : isLockedOutsideRadius
-                  ? `Terkunci (${radiusMeters} m)`
-                  : isActivityReport
-                    ? 'Kirim Bukti'
-                    : 'Kirim Absen'}
+                : mustUseLiveCamera && !cameraActive
+                  ? 'Aktifkan Kamera…'
+                  : isLockedOutsideRadius
+                    ? isMobileUnrestricted
+                      ? 'Di Luar Banten / GPS Lemah'
+                      : `Terkunci (${radiusMeters} m)`
+                    : isActivityReport
+                      ? 'Kirim Bukti'
+                      : 'Kirim Absen'}
           </button>
         </div>
 
@@ -652,6 +838,12 @@ export function ApkCameraGeotag({
           © Copyright Diky Wirabuana
         </div>
       </div>
+      <InputGuidelinesModal
+        isOpen={inputGuideOpen}
+        onClose={() => setInputGuideOpen(false)}
+        initialSection="absen"
+        activeOperationName={activeOperationName}
+      />
     </div>
   );
 }

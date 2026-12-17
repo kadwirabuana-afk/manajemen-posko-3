@@ -1,6 +1,7 @@
 import {BANTEN_POSKO_PRESETS} from './bantenPoskoPresets';
 import {isShiftTwo} from './passengerExcelReports';
-import type {PassengerHubType, PassengerLog, Posko} from '../types/posko';
+import {getOperationEffectiveDates, getTodayDateString} from './validation';
+import type {Operation, PassengerHubType, PassengerLog, Posko} from '../types/posko';
 
 export type NataruGroupId = 'Terminal' | 'Stasiun' | 'Gerbang Tol' | 'ASDP';
 export type NataruPeriodFilter = 'total' | 'natal' | 'tahun_baru';
@@ -902,8 +903,11 @@ function extract2026DayBucket(
 
     if (node.group === 'Gerbang Tol') {
       // In PassengerModal for Toll: arrivals = Kendaraan Keluar, departures = Kendaraan Masuk
-      const masuk = Math.max(0, log.departures || 0);
-      const keluar = Math.max(0, log.arrivals || 0);
+      const rawMasuk = Math.max(0, log.departures || 0);
+      const rawKeluar = Math.max(0, log.arrivals || 0);
+      const fallbackVeh = Math.max(0, log.vehicleCount || 0, log.totalPassengers || 0);
+      const masuk = rawMasuk + rawKeluar === 0 && fallbackVeh > 0 ? fallbackVeh : rawMasuk;
+      const keluar = rawKeluar;
       if (s2) {
         s2Masuk += masuk;
         s2Keluar += keluar;
@@ -1087,6 +1091,8 @@ export interface NataruRecapGroup {
 export interface NataruComparisonResult {
   selectedDays: NataruDayDef[];
   activeNodes: Array<NataruNodeMeta & {mapMatch: MapPoskoMatch}>;
+  isCustomPeriodAligned: boolean;
+  livePeriodSummary: string;
   kpi: {
     total2025: number | null;
     total2026: number | null;
@@ -1104,6 +1110,8 @@ export interface NataruComparisonResult {
     dayName: string;
     date2025Iso: string;
     date2026Iso: string;
+    liveDateIso: string | null;
+    liveShortLabel: string;
     period: 'natal' | 'tahun_baru';
     val2025: number | null;
     val2026: number | null;
@@ -1184,14 +1192,26 @@ function buildComparisonStats(val2025: number | null, val2026: number | null): {
   return {selisih, pct, pctDisplay, keterangan};
 }
 
+const COMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function formatShortIsoLabel(iso: string): string {
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length !== 3) return iso;
+  const day = String(Number(parts[2])).padStart(2, '0');
+  const monthIdx = Number(parts[1]) - 1;
+  return `${day} ${COMP_MONTHS[monthIdx] || parts[1]}`;
+}
+
 export function computeNataruComparison({
   poskos,
   passengerLogs,
   filters,
+  activeOperation = null,
 }: {
   poskos: Posko[];
   passengerLogs: PassengerLog[];
   filters: NataruComparisonFilters;
+  activeOperation?: Operation | null;
 }): NataruComparisonResult {
   const minDay = Math.max(0, Math.min(filters.startDayIndex, filters.endDayIndex));
   const maxDay = Math.min(8, Math.max(filters.startDayIndex, filters.endDayIndex));
@@ -1207,6 +1227,57 @@ export function computeNataruComparison({
     filters.operationId === 'ALL'
       ? passengerLogs
       : passengerLogs.filter((l) => l.operationId === filters.operationId);
+
+  const nataruIsoSet = new Set(NATARU_DAYS.map((d) => d.date2026Iso));
+  const opEffectiveDates = activeOperation ? getOperationEffectiveDates(activeOperation) : [];
+  const hasNataruOverlapInOp = opEffectiveDates.some((d) => nataruIsoSet.has(d));
+  const hasNataruLogsInScope = scopedLogs.some((l) => l.logDate && nataruIsoSet.has(l.logDate));
+  const distinctScopedDates = Array.from(
+    new Set(scopedLogs.map((l) => l.logDate).filter((d): d is string => Boolean(d)))
+  ).sort();
+
+  const shouldAlignCustomDates =
+    Boolean(activeOperation && !hasNataruOverlapInOp) ||
+    (!hasNataruLogsInScope && distinctScopedDates.length > 0 && filters.operationId !== 'ALL');
+
+  let liveSlotDateByDayIndex = new Map<number, string>();
+  let livePeriodSummary = '24 Des – 01 Jan';
+
+  if (shouldAlignCustomDates) {
+    const todayIso = getTodayDateString();
+    const candidateDates = new Set<string>(distinctScopedDates);
+    for (const d of opEffectiveDates) {
+      if (candidateDates.size >= 9 && d > todayIso) break;
+      candidateDates.add(d);
+    }
+    if (candidateDates.size === 0) {
+      candidateDates.add(todayIso);
+    }
+    const sortedCandidates = Array.from(candidateDates).sort();
+    // Prioritize window up to today + logged dates, max 9 slots matching selectedDays
+    const upToTodayOrLogged = sortedCandidates.filter(
+      (d) => d <= todayIso || distinctScopedDates.includes(d)
+    );
+    const chosenPool =
+      upToTodayOrLogged.length > 0 ? upToTodayOrLogged : sortedCandidates;
+    const windowDates = chosenPool.slice(-Math.max(1, selectedDays.length));
+
+    selectedDays.forEach((day, idx) => {
+      if (windowDates[idx]) {
+        liveSlotDateByDayIndex.set(day.dayIndex, windowDates[idx]);
+      }
+    });
+
+    if (windowDates.length === 1) {
+      livePeriodSummary = formatShortIsoLabel(windowDates[0]);
+    } else if (windowDates.length > 1) {
+      livePeriodSummary = `${formatShortIsoLabel(windowDates[0])} – ${formatShortIsoLabel(windowDates[windowDates.length - 1])}`;
+    }
+  } else {
+    for (const day of selectedDays) {
+      liveSlotDateByDayIndex.set(day.dayIndex, day.date2026Iso);
+    }
+  }
 
   const nodeWithMap = NATARU_NODES.map((node) => ({
     ...node,
@@ -1224,6 +1295,8 @@ export function computeNataruComparison({
 
   // Build daily accumulation across activeNodes
   const dailySeries = selectedDays.map((day) => {
+    const liveDateIso = liveSlotDateByDayIndex.get(day.dayIndex) ?? null;
+    const liveShortLabel = liveDateIso ? formatShortIsoLabel(liveDateIso) : '-';
     let val2025: number | null = null;
     let val2026: number | null = null;
     let s1_2025: number | null = null;
@@ -1238,9 +1311,11 @@ export function computeNataruComparison({
       s1_2025 = addNullable(s1_2025, sum25.s1);
       s2_2025 = addNullable(s2_2025, sum25.s2);
 
-      const dayLogs26 = scopedLogs.filter(
-        (l) => l.logDate === day.date2026Iso && matchesPassengerLogToNode(l, node, node.mapMatch.posko)
-      );
+      const dayLogs26 = liveDateIso
+        ? scopedLogs.filter(
+            (l) => l.logDate === liveDateIso && matchesPassengerLogToNode(l, node, node.mapMatch.posko)
+          )
+        : [];
       total2026LogsMatched += dayLogs26.length;
 
       const b26 = extract2026DayBucket(node, dayLogs26, filters.metricFamily);
@@ -1258,6 +1333,8 @@ export function computeNataruComparison({
       dayName: day.dayName,
       date2025Iso: day.date2025Iso,
       date2026Iso: day.date2026Iso,
+      liveDateIso,
+      liveShortLabel,
       period: day.period,
       val2025,
       val2026,
@@ -1309,6 +1386,7 @@ export function computeNataruComparison({
     const isAsdp = nodeWith.group === 'ASDP';
 
     for (const day of selectedDays) {
+      const liveDateIso = liveSlotDateByDayIndex.get(day.dayIndex) ?? null;
       const b25 = extract2025DayBucket(nodeWith, day.dayIndex, filters.metricFamily);
       const s25 = summarizeBucket(b25, isAsdp, filters.direction);
       m25 = addNullable(m25, s25.masuk);
@@ -1316,11 +1394,13 @@ export function computeNataruComparison({
       j25 = addNullable(j25, s25.jumlah);
       sel25 = addNullable(sel25, s25.selectedValue);
 
-      const dayLogs26 = scopedLogs.filter(
-        (l) =>
-          l.logDate === day.date2026Iso &&
-          matchesPassengerLogToNode(l, nodeWith, nodeWith.mapMatch.posko)
-      );
+      const dayLogs26 = liveDateIso
+        ? scopedLogs.filter(
+            (l) =>
+              l.logDate === liveDateIso &&
+              matchesPassengerLogToNode(l, nodeWith, nodeWith.mapMatch.posko)
+          )
+        : [];
       const b26 = extract2026DayBucket(nodeWith, dayLogs26, filters.metricFamily);
       const s26 = summarizeBucket(b26, isAsdp, filters.direction);
       if (b26.hasData) hasData26 = true;
@@ -1456,6 +1536,8 @@ export function computeNataruComparison({
   return {
     selectedDays,
     activeNodes,
+    isCustomPeriodAligned: shouldAlignCustomDates,
+    livePeriodSummary,
     kpi: {
       total2025: kpiTotal2025,
       total2026: kpiTotal2026,

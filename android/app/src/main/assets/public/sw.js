@@ -87,7 +87,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "271f41b8f4328f248efe577177e2e36b"
   }, {
     "url": "index.html",
-    "revision": "b78c65118727f2ad5236bc091f5d2521"
+    "revision": "356bccee0cb09646c47c49cc5ca51925"
   }, {
     "url": "icon.svg",
     "revision": "1d2e760828ea7382d163d8dd4adbca1d"
@@ -101,13 +101,13 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-DEZvvxts.js",
+    "url": "assets/web-Ce3LTZeA.js",
     "revision": null
   }, {
-    "url": "assets/index-D40JiYvI.js",
+    "url": "assets/index-D15EwUM0.css",
     "revision": null
   }, {
-    "url": "assets/index-BZH4i8Zp.css",
+    "url": "assets/index-CmeXlqpR.js",
     "revision": null
   }, {
     "url": "assets/dishub-banten-logo.png",

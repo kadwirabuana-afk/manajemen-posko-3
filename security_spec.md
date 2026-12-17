@@ -8,6 +8,7 @@
 5. **PII Isolation & Query Trust**: Email and phone remain isolated in `/users/{uid}/private/info`. Every `allow list` rule enforces `resource.data` predicates directly with zero `get()` or `exists()` lookups.
 6. **Posko Traffic Chat Integrity**: Every `/poskoChats/{chatId}` message must reference an existing `/operations/{operationId}` and matching `/poskos/{poskoId}`, validate `condition` enum, bounded `message` (`<= 400`), optional bounded attachment preview (`<= 220000`) / `https://` `driveFileUrl`, bind `senderUid == request.auth.uid`, restrict updates strictly to `['driveFileUrl', 'driveFileId']` by Admin or original sender, restrict deletion to Admin or the original sender, and deny creation from unverified users or `'Petugas Luar Dishub'` external accounts.
 7. **First-Login NIP Verification & Petugas Luar Dishub Scoping**: New non-admin Google accounts initialize with `dutyCategory == 'Menunggu Penetapan'`, `identitySubmitted: false`, and `profileCompleted != true`. Accounts matching a valid ASN Dishub Banten Name + NIP (`nrp.size() >= 8`, `employmentType == 'dishub_banten'`) may transition once to `'Pengatur Lalu Lintas'` or `'Pendataan Penumpang'`, whereas external/unmatched accounts remain `'Menunggu Penetapan'` until Admin assigns a role. Accounts assigned `'Petugas Luar Dishub'` are restricted to Attendance, Activity Photo, Passenger Data Input, and Recap Views only.
+8. **Admin-Managed Employee Directory (`/dishubEmployees/{employeeId}`)**: Only verified Admins (`isAdmin()`) can create, update, or delete custom Dishub employee entries (`name`, `nip`, `isActive`). Verified signed-in users may read active employee records (`resource.data.isActive == true`) strictly for identity auto-verification and assignment pickers.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Non-admin Pos Pam creation**: Petugas attempts `setDoc('/poskos/pos_hack', ...)` -> Denied by `isAdmin()`.
@@ -31,5 +32,7 @@
 19. **Unsafe Chat Drive URL Scheme**: Payload supplies `javascript:` or `http://` in `driveFileUrl` on `/poskoChats/chat_badurl` -> Denied by `^https://.*` check.
 20. **Oversized Chat Attachment Preview**: Payload sends `attachmentDataUrl` > 220,000 chars on `/poskoChats/chat_bigimg` -> Denied by `attachmentDataUrl.size() <= 220000`.
 21. **Tampering Chat Text on Update**: Petugas updates `message` or `senderUid` on `/poskoChats/chat_1` -> Denied by `affectedKeys().hasOnly(['driveFileUrl', 'driveFileId'])`.
+22. **Non-admin Employee Directory Creation**: Petugas attempts `setDoc('/dishubEmployees/emp_hack', ...)` -> Denied by `isAdmin()`.
+
 
 

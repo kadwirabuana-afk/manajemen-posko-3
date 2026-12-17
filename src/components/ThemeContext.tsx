@@ -134,14 +134,14 @@ export function ThemeToggleButton({
         onClick={toggleTheme}
         title={title}
         aria-label={title}
-        className={`h-10 sm:h-11 px-3.5 rounded-full border shadow-md inline-flex items-center gap-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+        className={`h-8 px-2 rounded-full border backdrop-blur-sm inline-flex items-center gap-1.5 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           isDark
-            ? 'bg-stone-900/95 hover:bg-stone-800 text-amber-300 border-stone-700'
-            : 'bg-white/95 hover:bg-white text-[#1C1917] border-[#E2CFC3]'
+            ? 'bg-stone-900/55 hover:bg-stone-800/80 text-amber-300 border-stone-700/60'
+            : 'bg-white/55 hover:bg-white/80 text-[#1C1917] border-white/65'
         } ${className}`}
       >
-        {isDark ? <Sun className="w-4 h-4 shrink-0" /> : <Moon className="w-4 h-4 text-[#C23B26] shrink-0" />}
-        <span className="hidden sm:inline">{label}</span>
+        {isDark ? <Sun className="w-3.5 h-3.5 shrink-0" /> : <Moon className="w-3.5 h-3.5 text-[#C23B26] shrink-0" />}
+        <span className="hidden 2xl:inline">{label}</span>
       </button>
     );
   }

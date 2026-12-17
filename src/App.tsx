@@ -9,10 +9,12 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  Timestamp,
   collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -29,6 +31,7 @@ import {
   Building2,
   Camera,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   Compass,
   Copy,
@@ -40,8 +43,8 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Network,
   Plus,
-  Power,
   Trash2,
   UserCheck,
   UserCog,
@@ -63,56 +66,105 @@ import {
   getDriveAccessToken,
   googleProvider,
   handleFirestoreError,
+  isFirestoreOfflineError,
   signInWithGoogleNative,
   signOutGoogleNative,
   subscribeDriveAccessToken,
   type FormattedAuthError,
 } from './firebase';
 import {
-  KESATUAN_OPTIONS,
+  ACTIVITY_TASK_ROLES,
+  ADMIN_PREVIEW_OPTIONS,
+  DEFAULT_KESATUAN,
+  computeBkoEndOfDayDate,
+  formatDutyCategoryLabel,
+  getBkoScheduleStatus,
+  getUserDutyRoles,
+  hasAnyDutyRole,
+  isBkoAccessExpired,
+  isBkoDutyCategory,
+  isDataChatDutyCategory,
+  isDataProcessorDutyCategory,
+  isLalinChatDutyCategory,
+  isMobileUnrestrictedRole,
+  isOperationalDutyCategory,
   isPassengerLocationType,
+  isPosPjlType,
+  normalizeDutyCategory,
+  normalizeKesatuan,
+  previewModeToDutyCategory,
   type AdminBroadcast,
+  type AdminPreviewMode,
+  type AsdpScheduleOverride,
   type Attendance,
   type AttendanceVerificationStatus,
   type BroadcastAudience,
   type BroadcastPriority,
   type BroadcastReadReceipt,
+  type CanonicalDutyCategory,
+  type ChatCategory,
+  type CustomDishubEmployee,
   type DutyCategory,
   type DutyStatus,
   type EmploymentType,
   type Kesatuan,
+  type OfficerTaskRole,
   type Operation,
+  type OrgOfficial,
   type PassengerLog,
   type Posko,
   type PoskoAssignment,
   type PoskoChatMessage,
+  type RailwayPointOverride,
+  type SessionContact,
   type ShiftScheduleConfig,
   type UserBadge,
   type UserRole,
+  KESATUAN_OPTIONS,
 } from './types/posko';
 import {
   DEFAULT_ATTENDANCE_RADIUS_METERS,
   FIELD_LIMITS,
   calculateDistanceMeters,
+  canAccessChatMessage,
   clampLat,
   clampLng,
   compressChatImageToDataUrl,
   exportPassengerLogsToCsv,
+  formatEffectiveDatesSummary,
   generateSafeId,
+  getAssignmentRoles,
   getCurrentShiftDefault,
   getFirstName,
-  getOfficerAttendanceToday,
+  getOperationEffectiveDates,
   getShiftOptionsFromConfig,
   getTodayDateString,
+  normalizeEffectiveDatesList,
+  getUserAssignedPassengerPoskos,
   getUserAssignedPoskos,
-  hasPoskoAttendanceToday,
+  isDataCollectionRole,
+  isMatchingNormalizedOfficialId,
   isUserAssignedToPosko,
+  resolveChatMessageCategory,
+  resolveChatPermissions,
   resolveOfficerAssignedPoskoAndShift,
   sanitizeText,
   validateAdminBroadcastPayload,
+  validateMobileBantenLocation,
+  validateOperationPayload,
+  validateOrgOfficialPayload,
+  validatePatrolLocation,
   validatePoskoChatPayload,
+  type PoskoInlineUpdatePayload,
 } from './lib/validation';
+import {
+  DEFAULT_DISHUB_OFFICIALS,
+  DEFAULT_DISHUB_OFFICIAL_NIPS,
+  mergeOrgOfficials,
+} from './lib/dishubStructure';
+import {verifyQuickVerificationCredentials} from './lib/quickAuth';
 import {type BantenTrafficSnapshot, type TomTomTrafficIncident} from './lib/bantenTraffic';
+import {type RailwayPointOverrideMap} from './lib/bantenRailway';
 import {
   computePrayerScheduleForLocation,
   DEFAULT_BANTEN_PRAYER_LOCATION,
@@ -123,6 +175,7 @@ import {
   savePrayerLocationPref,
   setPrayerNotificationEnabled,
   type PrayerLocationTarget,
+  type WajibPrayerId,
 } from './lib/prayerSchedule';
 import {
   BANTEN_POSKO_PENDING_COORDS,
@@ -149,7 +202,10 @@ import {
   type LocalActivityPhoto,
 } from './lib/localActivityGallery';
 import {type MapFocusTarget} from './components/PoskoMap';
-import {AdminBroadcastSection} from './components/AdminBroadcastSection';
+import {
+  AdminBroadcastSection,
+  doesAudienceMatchDutyCategory,
+} from './components/AdminBroadcastSection';
 import {ApkCameraGeotag} from './components/ApkCameraGeotag';
 import {
   CheckInModal,
@@ -161,6 +217,7 @@ import {DailyLeadershipReportModal} from './components/DailyLeadershipReportModa
 import {EmployeeDirectorySelect} from './components/EmployeeDirectorySelect';
 import {LocalActivityGalleryCard} from './components/LocalActivityGalleryCard';
 import {type PoskoChatSendInput} from './components/PoskoChatPopupPanel';
+import {PoskoChatBoxWidget} from './components/PoskoChatBoxWidget';
 import {PrayerScheduleWidget} from './components/PrayerScheduleWidget';
 import {RunningHighlightTicker} from './components/RunningHighlightTicker';
 import {
@@ -169,12 +226,24 @@ import {
   type PoskoAssignmentDraft,
   type PoskoFormPayload,
 } from './components/PoskoModal';
+import {PoskoInlineTableRow} from './components/PoskoInlineEditors';
 import {PassengerModal, type PassengerLogFormPayload} from './components/PassengerModal';
+import {type SmartImportInputMode} from './components/PassengerSmartImportSection';
 import {PassengerPanel} from './components/PassengerPanel';
 import {NataruComparisonTab} from './components/NataruComparisonTab';
+import {RekapHarianPosPage} from './components/RekapHarianPosPage';
 import {RecapPanel} from './components/RecapPanel';
 import {ShiftScheduleEditor} from './components/ShiftScheduleEditor';
 import {UserManagementPanel, type UserPrivateContactInfo} from './components/UserManagementPanel';
+import {OrgStructurePanel, type SaveOrgOfficialInput} from './components/OrgStructurePanel';
+import {SuratTugasModal} from './components/SuratTugasModal';
+import {CreateActivityPage} from './components/CreateActivityPage';
+import {
+  buildCentralizedEmployeeMasters,
+  updateEmployeeAndSyncEverywhere,
+  type CreateFullActivityPayload,
+  type UpdateEmployeeSyncInput,
+} from './services/employeeSync';
 import {PublicMapDashboard} from './components/PublicMapDashboard';
 import {MobileLoginScreen} from './components/MobileLoginScreen';
 import {MobileApkShell} from './components/MobileApkShell';
@@ -185,30 +254,54 @@ import {
   BantenRadioMiniStrip,
   BantenRadioTriggerButton,
 } from './components/BantenRadioPlayer';
+import {SimastenBkdLink} from './components/SimastenBkdLink';
 import {ThemeToggleButton} from './components/ThemeContext';
 import {
   DisabledAccountGate,
+  ExpiredBkoGate,
   IdentityVerificationGate,
   PendingVerificationGate,
   ProfileAndPhotoSetupGate,
   ProfilePhotoCaptureBox,
 } from './components/UserOnboardingGates';
-import {matchDishubEmployeeByNameAndNip} from './lib/employeeDirectory';
+import {
+  RealtimeNotificationStack,
+  type RealtimeAlertItem,
+} from './components/RealtimeNotificationStack';
+import {
+  isFullOfficialIdLength,
+  matchDishubEmployeeByNameAndNip,
+  normalizeOfficialIdDigits,
+} from './lib/employeeDirectory';
 import {
   isPosReportSfxMuted,
   playPosReportNotificationSfx,
   playPrayerTimeNotificationSfx,
+  playUrgentBroadcastSfx,
   registerGlobalAudioUnlock,
   setPosReportSfxMuted,
+  stopPrayerAdzanSfx,
+  unlockNotificationAudio,
 } from './lib/notificationSfx';
+import {isValidHhMm24, type AsdpScheduleOverrideMap} from './lib/bantenAsdp';
+import type {SaveAsdpScheduleOverrideInput} from './components/AsdpMapVisuals';
+import {subscribeBackgroundInterval} from './lib/backgroundTicker';
+import {
+  requestBackgroundSyncNow,
+  showSwNotification,
+  syncPrayerScheduleToSw,
+} from './lib/swBackground';
 
-type NavTab = 'overview' | 'nataru' | 'passengers' | 'recap' | 'posko' | 'users' | 'profile';
-type AdminPreviewMode =
-  | 'auto'
-  | 'admin'
-  | 'petugas_lalin'
-  | 'petugas_penumpang'
-  | 'petugas_luar';
+type NavTab =
+  | 'overview'
+  | 'nataru'
+  | 'rekap_pos'
+  | 'passengers'
+  | 'recap'
+  | 'struktur'
+  | 'posko'
+  | 'users'
+  | 'profile';
 
 function DishubLogo({className = 'h-12 w-auto'}: {className?: string}) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -243,8 +336,8 @@ export default function App() {
 }
 
 function AppContent() {
-  // TomTom Free Daily Traffic Quota Notice State (stops automatically without billing)
-  const [trafficQuotaStatus, setTrafficQuotaStatus] = useState<'quota' | 'invalid_key' | null>(null);
+  // Google Maps Platform Quota Notice State
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Auth & User State
   const [user, setUser] = useState<User | null>(null);
@@ -259,9 +352,16 @@ function AppContent() {
   const [poskos, setPoskos] = useState<Posko[]>([]);
   const [poskoAssignments, setPoskoAssignments] = useState<PoskoAssignment[]>([]);
   const [poskoChats, setPoskoChats] = useState<PoskoChatMessage[]>([]);
+  const [directMessages, setDirectMessages] = useState<PoskoChatMessage[]>([]);
+  const [sessionContacts, setSessionContacts] = useState<SessionContact[]>([]);
+  const [desktopChatOpen, setDesktopChatOpen] = useState(false);
   const [passengerLogs, setPassengerLogs] = useState<PassengerLog[]>([]);
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [allUsers, setAllUsers] = useState<UserBadge[]>([]);
+  const [customEmployees, setCustomEmployees] = useState<CustomDishubEmployee[]>([]);
+  const [firestoreOrgOfficials, setFirestoreOrgOfficials] = useState<OrgOfficial[]>([]);
+  const [orgOfficialPrivateNips, setOrgOfficialPrivateNips] = useState<Record<string, string>>({});
+  const [orgSaving, setOrgSaving] = useState(false);
   const [userPrivateInfoByUid, setUserPrivateInfoByUid] = useState<
     Record<string, UserPrivateContactInfo>
   >({});
@@ -270,11 +370,60 @@ function AppContent() {
     Record<string, BroadcastReadReceipt[]>
   >({});
   const [shiftConfig, setShiftConfig] = useState<ShiftScheduleConfig | null>(null);
+  const [railwayPointOverridesList, setRailwayPointOverridesList] = useState<
+    RailwayPointOverride[]
+  >([]);
+  const railwayPointOverrides = useMemo<RailwayPointOverrideMap>(() => {
+    const map: RailwayPointOverrideMap = {};
+    for (const item of railwayPointOverridesList) {
+      if (
+        item &&
+        item.isActive !== false &&
+        typeof item.lat === 'number' &&
+        typeof item.lng === 'number'
+      ) {
+        map[item.id] = {lat: item.lat, lng: item.lng};
+      }
+    }
+    return map;
+  }, [railwayPointOverridesList]);
+  const [asdpScheduleOverridesList, setAsdpScheduleOverridesList] = useState<
+    AsdpScheduleOverride[]
+  >([]);
+  const asdpScheduleOverrides = useMemo<AsdpScheduleOverrideMap>(() => {
+    const map: AsdpScheduleOverrideMap = {};
+    for (const item of asdpScheduleOverridesList) {
+      if (item && item.isActive !== false && item.id) {
+        map[item.id] = item;
+      }
+    }
+    return map;
+  }, [asdpScheduleOverridesList]);
   const [dataLoading, setDataLoading] = useState(true);
 
   // Active Navigation & Selection
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [videoWallHashActive, setVideoWallHashActive] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.location.hash === '#video-wall' : false
+  );
+  const [activeTab, setActiveTab] = useState<NavTab>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#video-wall'
+      ? 'rekap_pos'
+      : 'overview'
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncHash = () => {
+      const isHash = window.location.hash === '#video-wall';
+      setVideoWallHashActive(isHash);
+      if (isHash) {
+        setActiveTab('rekap_pos');
+      }
+    };
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
   const [previewMenuOpen, setPreviewMenuOpen] = useState(false);
   const [selectedOperationId, setSelectedOperationId] = useState<string>('');
   const [mapFocusTarget, setMapFocusTarget] = useState<MapFocusTarget | null>(null);
@@ -298,7 +447,8 @@ function AppContent() {
   const [passengerModalState, setPassengerModalState] = useState<{
     open: boolean;
     editing: PassengerLog | null;
-  }>({open: false, editing: null});
+    initialSmartMode?: SmartImportInputMode | null;
+  }>({open: false, editing: null, initialSmartMode: null});
   const [poskoModalState, setPoskoModalState] = useState<{
     open: boolean;
     mode: 'posko' | 'operation';
@@ -306,6 +456,14 @@ function AppContent() {
     editingOperation: Operation | null;
   }>({open: false, mode: 'posko', editing: null, editingOperation: null});
   const [leadershipReportOpen, setLeadershipReportOpen] = useState(false);
+  const [suratTugasOpen, setSuratTugasOpen] = useState(false);
+  const [createActivityPageOpen, setCreateActivityPageOpen] = useState(false);
+  const [preLoginOrgModalOpen, setPreLoginOrgModalOpen] = useState(false);
+  const [quickVerificationActive, setQuickVerificationActive] = useState(false);
+  const [pendingQuickIdentity, setPendingQuickIdentity] = useState<{
+    displayName: string;
+    nrp: string;
+  } | null>(null);
 
   const [mapPickForPosko, setMapPickForPosko] = useState(false);
   const [pickedCoords, setPickedCoords] = useState<{lat: number; lng: number} | null>(null);
@@ -337,6 +495,8 @@ function AppContent() {
   );
   const notifiedMacetIdsRef = useRef<Set<string>>(new Set());
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => isPosReportSfxMuted());
+  const sfxMutedRef = useRef(sfxMuted);
+  sfxMutedRef.current = sfxMuted;
   const [tomTomIncidents, setTomTomIncidents] = useState<TomTomTrafficIncident[]>([]);
   const [prayerGpsCoords, setPrayerGpsCoords] = useState<{lat: number; lng: number} | null>(null);
   const [prayerGpsLoading, setPrayerGpsLoading] = useState(false);
@@ -355,8 +515,26 @@ function AppContent() {
   const prayerNotifiedKeysRef = useRef<Set<string>>(new Set());
   const posChatsInitializedRef = useRef(false);
   const seenPoskoChatIdsRef = useRef<Set<string>>(new Set());
+  const dmChatsInitializedRef = useRef(false);
+  const seenDmChatIdsRef = useRef<Set<string>>(new Set());
+  const sessionContactSyncSignatureRef = useRef<string>('');
+  const passengerAlertsInitRef = useRef(false);
+  const seenPassengerAlertIdsRef = useRef<Set<string>>(new Set());
+  const attendanceAlertsInitRef = useRef(false);
+  const seenAttendanceStatusRef = useRef<Map<string, DutyStatus>>(new Map());
+  const broadcastAlertsInitRef = useRef(false);
+  const seenBroadcastAlertIdsRef = useRef<Set<string>>(new Set());
+  const poskosRef = useRef<Posko[]>([]);
+  const activeRolesRef = useRef<CanonicalDutyCategory[]>([]);
+  const effectiveIsAdminRef = useRef(false);
   const isExternalOfficerRef = useRef(false);
   const isPendingOrDisabledRef = useRef(true);
+  const [activeRoleFilter, setActiveRoleFilter] = useState<'ALL' | CanonicalDutyCategory>('ALL');
+  const [realtimeAlerts, setRealtimeAlerts] = useState<RealtimeAlertItem[]>([]);
+
+  const pushRealtimeAlert = useCallback((alert: RealtimeAlertItem) => {
+    setRealtimeAlerts((prev) => [alert, ...prev.filter((a) => a.id !== alert.id)].slice(0, 6));
+  }, []);
 
   useEffect(() => registerGlobalAudioUnlock(), []);
 
@@ -364,8 +542,8 @@ function AppContent() {
   const [profName, setProfName] = useState('');
   const [profPangkat, setProfPangkat] = useState('');
   const [profNrp, setProfNrp] = useState('');
-  const [profKesatuan, setProfKesatuan] = useState<Kesatuan>('Bidang Lalu Lintas (LLAJ)');
-  const [profDutyCategory, setProfDutyCategory] = useState<DutyCategory>('Pengatur Lalu Lintas');
+  const [profKesatuan, setProfKesatuan] = useState<Kesatuan>(DEFAULT_KESATUAN);
+  const [profDutyCategory, setProfDutyCategory] = useState<DutyCategory>('Petugas Gatur Lalin');
   const [profPhotoDataUrl, setProfPhotoDataUrl] = useState('');
   const [profSaving, setProfSaving] = useState(false);
 
@@ -392,46 +570,146 @@ function AppContent() {
   );
   const isActualAdmin = isBootstrappedAdmin || userBadge?.role === 'komandan';
 
-  // Effective UI role (supports Admin previewing either Petugas role)
+  // Effective UI role (supports Admin previewing each separated role & dual-role officers)
   const effectiveIsAdmin =
     isActualAdmin && (adminPreviewMode === 'auto' || adminPreviewMode === 'admin');
-  const effectiveDutyCategory: DutyCategory = useMemo(() => {
-    if (isActualAdmin && adminPreviewMode === 'petugas_lalin') return 'Pengatur Lalu Lintas';
-    if (isActualAdmin && adminPreviewMode === 'petugas_penumpang') return 'Pendataan Penumpang';
-    if (isActualAdmin && adminPreviewMode === 'petugas_luar') return 'Petugas Luar Dishub';
-    return (
-      userBadge?.dutyCategory || (isActualAdmin ? 'Koordinator Admin' : 'Menunggu Penetapan')
-    );
-  }, [isActualAdmin, adminPreviewMode, userBadge]);
 
-  const isUserDisabled = Boolean(userBadge?.isDisabled) && !isBootstrappedAdmin;
-  const isExternalOfficer = !effectiveIsAdmin && effectiveDutyCategory === 'Petugas Luar Dishub';
+  const rawAssignedUserRoles = useMemo(
+    () => getUserDutyRoles(userBadge),
+    [userBadge]
+  );
+
+  const assignedUserRoles = useMemo(() => {
+    if (!isActualAdmin && isBkoAccessExpired(userBadge)) {
+      const nonBkoRoles = rawAssignedUserRoles.filter((r) => !isBkoDutyCategory(r));
+      if (nonBkoRoles.length > 0) {
+        return nonBkoRoles;
+      }
+    }
+    return rawAssignedUserRoles;
+  }, [isActualAdmin, userBadge, rawAssignedUserRoles]);
 
   useEffect(() => {
+    setActiveRoleFilter((prev) =>
+      prev !== 'ALL' && !assignedUserRoles.includes(prev) ? 'ALL' : prev
+    );
+  }, [userBadge?.uid, assignedUserRoles]);
+
+  const activeRoles: CanonicalDutyCategory[] = useMemo(() => {
+    if (isActualAdmin && adminPreviewMode !== 'auto' && adminPreviewMode !== 'admin') {
+      const previewDuty = previewModeToDutyCategory(adminPreviewMode);
+      if (previewDuty) return [previewDuty];
+    }
+    if (effectiveIsAdmin) return ['Admin Posko'];
+    if (activeRoleFilter !== 'ALL' && assignedUserRoles.includes(activeRoleFilter)) {
+      return [activeRoleFilter];
+    }
+    if (assignedUserRoles.length > 0) return assignedUserRoles;
+    return [normalizeDutyCategory(userBadge?.dutyCategory, isActualAdmin ? 'komandan' : 'petugas')];
+  }, [isActualAdmin, adminPreviewMode, effectiveIsAdmin, activeRoleFilter, assignedUserRoles, userBadge]);
+
+  const effectiveDutyCategory: DutyCategory = activeRoles[0] || 'Menunggu Penetapan';
+
+  const isUserDisabled = Boolean(userBadge?.isDisabled) && !isBootstrappedAdmin;
+  const isDataProcessor = !effectiveIsAdmin && activeRoles.includes('Pengolah Data');
+  const isExternalOfficer =
+    !effectiveIsAdmin && activeRoles.length > 0 && activeRoles.every(isBkoDutyCategory);
+
+  const rawRolesForChat = useMemo(() => {
+    if (assignedUserRoles.length > 0) return assignedUserRoles;
+    return userBadge
+      ? [normalizeDutyCategory(userBadge.dutyCategory, isActualAdmin ? 'komandan' : 'petugas')]
+      : [];
+  }, [assignedUserRoles, userBadge, isActualAdmin]);
+
+  const rawCanDataChat =
+    isActualAdmin || rawRolesForChat.some((r) => isDataChatDutyCategory(r));
+  const rawCanLalinChat =
+    isActualAdmin || rawRolesForChat.some((r) => isLalinChatDutyCategory(r));
+  const rawCanOperationalChat =
+    isActualAdmin ||
+    (!isUserDisabled && rawRolesForChat.some((r) => isOperationalDutyCategory(r)));
+
+  const hasDataProcessorAccess = isActualAdmin || hasAnyDutyRole(userBadge, 'Pengolah Data');
+  const hasCoordinatorAccess =
+    !hasDataProcessorAccess && hasAnyDutyRole(userBadge, 'Koordinator Pos');
+  const assignedCoordinatorIdsKey = (userBadge?.assignedPoskoIds || []).join(',');
+
+  useEffect(() => {
+    poskosRef.current = poskos;
+  }, [poskos]);
+
+  useEffect(() => {
+    activeRolesRef.current = activeRoles;
+    effectiveIsAdminRef.current = effectiveIsAdmin;
     isExternalOfficerRef.current = isExternalOfficer;
     isPendingOrDisabledRef.current =
       isUserDisabled || (!effectiveIsAdmin && effectiveDutyCategory === 'Menunggu Penetapan');
-  }, [isExternalOfficer, isUserDisabled, effectiveIsAdmin, effectiveDutyCategory]);
+  }, [activeRoles, isExternalOfficer, isUserDisabled, effectiveIsAdmin, effectiveDutyCategory]);
+
+  const activeOperation = useMemo(
+    () => operations.find((o) => o.id === selectedOperationId) || operations[0] || null,
+    [operations, selectedOperationId]
+  );
+
+  const activePoskos = useMemo(() => {
+    if (!activeOperation) return poskos;
+    return poskos.filter((p) => p.operationId === activeOperation.id);
+  }, [poskos, activeOperation]);
+
+  const registeredHubLocations = useMemo(
+    () => activePoskos.filter((p) => isPassengerLocationType(p.type)),
+    [activePoskos]
+  );
+
+  const activeAssignments = useMemo(() => {
+    if (!activeOperation) return poskoAssignments;
+    return poskoAssignments.filter((a) => a.operationId === activeOperation.id);
+  }, [poskoAssignments, activeOperation]);
+
+  const hasFullHubInputRole =
+    activeRoles.includes('Pengolah Data') || activeRoles.includes('Petugas BKO');
+
+  const {
+    assignedSimpulDataPoskos,
+    passengerInputPoskos: assignedPassengerPoskos,
+  } = useMemo(
+    () =>
+      getUserAssignedPassengerPoskos({
+        userBadge,
+        poskos: activePoskos,
+        assignments: activeAssignments,
+        isAdmin: effectiveIsAdmin,
+        hasFullHubRole: hasFullHubInputRole,
+      }),
+    [userBadge, activePoskos, activeAssignments, effectiveIsAdmin, hasFullHubInputRole]
+  );
+
+  const hasAssignedSimpulDataEntry =
+    !isUserDisabled &&
+    activeRoles.some(isOperationalDutyCategory) &&
+    assignedSimpulDataPoskos.length > 0;
 
   const canAttend =
     !isUserDisabled &&
-    (effectiveIsAdmin ||
-      effectiveDutyCategory === 'Pengatur Lalu Lintas' ||
-      effectiveDutyCategory === 'Pendataan Penumpang' ||
-      effectiveDutyCategory === 'Petugas Luar Dishub');
+    (effectiveIsAdmin || activeRoles.some(isOperationalDutyCategory));
   const canViewPassengerData =
     !isUserDisabled &&
     (effectiveIsAdmin ||
-      effectiveDutyCategory === 'Pendataan Penumpang' ||
-      effectiveDutyCategory === 'Petugas Luar Dishub');
+      hasFullHubInputRole ||
+      hasAssignedSimpulDataEntry);
   const canInputPassengerData =
     !isUserDisabled &&
-    (effectiveDutyCategory === 'Pendataan Penumpang' ||
-      effectiveDutyCategory === 'Petugas Luar Dishub');
+    (hasFullHubInputRole || hasAssignedSimpulDataEntry);
 
   useEffect(() => {
-    if (isExternalOfficer && !['recap', 'passengers', 'nataru', 'profile'].includes(activeTab)) {
-      setActiveTab('recap');
+    if (isExternalOfficer) {
+      const allowedTabs = canAttend
+        ? ['recap', 'passengers', 'nataru', 'struktur', 'profile']
+        : ['passengers', 'nataru', 'struktur', 'profile'];
+      if (!allowedTabs.includes(activeTab)) {
+        setActiveTab(canAttend ? 'recap' : 'profile');
+      }
     } else if (activeTab === 'passengers' && !canViewPassengerData) {
       setActiveTab('overview');
     } else if (activeTab === 'recap' && !canAttend) {
@@ -465,12 +743,18 @@ function AppContent() {
   }, []);
 
   const handleRequestBrowserNotif = useCallback(async () => {
+    unlockNotificationAudio();
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     try {
       const perm = await Notification.requestPermission();
       setBrowserNotifPerm(perm);
       if (perm === 'granted') {
-        showToast('Notifikasi kemacetan wilayah Banten pada peramban diaktifkan.');
+        void requestBackgroundSyncNow();
+        showToast('Notifikasi & pemantauan latar belakang wilayah Banten diaktifkan.');
+      } else if (perm === 'denied') {
+        showToast(
+          'Izin notifikasi diblokir browser. Buka pengaturan situs pada ikon gembok bilah alamat untuk mengaktifkannya.'
+        );
       }
     } catch {
       // Ignore permission rejection in restricted iframes
@@ -493,31 +777,28 @@ function AppContent() {
           .join(', ');
         showToast(`PERINGATAN MACET BANTEN: ${summaryText}`);
 
-        if (
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          try {
-            new Notification('Terpantau Macet di Wilayah Banten — Dishub Banten', {
-              body: summaryText,
-            });
-          } catch {
-            // Ignore browser notification errors in restricted contexts
-          }
-        }
+        void showSwNotification({
+          title: 'Terpantau Macet di Wilayah Banten — Dishub Banten',
+          body: summaryText,
+          tag: 'banten-traffic-macet',
+          renotify: true,
+          requireInteraction: true,
+          silent: sfxMutedRef.current,
+          data: {kind: 'traffic', url: '/'},
+        });
       }
     },
     [showToast]
   );
 
   useEffect(() => {
-    const handler = (ev: Event) => {
-      const detail = (ev as CustomEvent<{reason?: 'quota' | 'invalid_key'}>).detail;
-      setTrafficQuotaStatus(detail?.reason || 'quota');
+    const onGmpQuota = () => {
+      setGmpQuotaExceeded(true);
     };
-    window.addEventListener('tomtom-quota-exceeded', handler);
-    return () => window.removeEventListener('tomtom-quota-exceeded', handler);
+    window.addEventListener('gmp-quota-exceeded', onGmpQuota);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onGmpQuota);
+    };
   }, []);
 
   // Subscribe to in-memory Google Drive access token
@@ -552,6 +833,7 @@ function AppContent() {
         setDriveError(null);
         setUserBadge(null);
         setAllUsers([]);
+        setCustomEmployees([]);
         setOperations([]);
         setPoskos([]);
         setPoskoAssignments([]);
@@ -567,24 +849,9 @@ function AppContent() {
 
         if (badgeSnap.exists()) {
           const data = badgeSnap.data() as Partial<UserBadge>;
-          const validKesatuan =
-            data.kesatuan && KESATUAN_OPTIONS.includes(data.kesatuan)
-              ? data.kesatuan
-              : 'Bidang Lalu Lintas (LLAJ)';
+          const validKesatuan = normalizeKesatuan(data.kesatuan);
           const role = data.role === 'komandan' ? 'komandan' : 'petugas';
-          const dutyCategory: DutyCategory =
-            data.dutyCategory &&
-            [
-              'Menunggu Penetapan',
-              'Pengatur Lalu Lintas',
-              'Pendataan Penumpang',
-              'Petugas Luar Dishub',
-              'Koordinator Admin',
-            ].includes(data.dutyCategory)
-              ? data.dutyCategory
-              : role === 'komandan'
-                ? 'Koordinator Admin'
-                : 'Menunggu Penetapan';
+          const dutyCategory: DutyCategory = normalizeDutyCategory(data.dutyCategory, role);
           const employmentType: EmploymentType | undefined =
             data.employmentType === 'dishub_banten' || data.employmentType === 'eksternal'
               ? data.employmentType
@@ -597,6 +864,15 @@ function AppContent() {
             pangkat: data.pangkat || '',
             kesatuan: validKesatuan,
             dutyCategory,
+            secondaryDutyCategory: data.secondaryDutyCategory
+              ? normalizeDutyCategory(data.secondaryDutyCategory, role)
+              : '',
+            assignedPoskoIds: Array.isArray(data.assignedPoskoIds)
+              ? data.assignedPoskoIds.filter((id): id is string => typeof id === 'string')
+              : [],
+            bkoStartDate: typeof data.bkoStartDate === 'string' ? data.bkoStartDate : '',
+            bkoEndDate: typeof data.bkoEndDate === 'string' ? data.bkoEndDate : '',
+            bkoExpiresAt: data.bkoExpiresAt ?? null,
             role,
             employmentType,
             externalInstitution:
@@ -624,14 +900,14 @@ function AppContent() {
               ? 'komandan'
               : 'petugas';
           const dutyCategory: DutyCategory =
-            role === 'komandan' ? 'Koordinator Admin' : 'Menunggu Penetapan';
+            role === 'komandan' ? 'Admin Posko' : 'Menunggu Penetapan';
 
           const newBadge = {
             uid: currentUser.uid,
             displayName: defaultName.length >= 2 ? defaultName : 'Petugas Dishub Banten',
             nrp: '',
             pangkat: role === 'komandan' ? 'Admin Posko Dishub' : 'Petugas Baru',
-            kesatuan: 'Bidang Lalu Lintas (LLAJ)' as Kesatuan,
+            kesatuan: DEFAULT_KESATUAN,
             dutyCategory,
             role,
             ...(role === 'komandan' ? {employmentType: 'dishub_banten' as EmploymentType} : {}),
@@ -679,6 +955,34 @@ function AppContent() {
           });
         }
       } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          console.warn(
+            `Firestore sedang offline saat memuat profil users/${currentUser.uid}; menunggu sinkronisasi otomatis.`
+          );
+          if (
+            currentUser.emailVerified &&
+            currentUser.email?.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+          ) {
+            setUserBadge((prev) =>
+              prev ?? {
+                uid: currentUser.uid,
+                displayName: currentUser.displayName || 'Admin Posko Dishub',
+                nrp: '',
+                pangkat: 'Admin Posko Dishub',
+                kesatuan: DEFAULT_KESATUAN,
+                dutyCategory: 'Admin Posko',
+                role: 'komandan',
+                employmentType: 'dishub_banten',
+                externalInstitution: '',
+                identitySubmitted: true,
+                photoDataUrl: '',
+                profileCompleted: true,
+              }
+            );
+          }
+          setToastMessage('Koneksi Firestore sedang offline atau lambat. Menunggu sinkronisasi otomatis...');
+          return;
+        }
         handleFirestoreError(err, OperationType.GET, `users/${currentUser.uid}`);
       }
     });
@@ -711,6 +1015,11 @@ function AppContent() {
         }
       },
       (err) => {
+        if (isFirestoreOfflineError(err)) {
+          console.warn('Firestore offline saat memuat operations; menunggu sinkronisasi.');
+          setDataLoading(false);
+          return;
+        }
         if (user) {
           handleFirestoreError(err, OperationType.LIST, 'operations');
         } else {
@@ -730,7 +1039,13 @@ function AppContent() {
             list.sort((a, b) => a.code.localeCompare(b.code));
             setPoskos(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'poskos')
+          (err) => {
+            if (isFirestoreOfflineError(err)) {
+              console.warn('Firestore offline saat memuat poskos; menggunakan cache lokal.');
+              return;
+            }
+            handleFirestoreError(err, OperationType.LIST, 'poskos');
+          }
         )
       : () => {};
 
@@ -748,51 +1063,366 @@ function AppContent() {
       }
     );
 
-    posChatsInitializedRef.current = false;
-    seenPoskoChatIdsRef.current = new Set();
+    const overridesQuery = isBootstrappedAdmin
+      ? collection(db, 'railwayPointOverrides')
+      : query(collection(db, 'railwayPointOverrides'), where('isActive', '==', true));
 
-    const unsubPoskoChats = user
-      ? onSnapshot(
-          isBootstrappedAdmin
-            ? collection(db, 'poskoChats')
-            : query(collection(db, 'poskoChats'), where('isActive', '==', true)),
-          (snap) => {
-            const list = snap.docs.map((d) => d.data() as PoskoChatMessage);
-            list.sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
-            setPoskoChats(list);
+    const unsubRailOverrides = onSnapshot(
+      overridesQuery,
+      (snap) => {
+        setRailwayPointOverridesList(
+          snap.docs.map((d) => d.data() as RailwayPointOverride)
+        );
+      },
+      (err) => {
+        console.warn('RailwayPointOverrides subscription warning:', err);
+      }
+    );
 
-            if (!posChatsInitializedRef.current) {
-              seenPoskoChatIdsRef.current = new Set(list.map((m) => m.id));
-              posChatsInitializedRef.current = true;
-              return;
-            }
+    const asdpOverridesQuery = isBootstrappedAdmin
+      ? collection(db, 'asdpScheduleOverrides')
+      : query(collection(db, 'asdpScheduleOverrides'), where('isActive', '==', true));
 
-            const incomingNew = list.filter(
-              (m) => !seenPoskoChatIdsRef.current.has(m.id) && m.senderUid !== user.uid
-            );
-            seenPoskoChatIdsRef.current = new Set(list.map((m) => m.id));
-
-            if (
-              incomingNew.length > 0 &&
-              !isExternalOfficerRef.current &&
-              !isPendingOrDisabledRef.current
-            ) {
-              const latest = incomingNew[incomingNew.length - 1];
-              playPosReportNotificationSfx(latest.condition);
-              showToast(`Laporan Pos ${latest.poskoCode} (${latest.condition}): ${latest.senderName}`);
-            }
-          },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'poskoChats')
-        )
-      : () => {};
+    const unsubAsdpOverrides = onSnapshot(
+      asdpOverridesQuery,
+      (snap) => {
+        setAsdpScheduleOverridesList(
+          snap.docs.map((d) => d.data() as AsdpScheduleOverride)
+        );
+      },
+      (err) => {
+        console.warn('AsdpScheduleOverrides subscription warning:', err);
+      }
+    );
 
     return () => {
       unsubOps();
       unsubPoskos();
       unsubShiftConfig();
-      unsubPoskoChats();
+      unsubRailOverrides();
+      unsubAsdpOverrides();
     };
-  }, [authReady, user, isBootstrappedAdmin, showToast]);
+  }, [authReady, user, isBootstrappedAdmin]);
+
+  // Role-Scoped Chat Categories (global, grup_data, grup_lalin), Direct Messages (pribadi), & Active Session Contacts
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) {
+      setPoskoChats([]);
+      setDirectMessages([]);
+      setSessionContacts([]);
+      return;
+    }
+
+    const notifyIncomingChatMessages = (incomingNew: PoskoChatMessage[]) => {
+      if (incomingNew.length === 0 || isPendingOrDisabledRef.current) return;
+      const perms = resolveChatPermissions({
+        isAdmin: effectiveIsAdminRef.current,
+        roles: activeRolesRef.current,
+        isDisabled: false,
+      });
+      const visibleIncoming = incomingNew.filter((m) =>
+        canAccessChatMessage({
+          msg: m,
+          currentUserUid: user.uid,
+          isAdmin: effectiveIsAdminRef.current,
+          canDataChat: perms.canDataChat,
+          canLalinChat: perms.canLalinChat,
+          canUseChat: perms.canUseChat,
+        })
+      );
+      if (visibleIncoming.length === 0) return;
+
+      const latest = visibleIncoming[visibleIncoming.length - 1];
+      const msgCategory = resolveChatMessageCategory(latest);
+      if (msgCategory === 'grup_lalin' && isExternalOfficerRef.current) return;
+
+      const targetPosko = poskosRef.current.find((p) => p.id === latest.poskoId);
+      const isTrainAlert =
+        msgCategory === 'grup_lalin' &&
+        (latest.condition === 'Kereta Lewat' || isPosPjlType(targetPosko?.type));
+      const isEmergencyOrTraffic =
+        msgCategory === 'grup_lalin' &&
+        (latest.condition === 'Macet' || latest.condition === 'Kejadian Darurat');
+      const tone: RealtimeAlertItem['tone'] = isTrainAlert
+        ? 'yellow'
+        : isEmergencyOrTraffic
+          ? 'red'
+          : msgCategory === 'pribadi' || msgCategory === 'grup_data'
+            ? 'info'
+            : 'emerald';
+
+      playPosReportNotificationSfx(msgCategory === 'grup_lalin' ? latest.condition : 'Lancar');
+
+      const toastTitle =
+        msgCategory === 'pribadi'
+          ? `Pesan pribadi dari ${latest.senderName}`
+          : msgCategory === 'grup_data'
+            ? `Grup Data · ${latest.senderName}: ${latest.message || latest.templateLabel}`
+            : msgCategory === 'global'
+              ? `Global Grup · ${latest.senderName}: ${latest.message || latest.templateLabel}`
+              : `Laporan Pos ${latest.poskoCode} (${latest.condition}): ${latest.senderName}`;
+
+      const alertTitle =
+        msgCategory === 'pribadi'
+          ? `Chat Pribadi · ${latest.senderName}`
+          : msgCategory === 'grup_data'
+            ? `Grup Data · ${latest.senderName}`
+            : msgCategory === 'global'
+              ? `Global Grup · ${latest.senderName}`
+              : isTrainAlert
+                ? `POS PJL · ${latest.condition} (${latest.poskoCode})`
+                : `${latest.condition} · ${latest.poskoCode}`;
+
+      showToast(toastTitle);
+      pushRealtimeAlert({
+        id: `chat-${latest.id}`,
+        category: 'chat',
+        tone,
+        title: alertTitle,
+        subtitle:
+          msgCategory === 'grup_lalin'
+            ? `${latest.senderName}: ${latest.message || latest.templateLabel}`
+            : latest.message || latest.attachmentName || latest.templateLabel,
+        timestampLabel: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        focusTarget:
+          typeof latest.reportLat === 'number' && typeof latest.reportLng === 'number'
+            ? {
+                lat: latest.reportLat,
+                lng: latest.reportLng,
+                zoom: 16,
+                label: latest.poskoName,
+              }
+            : msgCategory === 'grup_lalin' && targetPosko
+              ? {
+                  lat: targetPosko.lat,
+                  lng: targetPosko.lng,
+                  zoom: 16,
+                  label: targetPosko.name,
+                }
+              : undefined,
+      });
+
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        void showSwNotification({
+          title: alertTitle,
+          body: `${latest.senderName}: ${latest.message || latest.templateLabel}`,
+          tag: `chat-${latest.id}`,
+          requireInteraction: isTrainAlert || isEmergencyOrTraffic,
+          silent: sfxMutedRef.current,
+          data: {kind: 'chat', poskoId: latest.poskoId, url: '/'},
+        });
+      }
+    };
+
+    const unsubscribers: Array<() => void> = [];
+
+    // 1. Group/Global Posko Chats (strictly role-scoped single-field queries)
+    posChatsInitializedRef.current = false;
+    seenPoskoChatIdsRef.current = new Set();
+
+    if (rawCanOperationalChat) {
+      const bucketMap = new Map<string, PoskoChatMessage[]>();
+      const emitMergedGroupChats = () => {
+        const merged = new Map<string, PoskoChatMessage>();
+        for (const items of bucketMap.values()) {
+          for (const item of items) {
+            if (isBootstrappedAdmin || item.isActive !== false) {
+              merged.set(item.id, item);
+            }
+          }
+        }
+        const list = Array.from(merged.values());
+        list.sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+        setPoskoChats(list);
+
+        if (!posChatsInitializedRef.current) {
+          seenPoskoChatIdsRef.current = new Set(list.map((m) => m.id));
+          posChatsInitializedRef.current = true;
+          return;
+        }
+
+        const incomingNew = list.filter(
+          (m) => !seenPoskoChatIdsRef.current.has(m.id) && m.senderUid !== user.uid
+        );
+        seenPoskoChatIdsRef.current = new Set(list.map((m) => m.id));
+        notifyIncomingChatMessages(incomingNew);
+      };
+
+      const onGroupChatErr = (err: unknown) => {
+        if (isFirestoreOfflineError(err)) {
+          console.warn('Firestore offline saat memuat poskoChats; menggunakan cache lokal.');
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'poskoChats');
+      };
+
+      if (isBootstrappedAdmin) {
+        unsubscribers.push(
+          onSnapshot(
+            collection(db, 'poskoChats'),
+            (snap) => {
+              bucketMap.set(
+                'all',
+                snap.docs.map((d) => d.data() as PoskoChatMessage)
+              );
+              emitMergedGroupChats();
+            },
+            onGroupChatErr
+          )
+        );
+      } else {
+        unsubscribers.push(
+          onSnapshot(
+            query(collection(db, 'poskoChats'), where('chatCategory', '==', 'global')),
+            (snap) => {
+              bucketMap.set(
+                'global',
+                snap.docs.map((d) => d.data() as PoskoChatMessage)
+              );
+              emitMergedGroupChats();
+            },
+            onGroupChatErr
+          )
+        );
+
+        if (rawCanDataChat) {
+          unsubscribers.push(
+            onSnapshot(
+              query(collection(db, 'poskoChats'), where('chatCategory', '==', 'grup_data')),
+              (snap) => {
+                bucketMap.set(
+                  'grup_data',
+                  snap.docs.map((d) => d.data() as PoskoChatMessage)
+                );
+                emitMergedGroupChats();
+              },
+              onGroupChatErr
+            )
+          );
+        }
+
+        if (rawCanLalinChat) {
+          unsubscribers.push(
+            onSnapshot(
+              query(collection(db, 'poskoChats'), where('chatCategory', '==', 'grup_lalin')),
+              (snap) => {
+                bucketMap.set(
+                  'grup_lalin',
+                  snap.docs.map((d) => d.data() as PoskoChatMessage)
+                );
+                emitMergedGroupChats();
+              },
+              onGroupChatErr
+            )
+          );
+        }
+      }
+    } else {
+      setPoskoChats([]);
+    }
+
+    // 2. Private 1-on-1 Direct Messages (senderUid == uid OR recipientUid == uid)
+    dmChatsInitializedRef.current = false;
+    seenDmChatIdsRef.current = new Set();
+
+    if (rawCanOperationalChat) {
+      let sentDms: PoskoChatMessage[] = [];
+      let receivedDms: PoskoChatMessage[] = [];
+      const emitMergedDms = () => {
+        const merged = new Map<string, PoskoChatMessage>();
+        for (const item of sentDms) {
+          if (item.isActive !== false) merged.set(item.id, item);
+        }
+        for (const item of receivedDms) {
+          if (item.isActive !== false) merged.set(item.id, item);
+        }
+        const list = Array.from(merged.values());
+        list.sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+        setDirectMessages(list);
+
+        if (!dmChatsInitializedRef.current) {
+          seenDmChatIdsRef.current = new Set(list.map((m) => m.id));
+          dmChatsInitializedRef.current = true;
+          return;
+        }
+
+        const incomingNew = list.filter(
+          (m) => !seenDmChatIdsRef.current.has(m.id) && m.senderUid !== user.uid
+        );
+        seenDmChatIdsRef.current = new Set(list.map((m) => m.id));
+        notifyIncomingChatMessages(incomingNew);
+      };
+
+      const onDmErr = (err: unknown) => {
+        if (isFirestoreOfflineError(err)) {
+          console.warn('Firestore offline saat memuat directMessages; menggunakan cache lokal.');
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'directMessages');
+      };
+
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'directMessages'), where('senderUid', '==', user.uid)),
+          (snap) => {
+            sentDms = snap.docs.map((d) => d.data() as PoskoChatMessage);
+            emitMergedDms();
+          },
+          onDmErr
+        )
+      );
+
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'directMessages'), where('recipientUid', '==', user.uid)),
+          (snap) => {
+            receivedDms = snap.docs.map((d) => d.data() as PoskoChatMessage);
+            emitMergedDms();
+          },
+          onDmErr
+        )
+      );
+    } else {
+      setDirectMessages([]);
+    }
+
+    // 3. Active Session Contacts (PII-free presence directory for ongoing activity)
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, 'sessionContacts'), where('isActive', '==', true)),
+        (snap) => {
+          const list = snap.docs.map((d) => d.data() as SessionContact);
+          list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+          setSessionContacts(list);
+        },
+        (err) => {
+          if (isFirestoreOfflineError(err)) {
+            console.warn('Firestore offline saat memuat sessionContacts; menggunakan cache lokal.');
+            return;
+          }
+          console.warn('SessionContacts subscription warning:', err);
+        }
+      )
+    );
+
+    return () => {
+      for (const unsub of unsubscribers) {
+        unsub();
+      }
+    };
+  }, [
+    authReady,
+    user,
+    isBootstrappedAdmin,
+    rawCanOperationalChat,
+    rawCanDataChat,
+    rawCanLalinChat,
+    showToast,
+    pushRealtimeAlert,
+  ]);
 
   // Load local device activity photo gallery (IndexedDB)
   useEffect(() => {
@@ -825,36 +1455,23 @@ function AppContent() {
         list.sort((a, b) => a.officerName.localeCompare(b.officerName));
         setPoskoAssignments(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'poskoAssignments')
+      (err) => {
+        if (isFirestoreOfflineError(err)) {
+          console.warn('Firestore offline saat memuat poskoAssignments; menggunakan cache lokal.');
+          return;
+        }
+        handleFirestoreError(err, OperationType.LIST, 'poskoAssignments');
+      }
     );
-
-    const attQuery = isBootstrappedAdmin
-      ? collection(db, 'attendances')
-      : query(collection(db, 'attendances'), where('recordedByUid', '==', user.uid));
 
     const unsubSelfBadge = onSnapshot(
       doc(db, 'users', user.uid),
       (snap) => {
         if (!snap.exists()) return;
         const data = snap.data() as Partial<UserBadge>;
-        const validKesatuan =
-          data.kesatuan && KESATUAN_OPTIONS.includes(data.kesatuan)
-            ? data.kesatuan
-            : 'Bidang Lalu Lintas (LLAJ)';
+        const validKesatuan = normalizeKesatuan(data.kesatuan);
         const role = data.role === 'komandan' ? 'komandan' : 'petugas';
-        const dutyCategory: DutyCategory =
-          data.dutyCategory &&
-          [
-            'Menunggu Penetapan',
-            'Pengatur Lalu Lintas',
-            'Pendataan Penumpang',
-            'Petugas Luar Dishub',
-            'Koordinator Admin',
-          ].includes(data.dutyCategory)
-            ? data.dutyCategory
-            : role === 'komandan'
-              ? 'Koordinator Admin'
-              : 'Menunggu Penetapan';
+        const dutyCategory: DutyCategory = normalizeDutyCategory(data.dutyCategory, role);
         const employmentType: EmploymentType | undefined =
           data.employmentType === 'dishub_banten' || data.employmentType === 'eksternal'
             ? data.employmentType
@@ -867,6 +1484,15 @@ function AppContent() {
           pangkat: data.pangkat || '',
           kesatuan: validKesatuan,
           dutyCategory,
+          secondaryDutyCategory: data.secondaryDutyCategory
+            ? normalizeDutyCategory(data.secondaryDutyCategory, role)
+            : '',
+          assignedPoskoIds: Array.isArray(data.assignedPoskoIds)
+            ? data.assignedPoskoIds.filter((id): id is string => typeof id === 'string')
+            : [],
+          bkoStartDate: typeof data.bkoStartDate === 'string' ? data.bkoStartDate : '',
+          bkoEndDate: typeof data.bkoEndDate === 'string' ? data.bkoEndDate : '',
+          bkoExpiresAt: data.bkoExpiresAt ?? null,
           role,
           employmentType,
           externalInstitution:
@@ -884,15 +1510,22 @@ function AppContent() {
         setProfDutyCategory(resolved.dutyCategory);
         setProfPhotoDataUrl(resolved.photoDataUrl || '');
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${user.uid}`)
+      (err) => {
+        if (isFirestoreOfflineError(err)) {
+          console.warn(`Firestore offline saat memuat users/${user.uid}; menggunakan cache lokal.`);
+          return;
+        }
+        handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+      }
     );
 
-    const unsubAllUsers = isBootstrappedAdmin
+    const unsubAllUsers = hasDataProcessorAccess
       ? onSnapshot(
           collection(db, 'users'),
           (snap) => {
             const list = snap.docs.map((d) => {
               const data = d.data() as Partial<UserBadge>;
+              const role = data.role === 'komandan' ? 'komandan' : 'petugas';
               const employmentType: EmploymentType | undefined =
                 data.employmentType === 'dishub_banten' || data.employmentType === 'eksternal'
                   ? data.employmentType
@@ -902,22 +1535,18 @@ function AppContent() {
                 displayName: data.displayName || 'Petugas Dishub Banten',
                 nrp: data.nrp || '',
                 pangkat: data.pangkat || '',
-                kesatuan:
-                  data.kesatuan && KESATUAN_OPTIONS.includes(data.kesatuan)
-                    ? data.kesatuan
-                    : 'Bidang Lalu Lintas (LLAJ)',
-                dutyCategory:
-                  data.dutyCategory &&
-                  [
-                    'Menunggu Penetapan',
-                    'Pengatur Lalu Lintas',
-                    'Pendataan Penumpang',
-                    'Petugas Luar Dishub',
-                    'Koordinator Admin',
-                  ].includes(data.dutyCategory)
-                    ? data.dutyCategory
-                    : 'Menunggu Penetapan',
-                role: data.role === 'komandan' ? 'komandan' : 'petugas',
+                kesatuan: normalizeKesatuan(data.kesatuan),
+                dutyCategory: normalizeDutyCategory(data.dutyCategory, role),
+                secondaryDutyCategory: data.secondaryDutyCategory
+                  ? normalizeDutyCategory(data.secondaryDutyCategory, role)
+                  : '',
+                assignedPoskoIds: Array.isArray(data.assignedPoskoIds)
+                  ? data.assignedPoskoIds.filter((id): id is string => typeof id === 'string')
+                  : [],
+                bkoStartDate: typeof data.bkoStartDate === 'string' ? data.bkoStartDate : '',
+                bkoEndDate: typeof data.bkoEndDate === 'string' ? data.bkoEndDate : '',
+                bkoExpiresAt: data.bkoExpiresAt ?? null,
+                role,
                 employmentType,
                 externalInstitution:
                   typeof data.externalInstitution === 'string' ? data.externalInstitution : '',
@@ -929,20 +1558,173 @@ function AppContent() {
             });
             setAllUsers(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+          (err) => {
+            if (isFirestoreOfflineError(err)) {
+              console.warn('Firestore offline saat memuat users; menggunakan cache lokal.');
+              return;
+            }
+            handleFirestoreError(err, OperationType.LIST, 'users');
+          }
         )
       : () => {};
 
-    const unsubAtt = onSnapshot(
-      attQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as Attendance);
-        list.sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0));
-        setAttendances(list);
+    attendanceAlertsInitRef.current = false;
+    seenAttendanceStatusRef.current = new Map();
+
+    const handleAttendanceSnapshotList = (list: Attendance[]) => {
+      list.sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0));
+      setAttendances(list);
+      setDataLoading(false);
+
+      if (!attendanceAlertsInitRef.current) {
+        const initMap = new Map<string, DutyStatus>();
+        for (const item of list) initMap.set(item.id, item.dutyStatus);
+        seenAttendanceStatusRef.current = initMap;
+        attendanceAlertsInitRef.current = true;
+        return;
+      }
+
+      if (!isPendingOrDisabledRef.current) {
+        const prevMap = seenAttendanceStatusRef.current;
+        for (const item of list) {
+          const prevStatus = prevMap.get(item.id);
+          const isOwn = item.recordedByUid === user.uid || item.userId === user.uid;
+          if (!prevStatus) {
+            if (!isOwn || hasDataProcessorAccess || hasCoordinatorAccess) {
+              pushRealtimeAlert({
+                id: `att-in-${item.id}`,
+                category: 'attendance',
+                tone: 'emerald',
+                title: `Absen Masuk · ${item.officerName}`,
+                subtitle: `${item.poskoName}${item.attendanceTaskRole ? ` (${item.attendanceTaskRole})` : ''}`,
+                timestampLabel: new Date().toLocaleTimeString('id-ID', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+                focusTarget: {
+                  lat: item.lat,
+                  lng: item.lng,
+                  zoom: 16,
+                  label: item.officerName,
+                },
+              });
+              if (!isExternalOfficerRef.current) {
+                playPosReportNotificationSfx('Lancar');
+              }
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                void showSwNotification({
+                  title: `Absen Masuk · ${item.officerName}`,
+                  body: `${item.poskoName}${item.attendanceTaskRole ? ` (${item.attendanceTaskRole})` : ''}`,
+                  tag: `att-in-${item.id}`,
+                  silent: sfxMutedRef.current,
+                  data: {kind: 'attendance', url: '/'},
+                });
+              }
+            }
+          } else if (prevStatus !== 'Selesai Tugas' && item.dutyStatus === 'Selesai Tugas') {
+            pushRealtimeAlert({
+              id: `att-out-${item.id}`,
+              category: 'attendance',
+              tone: 'amber',
+              title: `Selesai Tugas · ${item.officerName}`,
+              subtitle: `${item.poskoName}${
+                typeof item.distanceMovedMeters === 'number' && item.distanceMovedMeters > 0
+                  ? ` · Gerak ${Math.round(item.distanceMovedMeters)} m`
+                  : ''
+              }`,
+              timestampLabel: new Date().toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+              focusTarget: {
+                lat: item.lat,
+                lng: item.lng,
+                zoom: 16,
+                label: item.officerName,
+              },
+            });
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+              void showSwNotification({
+                title: `Selesai Tugas · ${item.officerName}`,
+                body: item.poskoName,
+                tag: `att-out-${item.id}`,
+                silent: sfxMutedRef.current,
+                data: {kind: 'attendance', url: '/'},
+              });
+            }
+          }
+        }
+      }
+
+      const nextMap = new Map<string, DutyStatus>();
+      for (const item of list) nextMap.set(item.id, item.dutyStatus);
+      seenAttendanceStatusRef.current = nextMap;
+    };
+
+    const coordPoskoBatch = assignedCoordinatorIdsKey
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+
+    let unsubAtt: () => void;
+    const onAttError = (err: unknown) => {
+      if (isFirestoreOfflineError(err)) {
+        console.warn('Firestore offline saat memuat attendances; menggunakan cache lokal.');
         setDataLoading(false);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'attendances')
-    );
+        return;
+      }
+      handleFirestoreError(err, OperationType.LIST, 'attendances');
+    };
+    if (hasDataProcessorAccess) {
+      unsubAtt = onSnapshot(
+        collection(db, 'attendances'),
+        (snap) => {
+          handleAttendanceSnapshotList(snap.docs.map((d) => d.data() as Attendance));
+        },
+        onAttError
+      );
+    } else if (hasCoordinatorAccess && coordPoskoBatch.length > 0) {
+      let ownAttList: Attendance[] = [];
+      let coordAttList: Attendance[] = [];
+      const emitMergedAtt = () => {
+        const merged = new Map<string, Attendance>();
+        for (const a of ownAttList) merged.set(a.id, a);
+        for (const a of coordAttList) merged.set(a.id, a);
+        handleAttendanceSnapshotList(Array.from(merged.values()));
+      };
+      const unsubOwnAtt = onSnapshot(
+        query(collection(db, 'attendances'), where('recordedByUid', '==', user.uid)),
+        (snap) => {
+          ownAttList = snap.docs.map((d) => d.data() as Attendance);
+          emitMergedAtt();
+        },
+        onAttError
+      );
+      const unsubCoordAtt = onSnapshot(
+        query(collection(db, 'attendances'), where('poskoId', 'in', coordPoskoBatch)),
+        (snap) => {
+          coordAttList = snap.docs.map((d) => d.data() as Attendance);
+          emitMergedAtt();
+        },
+        onAttError
+      );
+      unsubAtt = () => {
+        unsubOwnAtt();
+        unsubCoordAtt();
+      };
+    } else {
+      unsubAtt = onSnapshot(
+        query(collection(db, 'attendances'), where('recordedByUid', '==', user.uid)),
+        (snap) => {
+          handleAttendanceSnapshotList(snap.docs.map((d) => d.data() as Attendance));
+        },
+        onAttError
+      );
+    }
+
+    broadcastAlertsInitRef.current = false;
+    seenBroadcastAlertIdsRef.current = new Set();
 
     const unsubBroadcasts = user.emailVerified
       ? onSnapshot(
@@ -951,9 +1733,86 @@ function AppContent() {
             const list = snap.docs.map((d) => d.data() as AdminBroadcast);
             list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
             setBroadcasts(list);
+
+            if (!broadcastAlertsInitRef.current) {
+              seenBroadcastAlertIdsRef.current = new Set(list.map((b) => b.id));
+              broadcastAlertsInitRef.current = true;
+              return;
+            }
+
+            const newBroadcasts = list.filter(
+              (b) => !seenBroadcastAlertIdsRef.current.has(b.id) && b.senderUid !== user.uid
+            );
+            seenBroadcastAlertIdsRef.current = new Set(list.map((b) => b.id));
+
+            if (
+              newBroadcasts.length > 0 &&
+              !isExternalOfficerRef.current &&
+              !isPendingOrDisabledRef.current
+            ) {
+              const latest = newBroadcasts[0];
+              const matchesUser =
+                hasDataProcessorAccess ||
+                latest.targetAudience === 'Semua Petugas' ||
+                activeRolesRef.current.some((r) =>
+                  doesAudienceMatchDutyCategory(latest.targetAudience, r)
+                );
+              if (matchesUser) {
+                pushRealtimeAlert({
+                  id: `bcast-${latest.id}`,
+                  category: 'broadcast',
+                  tone:
+                    latest.priority === 'Siaga'
+                      ? 'red'
+                      : latest.priority === 'Penting'
+                        ? 'amber'
+                        : 'info',
+                  title: `[${latest.priority}] ${latest.title}`,
+                  subtitle: `${latest.senderName}: ${latest.message}`,
+                  timestampLabel: new Date().toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                });
+                if (latest.priority === 'Siaga') {
+                  playUrgentBroadcastSfx();
+                }
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                  void showSwNotification({
+                    title: `[${latest.priority}] ${latest.title}`,
+                    body: `${latest.senderName}: ${latest.message}`,
+                    tag: `bcast-${latest.id}`,
+                    renotify: latest.priority === 'Siaga',
+                    requireInteraction: latest.priority === 'Siaga',
+                    silent: sfxMutedRef.current,
+                    data: {kind: 'broadcast', url: '/'},
+                  });
+                }
+              }
+            }
           },
           (err) => {
             console.warn('AdminBroadcasts subscription warning:', err);
+          }
+        )
+      : () => {};
+
+    const customEmployeesQuery = isBootstrappedAdmin
+      ? collection(db, 'dishubEmployees')
+      : query(collection(db, 'dishubEmployees'), where('isActive', '==', true));
+
+    const unsubCustomEmployees = user.emailVerified
+      ? onSnapshot(
+          customEmployeesQuery,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as CustomDishubEmployee)
+              .filter((e) => e.isActive !== false);
+            list.sort((a, b) => a.name.localeCompare(b.name));
+            setCustomEmployees(list);
+          },
+          (err) => {
+            console.warn('DishubEmployees subscription warning:', err);
           }
         )
       : () => {};
@@ -964,8 +1823,92 @@ function AppContent() {
       unsubAllUsers();
       unsubAtt();
       unsubBroadcasts();
+      unsubCustomEmployees();
     };
-  }, [authReady, user, isBootstrappedAdmin]);
+  }, [
+    authReady,
+    user,
+    isBootstrappedAdmin,
+    hasDataProcessorAccess,
+    hasCoordinatorAccess,
+    assignedCoordinatorIdsKey,
+    pushRealtimeAlert,
+  ]);
+
+  // Subscribe to structural organization officials (/orgOfficials, public-safe without NIP)
+  useEffect(() => {
+    if (!authReady) return;
+    const orgQuery = isActualAdmin
+      ? collection(db, 'orgOfficials')
+      : query(collection(db, 'orgOfficials'), where('isActive', '==', true));
+
+    const unsubOrg = onSnapshot(
+      orgQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as OrgOfficial);
+        setFirestoreOrgOfficials(list);
+      },
+      (err) => {
+        console.warn('OrgOfficials subscription warning:', err);
+      }
+    );
+
+    return () => unsubOrg();
+  }, [authReady, isActualAdmin]);
+
+  // Fetch isolated private NIPs for Admin & Surat Tugas ONLY
+  useEffect(() => {
+    if (!authReady || !user || !isActualAdmin) {
+      setOrgOfficialPrivateNips({});
+      return;
+    }
+    let active = true;
+    const ids = Array.from(
+      new Set([
+        ...DEFAULT_DISHUB_OFFICIALS.map((o) => o.id),
+        ...firestoreOrgOfficials.map((o) => o.id),
+      ])
+    );
+
+    void Promise.allSettled(
+      ids.map(async (id) => {
+        const snap = await getDoc(doc(db, 'orgOfficials', id, 'private', 'nip'));
+        if (!snap.exists()) return null;
+        const d = snap.data() as {nip?: string};
+        return {id, nip: String(d.nip || '').trim()};
+      })
+    ).then((results) => {
+      if (!active) return;
+      const next: Record<string, string> = {};
+      for (const res of results) {
+        if (res.status === 'fulfilled' && res.value) {
+          next[res.value.id] = res.value.nip;
+        }
+      }
+      setOrgOfficialPrivateNips(next);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, user, isActualAdmin, firestoreOrgOfficials]);
+
+  const publicOrgOfficials = useMemo(
+    () => mergeOrgOfficials(firestoreOrgOfficials, {}, false),
+    [firestoreOrgOfficials]
+  );
+
+  const adminOrgOfficials = useMemo(
+    () => mergeOrgOfficials(firestoreOrgOfficials, orgOfficialPrivateNips, isActualAdmin),
+    [firestoreOrgOfficials, orgOfficialPrivateNips, isActualAdmin]
+  );
+
+  const visibleOrgOfficials = effectiveIsAdmin ? adminOrgOfficials : publicOrgOfficials;
+
+  const centralizedEmployeeMasters = useMemo(
+    () => buildCentralizedEmployeeMasters(customEmployees, visibleOrgOfficials),
+    [customEmployees, visibleOrgOfficials]
+  );
 
   // Fetch private email & phone for Admin User Management
   useEffect(() => {
@@ -1055,9 +1998,12 @@ function AppContent() {
     }
 
     const passengerQuery =
-      user && isBootstrappedAdmin
+      user && hasDataProcessorAccess
         ? collection(db, 'passengerLogs')
         : query(collection(db, 'passengerLogs'), where('isPublished', '==', true));
+
+    passengerAlertsInitRef.current = false;
+    seenPassengerAlertIdsRef.current = new Set();
 
     const unsubPassengerLogs = onSnapshot(
       passengerQuery,
@@ -1069,8 +2015,61 @@ function AppContent() {
           return (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0);
         });
         setPassengerLogs(list);
+
+        if (!passengerAlertsInitRef.current) {
+          seenPassengerAlertIdsRef.current = new Set(list.map((l) => l.id));
+          passengerAlertsInitRef.current = true;
+          return;
+        }
+
+        const newLogs = list.filter(
+          (l) => !seenPassengerAlertIdsRef.current.has(l.id) && l.recordedByUid !== user?.uid
+        );
+        seenPassengerAlertIdsRef.current = new Set(list.map((l) => l.id));
+
+        if (
+          newLogs.length > 0 &&
+          user &&
+          !isExternalOfficerRef.current &&
+          !isPendingOrDisabledRef.current
+        ) {
+          const latest = newLogs[0];
+          const targetPosko = poskosRef.current.find((p) => p.id === latest.poskoId);
+          pushRealtimeAlert({
+            id: `pax-${latest.id}`,
+            category: 'passenger',
+            tone: 'info',
+            title: `Update Simpul · ${latest.hubName}`,
+            subtitle: `${latest.totalPassengers.toLocaleString('id-ID')} pnp · ${latest.vehicleCount.toLocaleString('id-ID')} kend (${latest.reporterName})`,
+            timestampLabel: new Date().toLocaleTimeString('id-ID', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            focusTarget: targetPosko
+              ? {
+                  lat: targetPosko.lat,
+                  lng: targetPosko.lng,
+                  zoom: 16,
+                  label: targetPosko.name,
+                }
+              : undefined,
+          });
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            void showSwNotification({
+              title: `Update Simpul · ${latest.hubName}`,
+              body: `${latest.totalPassengers.toLocaleString('id-ID')} pnp · ${latest.vehicleCount.toLocaleString('id-ID')} kend (${latest.reporterName})`,
+              tag: `pax-${latest.id}`,
+              silent: sfxMutedRef.current,
+              data: {kind: 'passenger', url: '/'},
+            });
+          }
+        }
       },
       (err) => {
+        if (isFirestoreOfflineError(err)) {
+          console.warn('Firestore offline saat memuat passengerLogs; menggunakan cache lokal.');
+          return;
+        }
         if (user) {
           handleFirestoreError(err, OperationType.LIST, 'passengerLogs');
         } else {
@@ -1080,37 +2079,202 @@ function AppContent() {
     );
 
     return () => unsubPassengerLogs();
-  }, [authReady, user, isBootstrappedAdmin, userBadge?.isDisabled]);
+  }, [authReady, user, hasDataProcessorAccess, userBadge?.isDisabled, pushRealtimeAlert]);
+
+  const refreshPassengerLogsNow = useCallback(async () => {
+    const isDisabledAccount = Boolean(userBadge?.isDisabled) && !isBootstrappedAdmin;
+    if (user && isDisabledAccount) return;
+    const passengerQuery =
+      user && hasDataProcessorAccess
+        ? collection(db, 'passengerLogs')
+        : query(collection(db, 'passengerLogs'), where('isPublished', '==', true));
+    try {
+      const snap = await getDocs(passengerQuery);
+      const list = snap.docs.map((d) => d.data() as PassengerLog);
+      list.sort((a, b) => {
+        const dateCmp = (b.logDate || '').localeCompare(a.logDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0);
+      });
+      setPassengerLogs(list);
+    } catch (err) {
+      if (!isFirestoreOfflineError(err)) {
+        console.warn('Gagal menyegarkan passengerLogs secara berkala:', err);
+      }
+    }
+  }, [user, hasDataProcessorAccess, userBadge?.isDisabled, isBootstrappedAdmin]);
 
   const shiftOptions = useMemo(
     () => getShiftOptionsFromConfig(shiftConfig),
     [shiftConfig]
   );
 
-  const activeOperation = useMemo(
-    () => operations.find((o) => o.id === selectedOperationId) || operations[0] || null,
-    [operations, selectedOperationId]
-  );
+  const userAssignedRoles = useMemo<OfficerTaskRole[]>(() => {
+    if (!userBadge) return [];
+    const normName = userBadge.displayName.trim().toLowerCase();
+    const normNrp = normalizeOfficialIdDigits(userBadge.nrp || '');
+    const roleSet = new Set<OfficerTaskRole>();
+    for (const a of activeAssignments) {
+      if (!a.isActive) continue;
+      const asgNip = normalizeOfficialIdDigits(a.nip || '');
+      const nipMatch = isMatchingNormalizedOfficialId({
+        idA: asgNip,
+        nameA: a.officerName,
+        idB: normNrp,
+        nameB: userBadge.displayName,
+        allowShortExactId: Boolean(a.isBko),
+      });
+      const hasConflict =
+        isFullOfficialIdLength(normNrp) && isFullOfficialIdLength(asgNip) && normNrp !== asgNip;
+      const nameMatch =
+        !hasConflict && Boolean(normName) && a.officerName.trim().toLowerCase() === normName;
+      if (nipMatch || nameMatch) {
+        for (const r of getAssignmentRoles(a)) roleSet.add(r);
+      }
+    }
+    return Array.from(roleSet);
+  }, [userBadge, activeAssignments]);
 
-  const activePoskos = useMemo(() => {
-    if (!activeOperation) return poskos;
-    return poskos.filter((p) => p.operationId === activeOperation.id);
-  }, [poskos, activeOperation]);
+  const coordinatorPoskoIds = useMemo<string[]>(() => {
+    if (effectiveIsAdmin || !activeRoles.includes('Koordinator Pos')) return [];
+    const set = new Set<string>(userBadge?.assignedPoskoIds || []);
+    if (userBadge) {
+      const normName = userBadge.displayName.trim().toLowerCase();
+      const normNrp = normalizeOfficialIdDigits(userBadge.nrp || '');
+      for (const a of activeAssignments) {
+        if (!a.isActive) continue;
+        if (!getAssignmentRoles(a).includes('Koordinator Pos')) continue;
+        const asgNip = normalizeOfficialIdDigits(a.nip || '');
+        const nipMatch = isMatchingNormalizedOfficialId({
+          idA: asgNip,
+          nameA: a.officerName,
+          idB: normNrp,
+          nameB: userBadge.displayName,
+          allowShortExactId: Boolean(a.isBko),
+        });
+        const hasConflict =
+          isFullOfficialIdLength(normNrp) && isFullOfficialIdLength(asgNip) && normNrp !== asgNip;
+        const nameMatch =
+          !hasConflict && Boolean(normName) && a.officerName.trim().toLowerCase() === normName;
+        if (nipMatch || nameMatch) {
+          set.add(a.poskoId);
+        }
+      }
+    }
+    return Array.from(set);
+  }, [effectiveIsAdmin, activeRoles, userBadge, activeAssignments]);
 
-  const registeredHubLocations = useMemo(
-    () => activePoskos.filter((p) => isPassengerLocationType(p.type)),
-    [activePoskos]
-  );
-
-  const activeAssignments = useMemo(() => {
-    if (!activeOperation) return poskoAssignments;
-    return poskoAssignments.filter((a) => a.operationId === activeOperation.id);
-  }, [poskoAssignments, activeOperation]);
+  const allMergedChats = useMemo(() => {
+    const map = new Map<string, PoskoChatMessage>();
+    for (const m of poskoChats) {
+      map.set(m.id, m);
+    }
+    for (const m of directMessages) {
+      map.set(m.id, m);
+    }
+    const merged = Array.from(map.values());
+    merged.sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
+    return merged;
+  }, [poskoChats, directMessages]);
 
   const activePoskoChats = useMemo(() => {
-    if (!activeOperation) return poskoChats;
-    return poskoChats.filter((c) => c.operationId === activeOperation.id);
-  }, [poskoChats, activeOperation]);
+    if (!activeOperation) return allMergedChats;
+    return allMergedChats.filter((c) => c.operationId === activeOperation.id);
+  }, [allMergedChats, activeOperation]);
+
+  // Publish active user presence to /sessionContacts/{userId} for the active session
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !userBadge) return;
+    const isBkoOnlyExpired =
+      !isActualAdmin &&
+      !isBootstrappedAdmin &&
+      isBkoAccessExpired(userBadge) &&
+      rawAssignedUserRoles.every(isBkoDutyCategory);
+    const shouldBeActive = Boolean(
+      rawCanOperationalChat &&
+        !isUserDisabled &&
+        !isBkoOnlyExpired &&
+        activeOperation?.id &&
+        (isActualAdmin || userBadge.profileCompleted)
+    );
+    const rawAssigned = getUserAssignedPoskos({
+      userBadge,
+      poskos: activePoskos,
+      assignments: activeAssignments,
+      isAdmin: isActualAdmin,
+    });
+    const primaryPosko = rawAssigned[0] || null;
+    const cleanName = sanitizeText(
+      userBadge.displayName || user.displayName || 'Petugas Dishub Banten',
+      FIELD_LIMITS.nameMax
+    );
+    const cleanRoleLabel = sanitizeText(
+      isActualAdmin
+        ? 'Admin Posko'
+        : rawRolesForChat
+            .filter((r) => r !== 'Menunggu Penetapan')
+            .map((r) => formatDutyCategoryLabel(r))
+            .join(' + ') || 'Petugas Dishub Banten',
+      FIELD_LIMITS.senderRoleLabelMax
+    );
+    const contactPayload = {
+      uid: user.uid,
+      operationId: activeOperation?.id || '',
+      displayName: cleanName.length >= 2 ? cleanName : 'Petugas Dishub Banten',
+      firstName: getFirstName(cleanName),
+      roleLabel: cleanRoleLabel,
+      poskoId: primaryPosko?.id || '',
+      poskoCode: sanitizeText(
+        isActualAdmin ? 'ADMIN' : primaryPosko?.code || '',
+        FIELD_LIMITS.codeMax
+      ),
+      poskoName: sanitizeText(
+        isActualAdmin ? 'Posko Induk' : primaryPosko?.name || '',
+        FIELD_LIMITS.nameMax
+      ),
+      canDataChat: rawCanDataChat,
+      canLalinChat: rawCanLalinChat,
+      isAdmin: isActualAdmin,
+      isActive: shouldBeActive,
+    };
+
+    const nextSig = JSON.stringify(contactPayload);
+    if (!shouldBeActive && !sessionContactSyncSignatureRef.current) {
+      return;
+    }
+    if (nextSig === sessionContactSyncSignatureRef.current) {
+      return;
+    }
+    sessionContactSyncSignatureRef.current = nextSig;
+
+    void setDoc(
+      doc(db, 'sessionContacts', user.uid),
+      {
+        ...contactPayload,
+        updatedAt: serverTimestamp(),
+      },
+      {merge: true}
+    ).catch((err) => {
+      if (!isFirestoreOfflineError(err)) {
+        console.warn('SessionContact sync warning:', err);
+      }
+    });
+  }, [
+    authReady,
+    user,
+    userBadge,
+    isActualAdmin,
+    isBootstrappedAdmin,
+    rawAssignedUserRoles,
+    rawCanOperationalChat,
+    isUserDisabled,
+    activeOperation?.id,
+    activePoskos,
+    activeAssignments,
+    rawRolesForChat,
+    rawCanDataChat,
+    rawCanLalinChat,
+  ]);
 
   const activePassengerLogs = useMemo(() => {
     if (!activeOperation) return passengerLogs;
@@ -1156,10 +2320,9 @@ function AppContent() {
   }, [showToast]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    return subscribeBackgroundInterval(() => {
       setPrayerClockNow(new Date());
     }, 15000);
-    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -1290,20 +2453,36 @@ function AppContent() {
     });
   }, [showToast]);
 
-  const handleTestPrayerAlert = useCallback(() => {
-    playPrayerTimeNotificationSfx({force: true});
-    const label = prayerSchedule.location.label;
-    const prayerName = prayerSchedule.nextPrayer.name;
-    const prayerTime = prayerSchedule.nextPrayer.time;
-    setActivePrayerBanner({
-      prayerName,
-      time: prayerTime,
-      locationLabel: label,
-    });
-    showToast(
-      `Simulasi Notif Sholat: ${prayerName} (${prayerTime} ${prayerSchedule.timeZoneLabel}) · ${label}`
-    );
-  }, [prayerSchedule, showToast]);
+  const handleTestPrayerAlert = useCallback(
+    (prayerId?: WajibPrayerId) => {
+      const targetId = prayerId ?? prayerSchedule.nextPrayer.id;
+      const targetEntry = prayerSchedule.wajibEntries.find((w) => w.id === targetId);
+      const label = prayerSchedule.location.label;
+      const prayerName = targetEntry?.name ?? prayerSchedule.nextPrayer.name;
+      const prayerTime = targetEntry?.time ?? prayerSchedule.nextPrayer.time;
+
+      playPrayerTimeNotificationSfx(targetId, {force: true});
+      setActivePrayerBanner({
+        prayerName,
+        time: prayerTime,
+        locationLabel: label,
+      });
+      showToast(
+        `Simulasi Adzan ${prayerName} (${prayerTime} ${prayerSchedule.timeZoneLabel}) · ${label}`
+      );
+    },
+    [prayerSchedule, showToast]
+  );
+
+  useEffect(() => {
+    void syncPrayerScheduleToSw(prayerSchedule, prayerNotifEnabled);
+  }, [
+    prayerSchedule.dateStr,
+    prayerSchedule.location.label,
+    prayerSchedule.timeZoneLabel,
+    prayerNotifEnabled,
+    prayerSchedule,
+  ]);
 
   useEffect(() => {
     const arrived = prayerSchedule.arrivedPrayer;
@@ -1323,29 +2502,20 @@ function AppContent() {
       time: arrived.time,
       locationLabel: prayerSchedule.location.label,
     });
-    playPrayerTimeNotificationSfx();
+    playPrayerTimeNotificationSfx(arrived.id);
     showToast(
       `Waktu Sholat ${arrived.name} (${arrived.time} ${prayerSchedule.timeZoneLabel}) telah tiba untuk ${prayerSchedule.location.label}.`
     );
 
-    if (
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      Notification.permission === 'granted'
-    ) {
-      try {
-        new Notification(
-          `Waktu Sholat ${arrived.name} · ${arrived.time} ${prayerSchedule.timeZoneLabel}`,
-          {
-            body: `Telah masuk waktu Sholat ${arrived.name} untuk wilayah ${prayerSchedule.location.label}.`,
-            tag: arrived.dedupKey,
-          }
-        );
-      } catch {
-        // Ignore restricted browser notification error
-      }
-    }
-  }, [prayerSchedule, prayerNotifEnabled, user, showToast]);
+    void showSwNotification({
+      title: `Waktu Sholat ${arrived.name} · ${arrived.time} ${prayerSchedule.timeZoneLabel}`,
+      body: `Telah masuk waktu Sholat ${arrived.name} untuk wilayah ${prayerSchedule.location.label}.`,
+      tag: arrived.dedupKey,
+      requireInteraction: true,
+      silent: sfxMuted,
+      data: {kind: 'prayer', prayerId: arrived.id, url: '/'},
+    });
+  }, [prayerSchedule, prayerNotifEnabled, user, showToast, sfxMuted]);
 
   const handleSignIn = async () => {
     setAuthError(null);
@@ -1398,6 +2568,13 @@ function AppContent() {
   };
 
   const handleSignOut = async () => {
+    if (user?.uid && sessionContactSyncSignatureRef.current) {
+      await updateDoc(doc(db, 'sessionContacts', user.uid), {
+        isActive: false,
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
+    sessionContactSyncSignatureRef.current = '';
     clearDriveAccessToken();
     setDriveError(null);
     await signOutGoogleNative();
@@ -1684,19 +2861,29 @@ function AppContent() {
   const handleSaveOperation = async (payload: OperationFormPayload, isEdit: boolean) => {
     if (!user) return;
     try {
+      const cleanEffectiveDates = payload.effectiveDates
+        ? normalizeEffectiveDatesList(payload.effectiveDates, payload.startDate, payload.endDate)
+        : [];
       if (isEdit) {
         await updateDoc(doc(db, 'operations', payload.id), {
           name: payload.name,
           holidayType: payload.holidayType,
           startDate: payload.startDate,
           endDate: payload.endDate,
+          ...(cleanEffectiveDates.length > 0 ? {effectiveDates: cleanEffectiveDates} : {}),
           status: payload.status,
           updatedAt: serverTimestamp(),
         });
         showToast(`Kegiatan "${payload.name}" berhasil diperbarui.`);
       } else {
         await setDoc(doc(db, 'operations', payload.id), {
-          ...payload,
+          id: payload.id,
+          name: payload.name,
+          holidayType: payload.holidayType,
+          startDate: payload.startDate,
+          endDate: payload.endDate,
+          ...(cleanEffectiveDates.length > 0 ? {effectiveDates: cleanEffectiveDates} : {}),
+          status: payload.status,
           ownerUid: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1713,18 +2900,173 @@ function AppContent() {
     }
   };
 
+  const handleSaveFullActivity = async (payload: CreateFullActivityPayload) => {
+    if (!user || !isActualAdmin) return;
+    const validationErr = validateOperationPayload(payload);
+    if (validationErr) {
+      showToast(validationErr);
+      throw new Error(validationErr);
+    }
+
+    const totalAssignments = payload.posList.reduce(
+      (sum, p) => sum + p.assignments.length,
+      0
+    );
+    const totalWrites = 1 + payload.posList.length + totalAssignments;
+
+    try {
+      const cleanEffectiveDates = normalizeEffectiveDatesList(
+        payload.effectiveDates,
+        payload.startDate,
+        payload.endDate
+      );
+      const writeOpDoc = (batch: ReturnType<typeof writeBatch>) => {
+        batch.set(doc(db, 'operations', payload.id), {
+          id: payload.id,
+          name: payload.name,
+          holidayType: payload.holidayType,
+          ...(payload.skNumber ? {skNumber: payload.skNumber} : {}),
+          ...(payload.shift1Time ? {shift1Time: payload.shift1Time} : {}),
+          ...(payload.shift2Time ? {shift2Time: payload.shift2Time} : {}),
+          startDate: payload.startDate,
+          endDate: payload.endDate,
+          ...(cleanEffectiveDates.length > 0 ? {effectiveDates: cleanEffectiveDates} : {}),
+          status: payload.status,
+          ownerUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      };
+
+      const posOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = payload.posList.map(
+        (pos) => (batch) => {
+          batch.set(doc(db, 'poskos', pos.id), {
+            id: pos.id,
+            operationId: payload.id,
+            code: pos.code,
+            name: pos.name,
+            type: pos.type,
+            corridor: pos.corridor,
+            lat: pos.lat,
+            lng: pos.lng,
+            radiusMeters: pos.radiusMeters,
+            targetPersonnel: Math.max(pos.targetPersonnel, pos.assignments.length || 1),
+            commanderName: pos.commanderName || 'Koordinator Posko',
+            isActive: pos.isActive,
+            ownerUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      );
+
+      const asgOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      for (const pos of payload.posList) {
+        for (const asg of pos.assignments) {
+          const roles =
+            asg.officerRoles.length > 0 ? asg.officerRoles : [asg.officerRole];
+          const cleanDates = Array.isArray(asg.assignedDates)
+            ? asg.assignedDates.filter((d) => typeof d === 'string' && d.trim()).slice(0, 62)
+            : [];
+          asgOps.push((batch) => {
+            batch.set(doc(db, 'poskoAssignments', asg.id), {
+              id: asg.id,
+              operationId: payload.id,
+              poskoId: pos.id,
+              poskoName: pos.name,
+              ...(asg.employeeId ? {employeeId: asg.employeeId} : {}),
+              officerName: asg.officerName,
+              nip: normalizeOfficialIdDigits(asg.nip || ''),
+              officerRole: roles[0],
+              officerRoles: roles,
+              ...(asg.officialId ? {officialId: asg.officialId} : {}),
+              ...(asg.jabatan ? {jabatan: asg.jabatan} : {}),
+              ...(asg.unit ? {unit: asg.unit} : {}),
+              ...(asg.agency ? {agency: asg.agency} : {}),
+              isBko: Boolean(asg.isBko),
+              ...(asg.isBko && asg.externalInstitution
+                ? {externalInstitution: asg.externalInstitution}
+                : {}),
+              hubCategory: asg.hubCategory,
+              ...(asg.patrolCorridorId ? {patrolCorridorId: asg.patrolCorridorId} : {}),
+              ...(asg.patrolCorridorName ? {patrolCorridorName: asg.patrolCorridorName} : {}),
+              shift: asg.shift,
+              ...(cleanDates.length > 0 ? {assignedDates: cleanDates} : {}),
+              ...(asg.notes ? {notes: asg.notes} : {}),
+              isActive: true,
+              ownerUid: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+        }
+      }
+
+      if (totalWrites <= 400) {
+        const batch = writeBatch(db);
+        writeOpDoc(batch);
+        posOps.forEach((fn) => fn(batch));
+        asgOps.forEach((fn) => fn(batch));
+        await batch.commit();
+      } else {
+        // Commit sequentially so Firestore exists(parent) checks always pass across chunks
+        const opBatch = writeBatch(db);
+        writeOpDoc(opBatch);
+        await opBatch.commit();
+
+        const MAX_PER_BATCH = 400;
+        for (let i = 0; i < posOps.length; i += MAX_PER_BATCH) {
+          const b = writeBatch(db);
+          posOps.slice(i, i + MAX_PER_BATCH).forEach((fn) => fn(b));
+          await b.commit();
+        }
+        for (let i = 0; i < asgOps.length; i += MAX_PER_BATCH) {
+          const b = writeBatch(db);
+          asgOps.slice(i, i + MAX_PER_BATCH).forEach((fn) => fn(b));
+          await b.commit();
+        }
+      }
+
+      setSelectedOperationId(payload.id);
+      setCreateActivityPageOpen(false);
+      if (payload.posList[0]) {
+        setMapFocusTarget({
+          lat: payload.posList[0].lat,
+          lng: payload.posList[0].lng,
+          zoom: 12,
+          label: payload.posList[0].name,
+        });
+      }
+      showToast(
+        `Kegiatan "${payload.name}" disimpan dengan ${payload.posList.length} Pos dan ${totalAssignments} petugas.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `operations/${payload.id}`);
+      throw err;
+    }
+  };
+
   const handleDuplicateOperation = async (op: Operation) => {
     if (!user || !isActualAdmin) return;
     setDuplicatingOpId(op.id);
     const newOpId = generateSafeId('ops');
     const newOpName = sanitizeText(`${op.name} (Salinan)`, FIELD_LIMITS.opNameMax);
     try {
+      const cleanEffectiveDates = normalizeEffectiveDatesList(
+        op.effectiveDates,
+        op.startDate,
+        op.endDate
+      );
       await setDoc(doc(db, 'operations', newOpId), {
         id: newOpId,
         name: newOpName,
         holidayType: op.holidayType,
+        ...(op.skNumber ? {skNumber: op.skNumber} : {}),
+        ...(op.shift1Time ? {shift1Time: op.shift1Time} : {}),
+        ...(op.shift2Time ? {shift2Time: op.shift2Time} : {}),
         startDate: op.startDate,
         endDate: op.endDate,
+        ...(cleanEffectiveDates.length > 0 ? {effectiveDates: cleanEffectiveDates} : {}),
         status: 'active',
         ownerUid: user.uid,
         createdAt: serverTimestamp(),
@@ -1760,15 +3102,26 @@ function AppContent() {
         const mapped = poskoIdMap.get(a.poskoId);
         if (!mapped) continue;
         const newAsgId = generateSafeId('asg');
+        const cleanCorridorId = (a.patrolCorridorId || '').trim();
+        const cleanCorridorName = (a.patrolCorridorName || '').trim();
+        const roles = getAssignmentRoles(a);
         await setDoc(doc(db, 'poskoAssignments', newAsgId), {
           id: newAsgId,
           operationId: newOpId,
           poskoId: mapped.newId,
           poskoName: mapped.name,
           officerName: a.officerName,
-          nip: a.nip,
+          nip: normalizeOfficialIdDigits(a.nip || ''),
           officerRole: a.officerRole,
+          officerRoles: roles,
+          ...(a.officialId ? {officialId: a.officialId} : {}),
+          ...(a.jabatan ? {jabatan: a.jabatan} : {}),
+          ...(a.unit ? {unit: a.unit} : {}),
+          ...(a.isBko ? {isBko: true} : {}),
+          ...(a.externalInstitution ? {externalInstitution: a.externalInstitution} : {}),
           hubCategory: a.hubCategory,
+          ...(cleanCorridorId ? {patrolCorridorId: cleanCorridorId} : {}),
+          ...(cleanCorridorName ? {patrolCorridorName: cleanCorridorName} : {}),
           shift: a.shift,
           isActive: a.isActive,
           ownerUid: user.uid,
@@ -1803,12 +3156,291 @@ function AppContent() {
     }
   };
 
+  const syncPoskoNameAcrossRelatedDocs = async (
+    poskoId: string,
+    nextName: string,
+    skipAssignmentIds?: Set<string>
+  ): Promise<{syncedCount: number; warning: string | null}> => {
+    const MAX_OPS_PER_BATCH = 400;
+    const MAX_TOTAL_BATCHES = 5;
+    const targets: Array<{ref: ReturnType<typeof doc>}> = [];
+
+    for (const asg of poskoAssignments) {
+      if (asg.poskoId === poskoId && asg.poskoName !== nextName && !skipAssignmentIds?.has(asg.id)) {
+        targets.push({ref: doc(db, 'poskoAssignments', asg.id)});
+      }
+    }
+    for (const att of attendances) {
+      if (att.poskoId === poskoId && att.poskoName !== nextName) {
+        targets.push({ref: doc(db, 'attendances', att.id)});
+      }
+    }
+    for (const log of passengerLogs) {
+      if (log.poskoId === poskoId && log.poskoName !== nextName) {
+        targets.push({ref: doc(db, 'passengerLogs', log.id)});
+      }
+    }
+
+    if (targets.length === 0) {
+      return {syncedCount: 0, warning: null};
+    }
+
+    const maxDocsToSync = MAX_OPS_PER_BATCH * MAX_TOTAL_BATCHES;
+    const truncated = targets.length > maxDocsToSync;
+    const boundedTargets = truncated ? targets.slice(0, maxDocsToSync) : targets;
+    let syncedCount = 0;
+
+    try {
+      for (let i = 0; i < boundedTargets.length; i += MAX_OPS_PER_BATCH) {
+        const chunk = boundedTargets.slice(i, i + MAX_OPS_PER_BATCH);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.update(item.ref, {
+            poskoName: nextName,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+        syncedCount += chunk.length;
+      }
+
+      if (truncated) {
+        return {
+          syncedCount,
+          warning: `Jumlah dokumen terkait terlalu banyak (${targets.length}); ${syncedCount} salinan nama disinkronkan.`,
+        };
+      }
+      return {syncedCount, warning: null};
+    } catch (err) {
+      console.warn('Sinkronisasi poskoName pada dokumen terkait terkendala:', err);
+      return {
+        syncedCount,
+        warning: 'Sebagian salinan nama pada dokumen terkait gagal disinkronkan.',
+      };
+    }
+  };
+
+  const handleInlineUpdatePosko = async (
+    posko: Posko,
+    updates: PoskoInlineUpdatePayload
+  ): Promise<void> => {
+    if (!user || !isActualAdmin || !effectiveIsAdmin) {
+      throw new Error('Hanya Admin yang dapat mengubah data Pos Pam.');
+    }
+
+    const nameChanged = updates.name !== posko.name;
+    try {
+      await updateDoc(doc(db, 'poskos', posko.id), {
+        name: updates.name,
+        corridor: updates.corridor,
+        commanderName: updates.commanderName,
+        lat: updates.lat,
+        lng: updates.lng,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `poskos/${posko.id}`);
+    }
+
+    if (nameChanged) {
+      const syncResult = await syncPoskoNameAcrossRelatedDocs(posko.id, updates.name);
+      if (syncResult.warning) {
+        showToast(`Pos ${updates.name} diperbarui. Peringatan: ${syncResult.warning}`);
+        return;
+      }
+    }
+
+    showToast(`Pos ${updates.name} diperbarui`);
+  };
+
+  const handleMovePoskoCoords = useCallback(
+    async (posko: Posko, lat: number, lng: number): Promise<void> => {
+      if (!user || !isActualAdmin || !effectiveIsAdmin) {
+        showToast('Hanya Admin yang dapat menggeser titik geotag di peta.');
+        return;
+      }
+      const clampedLat = clampLat(lat);
+      const clampedLng = clampLng(lng);
+      try {
+        await updateDoc(doc(db, 'poskos', posko.id), {
+          lat: clampedLat,
+          lng: clampedLng,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          `Geotag ${posko.code} (${posko.name}) digeser ke ${clampedLat.toFixed(5)}, ${clampedLng.toFixed(5)}`
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `poskos/${posko.id}`);
+      }
+    },
+    [user, isActualAdmin, effectiveIsAdmin, showToast]
+  );
+
+  const handleMoveRailwayPointCoords = useCallback(
+    async (input: {
+      pointId: string;
+      pointKind: 'pjl' | 'station';
+      targetKey: string;
+      label: string;
+      lat: number;
+      lng: number;
+    }): Promise<void> => {
+      if (!user || !isActualAdmin || !effectiveIsAdmin) {
+        showToast('Hanya Admin yang dapat menggeser titik geotag rel/PJL.');
+        return;
+      }
+      const clampedLat = clampLat(input.lat);
+      const clampedLng = clampLng(input.lng);
+      const safeLabel = sanitizeText(input.label, 100);
+      const ref = doc(db, 'railwayPointOverrides', input.pointId);
+      try {
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          await updateDoc(ref, {
+            ...(safeLabel.length >= 2 ? {label: safeLabel} : {}),
+            lat: clampedLat,
+            lng: clampedLng,
+            isActive: true,
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            id: input.pointId,
+            pointKind: input.pointKind,
+            targetKey: sanitizeText(input.targetKey, 48),
+            ...(safeLabel.length >= 2 ? {label: safeLabel} : {}),
+            lat: clampedLat,
+            lng: clampedLng,
+            isActive: true,
+            updatedByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        showToast(
+          `Geotag ${input.label} disesuaikan ke ${clampedLat.toFixed(5)}, ${clampedLng.toFixed(5)}`
+        );
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          `railwayPointOverrides/${input.pointId}`
+        );
+      }
+    },
+    [user, isActualAdmin, effectiveIsAdmin, showToast]
+  );
+
+  const handleResetRailwayPointCoords = useCallback(
+    async (pointId: string, label: string): Promise<void> => {
+      if (!user || !isActualAdmin || !effectiveIsAdmin) {
+        showToast('Hanya Admin yang dapat mereset geotag ke titik awal.');
+        return;
+      }
+      try {
+        await deleteDoc(doc(db, 'railwayPointOverrides', pointId));
+        showToast(`Geotag ${label} dikembalikan ke koordinat awal.`);
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `railwayPointOverrides/${pointId}`
+        );
+      }
+    },
+    [user, isActualAdmin, effectiveIsAdmin, showToast]
+  );
+
+  const handleSaveAsdpScheduleOverride = useCallback(
+    async (input: SaveAsdpScheduleOverrideInput): Promise<void> => {
+      if (!user || !isActualAdmin || !effectiveIsAdmin) {
+        showToast('Hanya Admin yang dapat memperbarui jadwal ASDP secara manual.');
+        return;
+      }
+      const cleanName = sanitizeText(input.vesselName, 80);
+      const dermagaNumber = Math.max(1, Math.min(7, Math.round(input.dermagaNumber)));
+      if (
+        cleanName.length < 3 ||
+        !isValidHhMm24(input.dockingTime) ||
+        !isValidHhMm24(input.departureTime) ||
+        !isValidHhMm24(input.arrivalTime)
+      ) {
+        showToast('Format jadwal ASDP tidak valid.');
+        return;
+      }
+      const ref = doc(db, 'asdpScheduleOverrides', input.tripId);
+      try {
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          await updateDoc(ref, {
+            vesselName: cleanName,
+            dermagaNumber,
+            serviceType: input.serviceType,
+            dockingTime: input.dockingTime.trim(),
+            departureTime: input.departureTime.trim(),
+            arrivalTime: input.arrivalTime.trim(),
+            isActive: true,
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            id: input.tripId,
+            vesselName: cleanName,
+            dermagaNumber,
+            serviceType: input.serviceType,
+            dockingTime: input.dockingTime.trim(),
+            departureTime: input.departureTime.trim(),
+            arrivalTime: input.arrivalTime.trim(),
+            isActive: true,
+            updatedByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        showToast(
+          `Jadwal ${cleanName} (D${dermagaNumber}) diperbarui: ETD ${input.departureTime} · ETA ${input.arrivalTime}`
+        );
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          `asdpScheduleOverrides/${input.tripId}`
+        );
+      }
+    },
+    [user, isActualAdmin, effectiveIsAdmin, showToast]
+  );
+
+  const handleResetAsdpScheduleOverride = useCallback(
+    async (tripId: string, vesselName: string): Promise<void> => {
+      if (!user || !isActualAdmin || !effectiveIsAdmin) {
+        showToast('Hanya Admin yang dapat mereset jadwal ASDP.');
+        return;
+      }
+      try {
+        await deleteDoc(doc(db, 'asdpScheduleOverrides', tripId));
+        showToast(`Jadwal ${vesselName} dikembalikan ke jadwal master default.`);
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `asdpScheduleOverrides/${tripId}`
+        );
+      }
+    },
+    [user, isActualAdmin, effectiveIsAdmin, showToast]
+  );
+
   const handleSavePosko = async (
     payload: PoskoFormPayload,
     isEdit: boolean,
     draftAssignments: PoskoAssignmentDraft[]
   ) => {
     if (!user) return;
+    const prevName = isEdit ? poskos.find((p) => p.id === payload.id)?.name : undefined;
     try {
       if (isEdit) {
         await updateDoc(doc(db, 'poskos', payload.id), {
@@ -1836,6 +3468,7 @@ function AppContent() {
       // Sync Pos Pam officer assignments
       const existingForPosko = poskoAssignments.filter((a) => a.poskoId === payload.id);
       const keepIds = new Set(draftAssignments.map((d) => d.id));
+      const updatedAssignmentIds = new Set<string>();
 
       for (const oldItem of existingForPosko) {
         if (!keepIds.has(oldItem.id)) {
@@ -1844,35 +3477,88 @@ function AppContent() {
       }
 
       for (const draft of draftAssignments) {
-        const existsAlready = existingForPosko.some((a) => a.id === draft.id);
-        if (existsAlready) {
+        const existingItem = existingForPosko.find((a) => a.id === draft.id);
+        const draftRoles =
+          draft.officerRoles && draft.officerRoles.length > 0
+            ? draft.officerRoles
+            : [draft.officerRole];
+        const isPatrolRole = draftRoles.includes('Petugas Patroli');
+        const isBkoRole = Boolean(draft.isBko || draftRoles.includes('Petugas BKO'));
+        const cleanCorridorId = isPatrolRole ? (draft.patrolCorridorId || '').trim() : '';
+        const cleanCorridorName = isPatrolRole
+          ? sanitizeText(draft.patrolCorridorName || '', FIELD_LIMITS.corridorMax)
+          : '';
+        const cleanOfficialId = sanitizeText(draft.officialId || '', 80);
+        const cleanJabatan = sanitizeText(draft.jabatan || '', 120);
+        const cleanUnit = sanitizeText(draft.unit || '', 120);
+        const cleanExtInstitution = isBkoRole
+          ? sanitizeText(draft.externalInstitution || '', FIELD_LIMITS.institutionMax)
+          : '';
+
+        if (existingItem) {
+          updatedAssignmentIds.add(draft.id);
           await updateDoc(doc(db, 'poskoAssignments', draft.id), {
             poskoName: payload.name,
+            ...(draft.employeeId ? {employeeId: draft.employeeId} : {}),
             officerName: draft.officerName,
-            nip: draft.nip,
-            officerRole: draft.officerRole,
+            nip: normalizeOfficialIdDigits(draft.nip || ''),
+            officerRole: draftRoles[0],
+            officerRoles: draftRoles,
+            officialId: cleanOfficialId,
+            jabatan: cleanJabatan,
+            unit: cleanUnit,
+            isBko: isBkoRole,
+            externalInstitution: cleanExtInstitution,
             hubCategory: draft.hubCategory,
+            ...(cleanCorridorId
+              ? {patrolCorridorId: cleanCorridorId}
+              : existingItem.patrolCorridorId
+                ? {patrolCorridorId: ''}
+                : {}),
+            ...(cleanCorridorName
+              ? {patrolCorridorName: cleanCorridorName}
+              : existingItem.patrolCorridorName
+                ? {patrolCorridorName: ''}
+                : {}),
             shift: draft.shift,
+            ...(Array.isArray(draft.assignedDates) ? {assignedDates: draft.assignedDates} : {}),
+            ...(typeof draft.notes === 'string' ? {notes: draft.notes} : {}),
             isActive: true,
             updatedAt: serverTimestamp(),
           });
         } else {
+          updatedAssignmentIds.add(draft.id);
           await setDoc(doc(db, 'poskoAssignments', draft.id), {
             id: draft.id,
             operationId: payload.operationId,
             poskoId: payload.id,
             poskoName: payload.name,
+            ...(draft.employeeId ? {employeeId: draft.employeeId} : {}),
             officerName: draft.officerName,
-            nip: draft.nip,
-            officerRole: draft.officerRole,
+            nip: normalizeOfficialIdDigits(draft.nip || ''),
+            officerRole: draftRoles[0],
+            officerRoles: draftRoles,
+            ...(cleanOfficialId ? {officialId: cleanOfficialId} : {}),
+            ...(cleanJabatan ? {jabatan: cleanJabatan} : {}),
+            ...(cleanUnit ? {unit: cleanUnit} : {}),
+            isBko: isBkoRole,
+            ...(cleanExtInstitution ? {externalInstitution: cleanExtInstitution} : {}),
             hubCategory: draft.hubCategory,
+            ...(cleanCorridorId ? {patrolCorridorId: cleanCorridorId} : {}),
+            ...(cleanCorridorName ? {patrolCorridorName: cleanCorridorName} : {}),
             shift: draft.shift,
+            ...(Array.isArray(draft.assignedDates) ? {assignedDates: draft.assignedDates} : {}),
+            ...(draft.notes ? {notes: draft.notes} : {}),
             isActive: true,
             ownerUid: user.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
         }
+      }
+
+      if (isEdit && prevName && prevName !== payload.name) {
+        await syncPoskoNameAcrossRelatedDocs(payload.id, payload.name, updatedAssignmentIds);
       }
 
       setPickedCoords(null);
@@ -1893,6 +3579,23 @@ function AppContent() {
 
   const handleSavePassengerLog = async (payload: PassengerLogFormPayload, isEdit: boolean) => {
     if (!user) return;
+    if (!effectiveIsAdmin) {
+      const {passengerInputPoskos: allowedPoskos} = getUserAssignedPassengerPoskos({
+        userBadge,
+        poskos: activePoskos,
+        assignments: activeAssignments,
+        isAdmin: false,
+        hasFullHubRole: hasFullHubInputRole,
+      });
+      if (!allowedPoskos.some((p) => p.id === payload.poskoId)) {
+        const blockedMsg =
+          allowedPoskos.length === 0
+            ? 'Lokasi penugasan Anda belum ditetapkan oleh Admin Posko.'
+            : `Anda hanya dapat mengisi data di lokasi penugasan Anda (${allowedPoskos.map((p) => p.name).join(', ')}).`;
+        showToast(blockedMsg);
+        throw new Error(blockedMsg);
+      }
+    }
     try {
       if (isEdit) {
         await updateDoc(doc(db, 'passengerLogs', payload.id), {
@@ -1937,6 +3640,52 @@ function AppContent() {
         isEdit ? OperationType.UPDATE : OperationType.CREATE,
         `passengerLogs/${payload.id}`
       );
+    }
+  };
+
+  const handleSavePassengerLogsBatch = async (payloads: PassengerLogFormPayload[]) => {
+    if (!user || payloads.length === 0) return;
+    if (!effectiveIsAdmin) {
+      const {passengerInputPoskos: allowedPoskos} = getUserAssignedPassengerPoskos({
+        userBadge,
+        poskos: activePoskos,
+        assignments: activeAssignments,
+        isAdmin: false,
+        hasFullHubRole: hasFullHubInputRole,
+      });
+      const invalidRow = payloads.find((p) => !allowedPoskos.some((a) => a.id === p.poskoId));
+      if (invalidRow) {
+        const blockedMsg =
+          allowedPoskos.length === 0
+            ? 'Lokasi penugasan Anda belum ditetapkan oleh Admin Posko.'
+            : `Lokasi "${invalidRow.hubName}" berada di luar titik penugasan Anda (${allowedPoskos.map((p) => p.name).join(', ')}).`;
+        showToast(blockedMsg);
+        throw new Error(blockedMsg);
+      }
+    }
+
+    try {
+      const chunkSize = 400;
+      for (let i = 0; i < payloads.length; i += chunkSize) {
+        const chunk = payloads.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        for (const payload of chunk) {
+          batch.set(doc(db, 'passengerLogs', payload.id), {
+            ...payload,
+            vehiclesIn: payload.vehiclesIn ?? 0,
+            vehiclesOut: payload.vehiclesOut ?? 0,
+            asdpRoda2: payload.asdpRoda2 ?? 0,
+            asdpRoda4: payload.asdpRoda4 ?? 0,
+            recordedByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      showToast(`${payloads.length} laporan penumpang berhasil disimpan sekaligus.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'passengerLogs/batch');
     }
   };
 
@@ -2003,8 +3752,29 @@ function AppContent() {
         );
       }
 
+      const {
+        patrolCorridorName: rawCorridorName,
+        validationMode: rawValidationMode,
+        attendanceTaskRole: rawAttendanceTaskRole,
+        startLat: rawStartLat,
+        startLng: rawStartLng,
+        distanceMovedMeters: rawDistanceMoved,
+        driveFileUrl: _ignoredDriveUrl,
+        ...basePayload
+      } = payload;
+      const cleanPatrolCorridorName = rawCorridorName
+        ? sanitizeText(rawCorridorName, FIELD_LIMITS.corridorMax)
+        : '';
+
       await setDoc(doc(db, 'attendances', payload.id), {
-        ...payload,
+        ...basePayload,
+        nrp: normalizeOfficialIdDigits(basePayload.nrp),
+        ...(cleanPatrolCorridorName ? {patrolCorridorName: cleanPatrolCorridorName} : {}),
+        ...(rawValidationMode ? {validationMode: rawValidationMode} : {}),
+        ...(rawAttendanceTaskRole ? {attendanceTaskRole: rawAttendanceTaskRole} : {}),
+        startLat: typeof rawStartLat === 'number' ? rawStartLat : payload.lat,
+        startLng: typeof rawStartLng === 'number' ? rawStartLng : payload.lng,
+        distanceMovedMeters: typeof rawDistanceMoved === 'number' ? rawDistanceMoved : 0,
         driveFileUrl,
         verificationStatus: payload.verificationStatus || 'Disetujui',
         verificationNote: payload.verificationNote || '',
@@ -2040,10 +3810,78 @@ function AppContent() {
   const handleUpdateAttendanceStatus = async (att: Attendance, nextStatus: DutyStatus) => {
     setUpdatingAttendanceId(att.id);
     try {
-      await updateDoc(doc(db, 'attendances', att.id), {
+      const updatePayload: Record<string, unknown> = {
         dutyStatus: nextStatus,
         updatedAt: serverTimestamp(),
-      });
+      };
+
+      if (
+        nextStatus === 'Selesai Tugas' &&
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation
+      ) {
+        try {
+          const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 3500,
+              maximumAge: 10000,
+            });
+          });
+          const endLat = clampLat(pos.coords.latitude);
+          const endLng = clampLng(pos.coords.longitude);
+          const endAcc = Math.min(FIELD_LIMITS.accuracyMax, Math.round(pos.coords.accuracy || 15));
+          const posko = poskos.find((p) => p.id === att.poskoId);
+          const distFromPosko = posko
+            ? calculateDistanceMeters(endLat, endLng, posko.lat, posko.lng)
+            : att.distanceFromPoskoMeters;
+          const anchorLat = typeof att.startLat === 'number' ? att.startLat : att.lat;
+          const anchorLng = typeof att.startLng === 'number' ? att.startLng : att.lng;
+          const movedMeters = calculateDistanceMeters(anchorLat, anchorLng, endLat, endLng);
+          const isMobileFree =
+            att.validationMode === 'mobile_banten' ||
+            isMobileUnrestrictedRole(att.attendanceTaskRole);
+
+          let geofenceValid = posko ? distFromPosko <= posko.radiusMeters : att.geofenceValid;
+          let nextValidationMode = att.validationMode;
+          if (att.validationMode === 'patrol_corridor' || att.attendanceTaskRole === 'Petugas Patroli') {
+            const patrolRes = validatePatrolLocation({
+              lat: endLat,
+              lng: endLng,
+              accuracyMeters: endAcc,
+              anchorPosko: posko || null,
+              patrolCorridorName: att.patrolCorridorName || posko?.corridor,
+            });
+            geofenceValid = patrolRes.valid;
+            nextValidationMode = patrolRes.validationMode;
+          } else if (isMobileFree) {
+            const mobileRes = validateMobileBantenLocation({
+              lat: endLat,
+              lng: endLng,
+              accuracyMeters: endAcc,
+              anchorPosko: posko || null,
+              taskRoleLabel: att.attendanceTaskRole || 'Petugas Mobile',
+            });
+            geofenceValid = mobileRes.valid;
+            nextValidationMode = mobileRes.validationMode;
+          }
+
+          updatePayload.lat = endLat;
+          updatePayload.lng = endLng;
+          updatePayload.accuracyMeters = endAcc;
+          updatePayload.coordSource = 'gps';
+          updatePayload.distanceFromPoskoMeters = distFromPosko;
+          updatePayload.distanceMovedMeters = movedMeters;
+          updatePayload.geofenceValid = geofenceValid;
+          if (nextValidationMode) {
+            updatePayload.validationMode = nextValidationMode;
+          }
+        } catch {
+          // Keep status transition non-blocking when GPS times out
+        }
+      }
+
+      await updateDoc(doc(db, 'attendances', att.id), updatePayload);
       showToast(`Status ${att.officerName} diubah menjadi ${nextStatus}.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `attendances/${att.id}`);
@@ -2073,7 +3911,58 @@ function AppContent() {
       const dist = posko
         ? calculateDistanceMeters(newLat, newLng, posko.lat, posko.lng)
         : att.distanceFromPoskoMeters;
-      const geofenceValid = posko ? dist <= posko.radiusMeters : att.geofenceValid;
+      const anchorLat = typeof att.startLat === 'number' ? att.startLat : att.lat;
+      const anchorLng = typeof att.startLng === 'number' ? att.startLng : att.lng;
+      const distanceMovedMeters = calculateDistanceMeters(anchorLat, anchorLng, newLat, newLng);
+
+      const attNormNip = normalizeOfficialIdDigits(att.nrp || '');
+      const matchedAsg = poskoAssignments.find(
+        (a) =>
+          a.isActive &&
+          a.poskoId === att.poskoId &&
+          (isMatchingNormalizedOfficialId({
+            idA: attNormNip,
+            nameA: att.officerName,
+            idB: a.nip,
+            nameB: a.officerName,
+            allowShortExactId: Boolean(a.isBko),
+          }) ||
+            a.officerName.trim().toLowerCase() === att.officerName.trim().toLowerCase())
+      );
+      const isPatrolRecord =
+        att.validationMode === 'patrol_corridor' ||
+        Boolean(att.patrolCorridorName) ||
+        att.attendanceTaskRole === 'Petugas Patroli' ||
+        matchedAsg?.officerRole === 'Petugas Patroli';
+      const isMobileFreeRecord =
+        att.validationMode === 'mobile_banten' ||
+        isMobileUnrestrictedRole(att.attendanceTaskRole);
+
+      let geofenceValid = posko ? dist <= posko.radiusMeters : att.geofenceValid;
+      let nextValidationMode = att.validationMode;
+      if (isPatrolRecord) {
+        const patrolRes = validatePatrolLocation({
+          lat: newLat,
+          lng: newLng,
+          accuracyMeters: newAcc,
+          anchorPosko: posko || null,
+          patrolCorridorId: matchedAsg?.patrolCorridorId,
+          patrolCorridorName:
+            att.patrolCorridorName || matchedAsg?.patrolCorridorName || posko?.corridor,
+        });
+        geofenceValid = patrolRes.valid;
+        nextValidationMode = patrolRes.validationMode;
+      } else if (isMobileFreeRecord) {
+        const mobileRes = validateMobileBantenLocation({
+          lat: newLat,
+          lng: newLng,
+          accuracyMeters: newAcc,
+          anchorPosko: posko || null,
+          taskRoleLabel: att.attendanceTaskRole || 'Petugas Mobile',
+        });
+        geofenceValid = mobileRes.valid;
+        nextValidationMode = mobileRes.validationMode;
+      }
 
       await updateDoc(doc(db, 'attendances', att.id), {
         lat: newLat,
@@ -2081,11 +3970,15 @@ function AppContent() {
         accuracyMeters: newAcc,
         coordSource: 'gps',
         distanceFromPoskoMeters: dist,
+        distanceMovedMeters,
         geofenceValid,
+        ...(nextValidationMode ? {validationMode: nextValidationMode} : {}),
         updatedAt: serverTimestamp(),
       });
       setMapFocusTarget({lat: newLat, lng: newLng, zoom: 17, label: att.officerName});
-      showToast(`Koordinat GPS ${att.officerName} diperbarui.`);
+      showToast(
+        `Koordinat GPS ${att.officerName} diperbarui (gerak ${Math.round(distanceMovedMeters)} m).`
+      );
     } catch (err) {
       if (err && typeof err === 'object' && 'code' in err) {
         showToast('Gagal mengambil sinyal GPS perangkat.');
@@ -2186,7 +4079,9 @@ function AppContent() {
     status: AttendanceVerificationStatus,
     note: string
   ) => {
-    if (!user || !isActualAdmin) return;
+    if (!user) return;
+    const canVerifyHere = isActualAdmin || coordinatorPoskoIds.includes(att.poskoId);
+    if (!canVerifyHere) return;
     setUpdatingAttendanceId(att.id);
     try {
       await updateDoc(doc(db, 'attendances', att.id), {
@@ -2207,21 +4102,64 @@ function AppContent() {
     updates: {
       role: UserRole;
       dutyCategory: DutyCategory;
+      secondaryDutyCategory?: DutyCategory | '';
+      assignedPoskoIds?: string[];
+      bkoStartDate?: string;
+      bkoEndDate?: string;
       kesatuan: Kesatuan;
       pangkat: string;
       nrp: string;
+      externalInstitution?: string;
     }
   ) => {
     if (!user || !isActualAdmin) return;
     try {
-      await updateDoc(doc(db, 'users', targetUser.uid), {
+      const cleanSecondary =
+        updates.secondaryDutyCategory &&
+        updates.secondaryDutyCategory !== 'Menunggu Penetapan' &&
+        updates.secondaryDutyCategory !== updates.dutyCategory &&
+        updates.role !== 'komandan'
+          ? updates.secondaryDutyCategory
+          : '';
+      const hasBkoRole =
+        isBkoDutyCategory(updates.dutyCategory) ||
+        (Boolean(cleanSecondary) && isBkoDutyCategory(cleanSecondary));
+
+      const cleanBkoStart = hasBkoRole ? (updates.bkoStartDate || '').trim() : '';
+      const cleanBkoEnd = hasBkoRole ? (updates.bkoEndDate || '').trim() : '';
+      const bkoExpiryDate = hasBkoRole ? computeBkoEndOfDayDate(cleanBkoEnd) : null;
+      const cleanAssignedPoskoIds = Array.isArray(updates.assignedPoskoIds)
+        ? Array.from(
+            new Set(updates.assignedPoskoIds.map((id) => id.trim()).filter(Boolean))
+          ).slice(0, 20)
+        : [];
+
+      const nextPayload: Record<string, unknown> = {
         role: updates.role,
         dutyCategory: updates.dutyCategory,
+        secondaryDutyCategory: cleanSecondary,
+        assignedPoskoIds: cleanAssignedPoskoIds,
+        bkoStartDate: cleanBkoStart,
+        bkoEndDate: cleanBkoEnd,
+        bkoExpiresAt: bkoExpiryDate ? Timestamp.fromDate(bkoExpiryDate) : null,
         kesatuan: updates.kesatuan,
         pangkat: updates.pangkat,
-        nrp: updates.nrp,
+        nrp: normalizeOfficialIdDigits(updates.nrp),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (hasBkoRole) {
+        nextPayload.employmentType = 'eksternal';
+        if (typeof updates.externalInstitution === 'string') {
+          nextPayload.externalInstitution = updates.externalInstitution;
+        }
+      } else {
+        nextPayload.employmentType = 'dishub_banten';
+        if (typeof updates.externalInstitution === 'string') {
+          nextPayload.externalInstitution = '';
+        }
+      }
+
+      await updateDoc(doc(db, 'users', targetUser.uid), nextPayload);
 
       if (isBootstrappedAdmin && targetUser.uid !== user.uid) {
         if (updates.role === 'komandan') {
@@ -2234,7 +4172,12 @@ function AppContent() {
         }
       }
 
-      const roleText = updates.role === 'komandan' ? 'Admin Posko' : updates.dutyCategory;
+      const roleText =
+        updates.role === 'komandan'
+          ? 'Admin Posko'
+          : cleanSecondary
+            ? `${formatDutyCategoryLabel(updates.dutyCategory)} + ${formatDutyCategoryLabel(cleanSecondary)}`
+            : formatDutyCategoryLabel(updates.dutyCategory);
       showToast(`Jenis pengguna ${targetUser.displayName} ditetapkan sebagai ${roleText}.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
@@ -2262,6 +4205,11 @@ function AppContent() {
       await updateDoc(doc(db, 'users', targetUser.uid), {
         role: 'petugas',
         dutyCategory: 'Menunggu Penetapan',
+        secondaryDutyCategory: '',
+        assignedPoskoIds: [],
+        bkoStartDate: '',
+        bkoEndDate: '',
+        bkoExpiresAt: null,
         identitySubmitted: false,
         externalInstitution: '',
         isDisabled: false,
@@ -2271,6 +4219,250 @@ function AppContent() {
       showToast(`Peran akun ${targetUser.displayName} direset ke Menunggu Penetapan.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.uid}`);
+    }
+  };
+
+  const handleAddCustomEmployee = async (payload: {name: string; nip: string}) => {
+    if (!user || !isActualAdmin) return;
+    const cleanName = sanitizeText(payload.name, FIELD_LIMITS.nameMax);
+    const cleanNip = normalizeOfficialIdDigits(sanitizeText(payload.nip, FIELD_LIMITS.nrpMax));
+    if (cleanName.length < 2) {
+      throw new Error('Nama pegawai minimal 2 karakter.');
+    }
+    const empId = generateSafeId('emp');
+    try {
+      await setDoc(doc(db, 'dishubEmployees', empId), {
+        id: empId,
+        name: cleanName,
+        nip: cleanNip,
+        isActive: true,
+        addedByUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Pegawai baru "${cleanName}" ditambahkan ke direktori Dishub Banten.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `dishubEmployees/${empId}`);
+    }
+  };
+
+  const handleDeleteCustomEmployee = async (emp: CustomDishubEmployee) => {
+    if (!user || !isActualAdmin) return;
+    try {
+      await deleteDoc(doc(db, 'dishubEmployees', emp.id));
+      showToast(`Pegawai "${emp.name}" dihapus dari direktori.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `dishubEmployees/${emp.id}`);
+    }
+  };
+
+  const handleUpdateMasterEmployeeAndSync = async (input: UpdateEmployeeSyncInput) => {
+    if (!user || !isActualAdmin) return;
+    try {
+      const result = await updateEmployeeAndSyncEverywhere(
+        {
+          db,
+          currentUserUid: user.uid,
+          isAdmin: isActualAdmin,
+          customEmployees,
+          orgOfficials: adminOrgOfficials,
+          poskoAssignments,
+          poskos,
+          allUsers,
+        },
+        input
+      );
+      if (input.officialId && input.nipOrNiPppk) {
+        setOrgOfficialPrivateNips((prev) => ({
+          ...prev,
+          [input.officialId!]: normalizeOfficialIdDigits(input.nipOrNiPppk),
+        }));
+      }
+      const syncParts: string[] = [];
+      if (result.syncedOrgOfficials > 0) syncParts.push(`${result.syncedOrgOfficials} Struktur Dinas`);
+      if (result.syncedAssignments > 0) syncParts.push(`${result.syncedAssignments} Petugas Pos`);
+      if (result.syncedPoskos > 0) syncParts.push(`${result.syncedPoskos} Koordinator Pos`);
+      if (result.syncedUsers > 0) syncParts.push(`${result.syncedUsers} Akun User`);
+      showToast(
+        syncParts.length > 0
+          ? `Pegawai "${input.fullName}" diperbarui & disinkronkan ke ${syncParts.join(', ')}.`
+          : `Data master pegawai "${input.fullName}" diperbarui.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `dishubEmployees/${input.employeeId || 'master'}`);
+      throw err;
+    }
+  };
+
+  const handleSaveOrgOfficial = async (payload: SaveOrgOfficialInput) => {
+    if (!user || !isActualAdmin) return;
+    const validationErr = validateOrgOfficialPayload(payload);
+    if (validationErr) {
+      showToast(validationErr);
+      throw new Error(validationErr);
+    }
+
+    const cleanName = sanitizeText(payload.name, FIELD_LIMITS.nameMax);
+    const cleanJabatan = sanitizeText(payload.jabatan, 120);
+    const cleanUnit = sanitizeText(payload.unit, 120);
+    const cleanAtasan = sanitizeText(payload.atasanLangsung, 120);
+    const cleanNip = normalizeOfficialIdDigits(sanitizeText(payload.nip, FIELD_LIMITS.nrpMax));
+    const cleanEmployeeId = sanitizeText(payload.employeeId || '', FIELD_LIMITS.idMax);
+    const previousOfficial = adminOrgOfficials.find((o) => o.id === payload.id);
+
+    setOrgSaving(true);
+    try {
+      const publicDocRef = doc(db, 'orgOfficials', payload.id);
+      const privateNipRef = doc(db, 'orgOfficials', payload.id, 'private', 'nip');
+      const existingSnap = await getDoc(publicDocRef);
+
+      const batch = writeBatch(db);
+      if (existingSnap.exists()) {
+        batch.update(publicDocRef, {
+          name: cleanName,
+          jabatan: cleanJabatan,
+          unit: cleanUnit,
+          unitCode: payload.unitCode,
+          atasanLangsung: cleanAtasan,
+          ...(cleanEmployeeId ? {employeeId: cleanEmployeeId} : {}),
+          sortOrder: payload.sortOrder,
+          isActive: payload.isActive,
+          updatedByUid: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(publicDocRef, {
+          id: payload.id,
+          name: cleanName,
+          jabatan: cleanJabatan,
+          unit: cleanUnit,
+          unitCode: payload.unitCode,
+          atasanLangsung: cleanAtasan,
+          ...(cleanEmployeeId ? {employeeId: cleanEmployeeId} : {}),
+          sortOrder: payload.sortOrder,
+          isActive: payload.isActive,
+          updatedByUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(privateNipRef, {
+        officialId: payload.id,
+        nip: cleanNip,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setOrgOfficialPrivateNips((prev) => ({...prev, [payload.id]: cleanNip}));
+
+      if (cleanName.length >= 2) {
+        const matchedMaster = centralizedEmployeeMasters.find(
+          (m) =>
+            (cleanEmployeeId && m.id === cleanEmployeeId) ||
+            (m.officialId && m.officialId === payload.id)
+        );
+        await updateEmployeeAndSyncEverywhere(
+          {
+            db,
+            currentUserUid: user.uid,
+            isAdmin: isActualAdmin,
+            customEmployees,
+            orgOfficials: adminOrgOfficials,
+            poskoAssignments,
+            poskos,
+            allUsers,
+          },
+          {
+            employeeId: cleanEmployeeId || matchedMaster?.id,
+            sourceBaseId: matchedMaster?.sourceBaseId,
+            officialId: payload.id,
+            previousName: previousOfficial?.name || cleanName,
+            previousNip: previousOfficial?.nip || cleanNip,
+            fullName: cleanName,
+            nipOrNiPppk: cleanNip,
+            positionTitle: cleanJabatan,
+            unit: cleanUnit,
+            unitCode: payload.unitCode,
+          }
+        ).catch((syncErr) => {
+          console.warn('Sinkronisasi pegawai pasca ubah Struktur Dinas:', syncErr);
+        });
+      }
+
+      showToast(
+        `Data struktural "${cleanJabatan}"${cleanName ? ` (${cleanName})` : ''} disimpan & disinkronkan.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `orgOfficials/${payload.id}`);
+    } finally {
+      setOrgSaving(false);
+    }
+  };
+
+  const handleDeleteOrgOfficial = async (officialId: string) => {
+    if (!user || !isActualAdmin) return;
+    setOrgSaving(true);
+    try {
+      try {
+        await deleteDoc(doc(db, 'orgOfficials', officialId, 'private', 'nip'));
+      } catch {
+        // Ignore if private/nip document did not exist
+      }
+      await deleteDoc(doc(db, 'orgOfficials', officialId));
+      setOrgOfficialPrivateNips((prev) => {
+        const next = {...prev};
+        delete next[officialId];
+        return next;
+      });
+      showToast('Jabatan struktural berhasil dihapus.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `orgOfficials/${officialId}`);
+    } finally {
+      setOrgSaving(false);
+    }
+  };
+
+  const handleSeedOrgOfficials = async () => {
+    if (!user || !isActualAdmin) return;
+    setOrgSaving(true);
+    try {
+      const batch = writeBatch(db);
+      for (const official of DEFAULT_DISHUB_OFFICIALS) {
+        const publicDocRef = doc(db, 'orgOfficials', official.id);
+        batch.set(publicDocRef, {
+          id: official.id,
+          name: official.name,
+          jabatan: official.jabatan,
+          unit: official.unit,
+          unitCode: official.unitCode,
+          atasanLangsung: official.atasanLangsung,
+          sortOrder: official.sortOrder,
+          isActive: true,
+          updatedByUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        const defaultNip = DEFAULT_DISHUB_OFFICIAL_NIPS[official.id] || '';
+        if (defaultNip) {
+          batch.set(doc(db, 'orgOfficials', official.id, 'private', 'nip'), {
+            officialId: official.id,
+            nip: defaultNip,
+            updatedByUid: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      setOrgOfficialPrivateNips((prev) => ({...prev, ...DEFAULT_DISHUB_OFFICIAL_NIPS}));
+      showToast(
+        `${DEFAULT_DISHUB_OFFICIALS.length} data master Struktur Organisasi Dishub Banten disinkronkan ke Firestore.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'orgOfficials');
+    } finally {
+      setOrgSaving(false);
     }
   };
 
@@ -2342,22 +4534,41 @@ function AppContent() {
   const handleSendPoskoChat = async (input: PoskoChatSendInput) => {
     if (!user) return;
 
-    if (
-      !effectiveIsAdmin &&
-      !isUserAssignedToPosko({
-        poskoId: input.posko.id,
-        userBadge,
-        poskos: activePoskos,
-        assignments: activeAssignments,
-        isAdmin: false,
-      })
-    ) {
-      const blockedMsg = `Kolom chat terkunci di luar titik penugasan. Anda tidak ditugaskan di ${input.posko.code}.`;
-      showToast(blockedMsg);
-      throw new Error(blockedMsg);
+    const targetCategory: ChatCategory = input.chatCategory || 'grup_lalin';
+
+    if (targetCategory === 'grup_data') {
+      if (!effectiveIsAdmin && !activeRoles.some(isDataChatDutyCategory)) {
+        const deniedMsg = 'Anda tidak memiliki akses untuk mengirim pesan di Grup Data.';
+        showToast(deniedMsg);
+        throw new Error(deniedMsg);
+      }
+    } else if (targetCategory === 'grup_lalin') {
+      if (!effectiveIsAdmin && !activeRoles.some(isLalinChatDutyCategory)) {
+        const deniedMsg = 'Anda tidak memiliki akses untuk mengirim pesan di Chat Gatur Lalin.';
+        showToast(deniedMsg);
+        throw new Error(deniedMsg);
+      }
+      if (
+        !effectiveIsAdmin &&
+        !isUserAssignedToPosko({
+          poskoId: input.posko.id,
+          userBadge,
+          poskos: activePoskos,
+          assignments: activeAssignments,
+          isAdmin: false,
+        })
+      ) {
+        const blockedMsg = `Kolom chat Gatur Lalin terkunci di luar titik penugasan. Anda tidak ditugaskan di ${input.posko.code}.`;
+        showToast(blockedMsg);
+        throw new Error(blockedMsg);
+      }
+    } else if (!effectiveIsAdmin && !activeRoles.some(isOperationalDutyCategory)) {
+      const deniedMsg = 'Akun belum memiliki peran operasional aktif untuk mengirim chat.';
+      showToast(deniedMsg);
+      throw new Error(deniedMsg);
     }
 
-    const chatId = generateSafeId('chat');
+    const chatId = generateSafeId(targetCategory === 'pribadi' ? 'dm' : 'chat');
     const cleanSenderName = sanitizeText(
       userBadge?.displayName || user.displayName || 'Petugas Dishub Banten',
       FIELD_LIMITS.nameMax
@@ -2374,14 +4585,15 @@ function AppContent() {
         ? 'ADMIN'
         : assignedForSender.find((p) => p.id === input.posko.id)?.code ||
             assignedForSender[0]?.code ||
-            input.posko.code,
+            input.posko.code ||
+            'NON-POS',
       FIELD_LIMITS.codeMax
     );
     const cleanRoleLabel = sanitizeText(
       effectiveIsAdmin
         ? 'Admin Posko'
-        : userBadge?.dutyCategory && userBadge.dutyCategory !== 'Menunggu Penetapan'
-          ? userBadge.dutyCategory
+        : activeRoles.filter((r) => r !== 'Menunggu Penetapan').length > 0
+          ? activeRoles.filter((r) => r !== 'Menunggu Penetapan').join(' + ')
           : 'Petugas Dishub Banten',
       FIELD_LIMITS.senderRoleLabelMax
     );
@@ -2454,35 +4666,67 @@ function AppContent() {
       }
     }
 
+    const cleanReportLat =
+      typeof input.reportLat === 'number' && Number.isFinite(input.reportLat)
+        ? clampLat(input.reportLat)
+        : undefined;
+    const cleanReportLng =
+      typeof input.reportLng === 'number' && Number.isFinite(input.reportLng)
+        ? clampLng(input.reportLng)
+        : undefined;
+    const cleanCorridorName = input.corridorName
+      ? sanitizeText(input.corridorName, FIELD_LIMITS.corridorMax)
+      : '';
+    const cleanRecipientUid =
+      targetCategory === 'pribadi' ? sanitizeText(input.recipientUid || '', FIELD_LIMITS.uidMax) : undefined;
+    const cleanRecipientName =
+      targetCategory === 'pribadi' ? sanitizeText(input.recipientName || '', FIELD_LIMITS.nameMax) : undefined;
+
     const validationErr = validatePoskoChatPayload({
       id: chatId,
       operationId: input.posko.operationId,
+      chatCategory: targetCategory,
       poskoId: input.posko.id,
       poskoCode: input.posko.code,
       poskoName: input.posko.name,
       message: input.message,
       senderName: cleanSenderName,
+      recipientUid: cleanRecipientUid,
+      recipientName: cleanRecipientName,
       attachmentName: attachmentName || undefined,
       attachmentSize,
       attachmentDataUrl: attachmentDataUrl || undefined,
       driveFileUrl: driveFileUrl || undefined,
       replyToId: input.replyTo?.id,
+      reportLat: cleanReportLat,
+      reportLng: cleanReportLng,
+      corridorName: cleanCorridorName || undefined,
     });
     if (validationErr) {
       showToast(validationErr);
       throw new Error(validationErr);
     }
 
+    const targetCollection = targetCategory === 'pribadi' ? 'directMessages' : 'poskoChats';
+
     try {
       const payload: Record<string, unknown> = {
         id: chatId,
         operationId: input.posko.operationId,
+        chatCategory: targetCategory,
         poskoId: input.posko.id,
-        poskoCode: sanitizeText(input.posko.code, FIELD_LIMITS.codeMax),
-        poskoName: sanitizeText(input.posko.name, FIELD_LIMITS.nameMax),
+        poskoCode: sanitizeText(input.posko.code || 'SESI', FIELD_LIMITS.codeMax),
+        poskoName: sanitizeText(input.posko.name || 'Sesi Operasi', FIELD_LIMITS.nameMax),
         condition: input.condition,
         templateLabel: sanitizeText(
-          input.templateLabel || 'Chat Posko',
+          input.templateLabel ||
+            (targetCategory === 'pribadi'
+              ? 'Chat Pribadi'
+              : targetCategory === 'grup_data'
+                ? 'Grup Data'
+                : targetCategory === 'global'
+                  ? 'Global Grup'
+                  : 'Chat Posko'),
           FIELD_LIMITS.templateLabelMax
         ),
         message: sanitizeText(input.message, FIELD_LIMITS.chatMessageMax),
@@ -2494,6 +4738,11 @@ function AppContent() {
         isActive: true,
         createdAt: serverTimestamp(),
       };
+
+      if (targetCategory === 'pribadi' && cleanRecipientUid && cleanRecipientName) {
+        payload.recipientUid = cleanRecipientUid;
+        payload.recipientName = cleanRecipientName;
+      }
 
       if (input.replyTo?.id) {
         payload.replyToId = input.replyTo.id;
@@ -2517,22 +4766,40 @@ function AppContent() {
       if (driveFileId) {
         payload.driveFileId = driveFileId;
       }
+      if (cleanReportLat !== undefined && cleanReportLng !== undefined) {
+        payload.reportLat = cleanReportLat;
+        payload.reportLng = cleanReportLng;
+      }
+      if (cleanCorridorName) {
+        payload.corridorName = cleanCorridorName;
+      }
 
-      await setDoc(doc(db, 'poskoChats', chatId), payload);
+      await setDoc(doc(db, targetCollection, chatId), payload);
+
+      const channelNotice =
+        targetCategory === 'pribadi'
+          ? cleanRecipientName || 'kontak'
+          : targetCategory === 'grup_data'
+            ? 'Grup Data'
+            : targetCategory === 'global'
+              ? 'Global Grup'
+              : input.posko.code;
 
       if (attachmentName && driveFileUrl) {
-        showToast(
-          `Pesan & file terbackup ke Google Drive (${input.posko.code}).`
-        );
+        showToast(`Pesan & file terbackup ke Google Drive (${channelNotice}).`);
       } else if (attachmentName) {
         showToast(
-          `Foto terkirim di ${input.posko.code}. Klik "Backup" untuk arsipkan ke Google Drive.`
+          `Foto terkirim ke ${channelNotice}. Klik "Backup" untuk arsipkan ke Google Drive.`
         );
-      } else {
+      } else if (targetCategory === 'pribadi') {
+        showToast(`Pesan pribadi terkirim ke ${channelNotice}.`);
+      } else if (targetCategory === 'grup_lalin') {
         showToast(`Pesan terkirim di ${input.posko.code} (${input.condition}).`);
+      } else {
+        showToast(`Pesan terkirim di ${channelNotice}.`);
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `poskoChats/${chatId}`);
+      handleFirestoreError(err, OperationType.CREATE, `${targetCollection}/${chatId}`);
     }
   };
 
@@ -2541,6 +4808,8 @@ function AppContent() {
       if (!user || !msg.attachmentDataUrl) return;
       setBackingUpChatId(msg.id);
       setDriveError(null);
+      const chatCollection =
+        resolveChatMessageCategory(msg) === 'pribadi' ? 'directMessages' : 'poskoChats';
       try {
         let token = getDriveAccessToken();
         if (!token) {
@@ -2558,7 +4827,7 @@ function AppContent() {
         setDriveFiles((prev) => [uploaded, ...prev.filter((f) => f.id !== uploaded.id)]);
 
         if (uploaded.webViewLink) {
-          await updateDoc(doc(db, 'poskoChats', msg.id), {
+          await updateDoc(doc(db, chatCollection, msg.id), {
             driveFileUrl: uploaded.webViewLink,
             driveFileId: uploaded.id || '',
           });
@@ -2580,11 +4849,17 @@ function AppContent() {
 
   const handleDeletePoskoChat = async (msg: PoskoChatMessage) => {
     if (!user) return;
+    const chatCollection =
+      resolveChatMessageCategory(msg) === 'pribadi' ? 'directMessages' : 'poskoChats';
     try {
-      await deleteDoc(doc(db, 'poskoChats', msg.id));
-      showToast(`Laporan chat di ${msg.poskoCode} dihapus.`);
+      await deleteDoc(doc(db, chatCollection, msg.id));
+      showToast(
+        resolveChatMessageCategory(msg) === 'pribadi'
+          ? 'Pesan pribadi dihapus.'
+          : `Laporan chat di ${msg.poskoCode} dihapus.`
+      );
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `poskoChats/${msg.id}`);
+      handleFirestoreError(err, OperationType.DELETE, `${chatCollection}/${msg.id}`);
     }
   };
 
@@ -2599,7 +4874,7 @@ function AppContent() {
     if (!user || !userBadge) return;
     const cleanName = sanitizeText(payload.displayName, FIELD_LIMITS.nameMax);
     const cleanPangkat = sanitizeText(payload.pangkat, FIELD_LIMITS.pangkatMax);
-    const cleanNrp = sanitizeText(payload.nrp, FIELD_LIMITS.nrpMax);
+    const cleanNrp = normalizeOfficialIdDigits(sanitizeText(payload.nrp, FIELD_LIMITS.nrpMax));
     const cleanPhone = sanitizeText(payload.phone, FIELD_LIMITS.phoneMax);
     const cleanPhoto = payload.photoDataUrl.slice(0, FIELD_LIMITS.profilePhotoMax);
 
@@ -2641,25 +4916,51 @@ function AppContent() {
   const handleSubmitFirstLoginIdentity = async (payload: {
     displayName: string;
     nrp: string;
-    externalInstitution: string;
-    preferredDishubRole: 'Pengatur Lalu Lintas' | 'Pendataan Penumpang';
   }) => {
     if (!user || !userBadge) return;
     const cleanName = sanitizeText(payload.displayName, FIELD_LIMITS.nameMax);
-    const cleanNrp = sanitizeText(payload.nrp, FIELD_LIMITS.nrpMax);
-    const cleanInstitution = sanitizeText(
-      payload.externalInstitution || '',
-      FIELD_LIMITS.institutionMax
+    const cleanNrp = normalizeOfficialIdDigits(sanitizeText(payload.nrp, FIELD_LIMITS.nrpMax));
+    const matched = matchDishubEmployeeByNameAndNip(
+      cleanName,
+      cleanNrp,
+      customEmployees,
+      publicOrgOfficials
     );
-    const matched = matchDishubEmployeeByNameAndNip(cleanName, cleanNrp);
 
     if (matched) {
       const matchedName = sanitizeText(matched.name, FIELD_LIMITS.nameMax);
-      const matchedNip = sanitizeText(matched.nip, FIELD_LIMITS.nrpMax);
+      const matchedNip = normalizeOfficialIdDigits(sanitizeText(matched.nip, FIELD_LIMITS.nrpMax));
+      const matchedAssignment = poskoAssignments.find(
+        (a) =>
+          a.isActive &&
+          (isMatchingNormalizedOfficialId({
+            idA: matchedNip,
+            nameA: matchedName,
+            idB: a.nip,
+            nameB: a.officerName,
+            allowShortExactId: Boolean(a.isBko),
+          }) ||
+            a.officerName.trim().toLowerCase() === matchedName.toLowerCase())
+      );
+      const matchedRoles = matchedAssignment ? getAssignmentRoles(matchedAssignment) : [];
+      const firstMatchedRole = matchedRoles[0];
+      const autoDutyCategory: DutyCategory =
+        firstMatchedRole === 'Pengolah Data' ||
+        firstMatchedRole === 'Petugas Gatur Lalin' ||
+        firstMatchedRole === 'Petugas PJL' ||
+        firstMatchedRole === 'Koordinator Pos' ||
+        firstMatchedRole === 'Petugas Patroli' ||
+        firstMatchedRole === 'Petugas Pengawasan' ||
+        firstMatchedRole === 'Driver Kendaraan'
+          ? firstMatchedRole
+          : firstMatchedRole === 'Pendataan Penumpang'
+            ? 'Pengolah Data'
+            : 'Petugas Gatur Lalin';
+
       await updateDoc(doc(db, 'users', user.uid), {
         displayName: matchedName,
         nrp: matchedNip,
-        dutyCategory: payload.preferredDishubRole,
+        dutyCategory: autoDutyCategory,
         employmentType: 'dishub_banten',
         externalInstitution: '',
         identitySubmitted: true,
@@ -2667,12 +4968,12 @@ function AppContent() {
       });
       setProfName(matchedName);
       setProfNrp(matchedNip);
-      setProfDutyCategory(payload.preferredDishubRole);
+      setProfDutyCategory(autoDutyCategory);
       setUserBadge({
         ...userBadge,
         displayName: matchedName,
         nrp: matchedNip,
-        dutyCategory: payload.preferredDishubRole,
+        dutyCategory: autoDutyCategory,
         employmentType: 'dishub_banten',
         externalInstitution: '',
         identitySubmitted: true,
@@ -2686,7 +4987,7 @@ function AppContent() {
         displayName: resolvedName,
         nrp: cleanNrp,
         employmentType: 'eksternal',
-        externalInstitution: cleanInstitution,
+        externalInstitution: '',
         identitySubmitted: true,
         updatedAt: serverTimestamp(),
       });
@@ -2697,11 +4998,11 @@ function AppContent() {
         displayName: resolvedName,
         nrp: cleanNrp,
         employmentType: 'eksternal',
-        externalInstitution: cleanInstitution,
+        externalInstitution: '',
         identitySubmitted: true,
       });
       showToast(
-        'Nama & NIP belum cocok dengan daftar ASN Dishub Banten. Akun menunggu verifikasi Admin Posko.'
+        'Nama & NIP belum cocok dengan daftar pegawai Dishub Banten. Akun menunggu verifikasi Admin Posko.'
       );
     }
   };
@@ -2746,7 +5047,7 @@ function AppContent() {
     try {
       const cleanName = sanitizeText(profName, FIELD_LIMITS.nameMax);
       const cleanPangkat = sanitizeText(profPangkat, FIELD_LIMITS.pangkatMax);
-      const cleanNrp = sanitizeText(profNrp, FIELD_LIMITS.nrpMax);
+      const cleanNrp = normalizeOfficialIdDigits(sanitizeText(profNrp, FIELD_LIMITS.nrpMax));
       const cleanPhone = sanitizeText(userPhone, FIELD_LIMITS.phoneMax);
       const cleanPhoto = (profPhotoDataUrl || userBadge.photoDataUrl || '').slice(
         0,
@@ -2822,26 +5123,43 @@ function AppContent() {
     [mapPickForPosko]
   );
 
-  const focusMapPoint = useCallback((lat: number, lng: number, label: string) => {
-    setMapFocusTarget({lat, lng, zoom: 16, label});
-    setActiveTab('overview');
-  }, []);
+  const focusMapPoint = useCallback(
+    (
+      lat: number,
+      lng: number,
+      label: string,
+      opts?: {zoom?: number; targetKind?: MapFocusTarget['targetKind']; targetId?: string; focusNonce?: number}
+    ) => {
+      setMapFocusTarget({
+        lat,
+        lng,
+        zoom: opts?.zoom ?? 16,
+        label,
+        targetKind: opts?.targetKind,
+        targetId: opts?.targetId,
+        focusNonce: opts?.focusNonce ?? Date.now(),
+      });
+      setActiveTab('overview');
+    },
+    []
+  );
 
-  const quotaBanner = trafficQuotaStatus ? (
-    <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs md:text-sm sticky top-0 z-50 shadow-sm flex items-center justify-between gap-3">
-      <span className="flex-1 text-center">
-        {trafficQuotaStatus === 'invalid_key'
-          ? 'API Key TomTom Traffic di .env tidak valid atau belum mengaktifkan Traffic API. Peta dasar Leaflet tetap aktif gratis.'
-          : 'Kuota gratis harian TomTom Traffic tercapai. Lapisan kemacetan otomatis dihentikan tanpa biaya; peta dasar dan laporan posko tetap aktif.'}
-      </span>
-      <button
-        type="button"
-        onClick={() => setTrafficQuotaStatus(null)}
-        aria-label="Tutup pemberitahuan"
-        className="p-1 text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
-      >
-        <X className="w-3.5 h-3.5" />
-      </button>
+  const quotaBanner = gmpQuotaExceeded ? (
+    <div className="sticky top-0 z-50">
+      <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center shadow-sm">
+        <span>
+          Google Maps Platform quota reached. If you are the app owner, visit{' '}
+          <a
+            href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline font-semibold text-amber-950 hover:text-amber-800"
+          >
+            maps developer site
+          </a>{' '}
+          for instructions to update your account.
+        </span>
+      </div>
     </div>
   ) : null;
 
@@ -2868,16 +5186,85 @@ function AppContent() {
     (shellPreference === 'auto' && isMobileViewport);
 
   if (!user) {
+    if (videoWallHashActive) {
+      return (
+        <RekapHarianPosPage
+          passengerLogs={passengerLogs}
+          onRefreshLogs={refreshPassengerLogsNow}
+          initialVideoWall
+          onExitVideoWall={() => setVideoWallHashActive(false)}
+        />
+      );
+    }
+    if (quickVerificationActive) {
+      return (
+        <IdentityVerificationGate
+          logo={<DishubLogo className="h-11 w-auto" />}
+          email=""
+          initialName={pendingQuickIdentity?.displayName || ''}
+          initialNip={pendingQuickIdentity?.nrp || ''}
+          orgOfficials={publicOrgOfficials}
+          customEmployees={customEmployees}
+          quickVerificationMode
+          onSubmitIdentity={async (payload) => {
+            setPendingQuickIdentity(payload);
+          }}
+          onQuickVerifyProceed={async (payload) => {
+            setPendingQuickIdentity(payload);
+            setQuickVerificationActive(false);
+            await handleSignIn();
+          }}
+          onExitQuickMode={() => setQuickVerificationActive(false)}
+          quotaBanner={quotaBanner}
+        />
+      );
+    }
+
     return (
-      <MobileLoginScreen
-        logo={<DishubLogo className="h-12 w-auto" />}
-        operations={operations}
-        onSignIn={handleSignIn}
-        onSignInRedirect={handleSignInRedirect}
-        authError={authError}
-        onClearAuthError={() => setAuthError(null)}
-        quotaBanner={quotaBanner}
-      />
+      <>
+        <MobileLoginScreen
+          logo={<DishubLogo className="h-12 w-auto" />}
+          operations={operations}
+          onSignIn={handleSignIn}
+          onSignInRedirect={handleSignInRedirect}
+          onQuickVerificationLogin={async (username, password) => {
+            const ok = await verifyQuickVerificationCredentials(username, password);
+            if (ok) {
+              setQuickVerificationActive(true);
+            }
+            return ok;
+          }}
+          onOpenOrgChart={() => setPreLoginOrgModalOpen(true)}
+          authError={authError}
+          onClearAuthError={() => setAuthError(null)}
+          quotaBanner={quotaBanner}
+        />
+        {preLoginOrgModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
+            <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Network className="w-5 h-5 text-[#C23B26] shrink-0" />
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Struktur Organisasi Dinas Perhubungan Provinsi Banten
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreLoginOrgModalOpen(false)}
+                  className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  aria-label="Tutup struktur organisasi"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                <OrgStructurePanel officials={publicOrgOfficials} isAdmin={false} />
+              </div>
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
@@ -2909,6 +5296,28 @@ function AppContent() {
     );
   }
 
+  if (
+    !isActualAdmin &&
+    !isBootstrappedAdmin &&
+    isBkoAccessExpired(userBadge) &&
+    rawAssignedUserRoles.every(isBkoDutyCategory)
+  ) {
+    return (
+      <ExpiredBkoGate
+        logo={<DishubLogo className="h-11 w-auto" />}
+        email={user.email || ''}
+        displayName={userBadge.displayName || user.displayName || 'Petugas BKO'}
+        externalInstitution={userBadge.externalInstitution}
+        bkoStartDate={userBadge.bkoStartDate}
+        bkoEndDate={userBadge.bkoEndDate}
+        status={getBkoScheduleStatus(userBadge) === 'not_started' ? 'not_started' : 'expired'}
+        onRefreshStatus={handleRefreshVerificationStatus}
+        onSignOut={handleSignOut}
+        quotaBanner={quotaBanner}
+      />
+    );
+  }
+
   if (!isActualAdmin && effectiveDutyCategory === 'Menunggu Penetapan') {
     if (!userBadge.identitySubmitted) {
       return (
@@ -2916,12 +5325,14 @@ function AppContent() {
           logo={<DishubLogo className="h-11 w-auto" />}
           email={user.email || ''}
           initialName={
-            userBadge.displayName && userBadge.displayName !== 'Petugas Dishub Banten'
+            pendingQuickIdentity?.displayName ||
+            (userBadge.displayName && userBadge.displayName !== 'Petugas Dishub Banten'
               ? userBadge.displayName
-              : user.displayName || ''
+              : user.displayName || '')
           }
-          initialNip={userBadge.nrp || ''}
-          initialInstitution={userBadge.externalInstitution || ''}
+          initialNip={pendingQuickIdentity?.nrp || userBadge.nrp || ''}
+          orgOfficials={publicOrgOfficials}
+          customEmployees={customEmployees}
           onSubmitIdentity={handleSubmitFirstLoginIdentity}
           onSignOut={handleSignOut}
           quotaBanner={quotaBanner}
@@ -2960,6 +5371,8 @@ function AppContent() {
         userEmail={user.email || ''}
         userBadge={userBadge}
         initialPhone={userPhone}
+        extraEmployees={customEmployees}
+        orgOfficials={publicOrgOfficials}
         onSubmitOnboarding={handleCompleteOnboarding}
         onSignOut={handleSignOut}
         quotaBanner={quotaBanner}
@@ -2974,7 +5387,7 @@ function AppContent() {
       id: 'overview',
       label: effectiveIsAdmin
         ? 'Dasbor Posko'
-        : effectiveDutyCategory === 'Pendataan Penumpang'
+        : isDataProcessorDutyCategory(effectiveDutyCategory)
           ? 'Peta & Data Penumpang'
           : 'Peta Posko',
       icon: <LayoutDashboard className="w-4 h-4" />,
@@ -2982,8 +5395,18 @@ function AppContent() {
     },
     {
       id: 'nataru',
-      label: isExternalOfficer ? 'Rekap Data' : 'Penumpang & Tol',
+      label: isExternalOfficer
+        ? 'Rekap Data'
+        : activeOperation?.name
+          ? `Rekap ${activeOperation.name}`
+          : 'Rekap Operasi & Simpul',
       icon: <BarChart3 className="w-4 h-4" />,
+      visible: !isUserDisabled,
+    },
+    {
+      id: 'rekap_pos',
+      label: 'Rekap Harian per Pos',
+      icon: <ClipboardList className="w-4 h-4" />,
       visible: !isUserDisabled,
     },
     {
@@ -3001,6 +5424,12 @@ function AppContent() {
           : 'Absensi Geotag',
       icon: <ClipboardCheck className="w-4 h-4" />,
       visible: canAttend,
+    },
+    {
+      id: 'struktur',
+      label: 'Struktur Organisasi',
+      icon: <Network className="w-4 h-4" />,
+      visible: !isUserDisabled,
     },
     {
       id: 'posko',
@@ -3023,6 +5452,80 @@ function AppContent() {
   ];
 
   const visibleNavItems = navItems.filter((item) => item.visible);
+  const dataGroupIds: NavTab[] = ['rekap_pos', 'nataru', 'passengers'];
+  const poskoGroupIds: NavTab[] = ['recap', 'posko', 'struktur', 'users', 'profile'];
+
+  const dataGroupItems = dataGroupIds
+    .map((id) => visibleNavItems.find((item) => item.id === id))
+    .filter((item): item is (typeof navItems)[number] => Boolean(item));
+  const poskoGroupItems = poskoGroupIds
+    .map((id) => visibleNavItems.find((item) => item.id === id))
+    .filter((item): item is (typeof navItems)[number] => Boolean(item));
+
+  const activeNavGroup: 'overview' | 'manajemen_data' | 'manajemen_posko' =
+    dataGroupIds.includes(activeTab)
+      ? 'manajemen_data'
+      : poskoGroupIds.includes(activeTab)
+        ? 'manajemen_posko'
+        : 'overview';
+
+  const simplifiedNavItems: {
+    id: 'overview' | 'manajemen_data' | 'manajemen_posko';
+    label: string;
+    icon: React.ReactNode;
+    visible: boolean;
+    badgeCount?: number;
+  }[] = [
+    {
+      id: 'overview',
+      label: navItems[0].label,
+      icon: <LayoutDashboard className="w-4 h-4" />,
+      visible: navItems[0].visible,
+    },
+    {
+      id: 'manajemen_data',
+      label: '1. Manajemen Data',
+      icon: <BarChart3 className="w-4 h-4" />,
+      visible: dataGroupItems.length > 0,
+    },
+    {
+      id: 'manajemen_posko',
+      label: '2. Manajemen Posko',
+      icon: <Building2 className="w-4 h-4" />,
+      visible: poskoGroupItems.length > 0,
+      badgeCount: pendingUserCount,
+    },
+  ];
+
+  const visibleSimplifiedNav = simplifiedNavItems.filter((item) => item.visible);
+
+  const handleSelectNav = (
+    target: 'overview' | 'manajemen_data' | 'manajemen_posko' | NavTab
+  ) => {
+    if (target === 'manajemen_data') {
+      if (dataGroupIds.includes(activeTab)) return;
+      const defaultDataTab =
+        isExternalOfficer && canViewPassengerData
+          ? 'passengers'
+          : dataGroupItems[0]?.id || 'rekap_pos';
+      setActiveTab(defaultDataTab);
+      return;
+    }
+    if (target === 'manajemen_posko') {
+      if (poskoGroupIds.includes(activeTab)) return;
+      setActiveTab(poskoGroupItems[0]?.id || 'profile');
+      return;
+    }
+    setActiveTab(target);
+  };
+
+  const currentGroupSubTabs =
+    activeNavGroup === 'manajemen_data'
+      ? dataGroupItems
+      : activeNavGroup === 'manajemen_posko'
+        ? poskoGroupItems
+        : [];
+
   const activeTabLabel =
     visibleNavItems.find((n) => n.id === activeTab)?.label ||
     (isExternalOfficer ? 'Absensi & Kegiatan' : 'Dasbor Posko');
@@ -3031,11 +5534,13 @@ function AppContent() {
     ? 'Admin Posko'
     : effectiveDutyCategory === 'Menunggu Penetapan'
       ? 'User Baru · Menunggu Penetapan'
-      : effectiveDutyCategory === 'Petugas Luar Dishub'
-        ? userBadge?.externalInstitution
-          ? `Petugas Luar · ${userBadge.externalInstitution}`
-          : 'Petugas Luar Dishub'
-        : `Petugas · ${effectiveDutyCategory}`;
+      : activeRoles.length > 1
+        ? activeRoles.map((r) => formatDutyCategoryLabel(r)).join(' + ')
+        : isBkoDutyCategory(effectiveDutyCategory)
+          ? userBadge?.externalInstitution
+            ? `Petugas BKO · ${userBadge.externalInstitution}`
+            : 'Petugas BKO (di luar Dishub)'
+          : formatDutyCategoryLabel(effectiveDutyCategory);
 
   const displayName = userBadge?.displayName || user.displayName || 'Petugas Dishub';
   const shortGreetingName = displayName.split(' ').slice(0, 2).join(' ');
@@ -3107,17 +5612,10 @@ function AppContent() {
             </button>
             <button
               type="button"
-              onClick={() =>
-                setPoskoModalState({
-                  open: true,
-                  mode: 'operation',
-                  editing: null,
-                  editingOperation: null,
-                })
-              }
+              onClick={() => setCreateActivityPageOpen(true)}
               className="px-3 py-1.5 text-xs font-medium text-[#2B1D18] dark:text-slate-200 bg-white dark:bg-[#24242C] hover:bg-stone-50 dark:hover:bg-slate-800 border border-[#EADFD7] dark:border-slate-700 rounded-lg cursor-pointer"
             >
-              Tambah Kegiatan
+              Kegiatan Baru
             </button>
           </div>
         )}
@@ -3128,7 +5626,8 @@ function AppContent() {
     (b) =>
       effectiveIsAdmin ||
       b.targetAudience === 'Semua Petugas' ||
-      b.targetAudience === effectiveDutyCategory
+      userAssignedRoles.includes(b.targetAudience as OfficerTaskRole) ||
+      activeRoles.some((r) => doesAudienceMatchDutyCategory(b.targetAudience, r))
   );
 
   const unreadRelevantBroadcasts = relevantBroadcasts.filter((b) => {
@@ -3157,7 +5656,23 @@ function AppContent() {
 
   return (
     <>
-      {useMobileApkShell ? (
+      {videoWallHashActive ? (
+        <RekapHarianPosPage
+          passengerLogs={passengerLogs}
+          onRefreshLogs={refreshPassengerLogsNow}
+          initialVideoWall
+          onExitVideoWall={() => setVideoWallHashActive(false)}
+        />
+      ) : createActivityPageOpen && effectiveIsAdmin ? (
+        <CreateActivityPage
+          employees={centralizedEmployeeMasters}
+          existingOperations={operations}
+          existingPoskos={poskos}
+          hideNip={!effectiveIsAdmin}
+          onCancel={() => setCreateActivityPageOpen(false)}
+          onSaveActivity={handleSaveFullActivity}
+        />
+      ) : useMobileApkShell ? (
         <MobileApkShell
           logo={<DishubLogo className="h-9 w-auto object-left" />}
           userEmail={user.email || ''}
@@ -3171,6 +5686,11 @@ function AppContent() {
           adminPreviewMode={adminPreviewMode}
           onChangePreviewMode={setAdminPreviewMode}
           effectiveDutyCategory={effectiveDutyCategory}
+          isDataProcessor={isDataProcessor}
+          coordinatorPoskoIds={coordinatorPoskoIds}
+          userRoles={isActualAdmin ? [] : assignedUserRoles}
+          activeRoleFilter={activeRoleFilter}
+          onChangeActiveRoleFilter={setActiveRoleFilter}
           canAttend={canAttend}
           canViewPassengerData={canViewPassengerData}
           operations={operations}
@@ -3180,6 +5700,8 @@ function AppContent() {
           poskos={activePoskos}
           assignments={activeAssignments}
           poskoChats={activePoskoChats}
+          sessionContacts={sessionContacts}
+          activeRoles={activeRoles}
           onSendPoskoChat={handleSendPoskoChat}
           onDeletePoskoChat={handleDeletePoskoChat}
           onBackupChatToDrive={handleBackupChatToDrive}
@@ -3201,13 +5723,24 @@ function AppContent() {
             setCheckInMode(mode);
             setCheckInOpen(true);
           }}
-          onOpenAddPassenger={() => setPassengerModalState({open: true, editing: null})}
-          onEditPassengerLog={(log) => setPassengerModalState({open: true, editing: log})}
+          onOpenAddPassenger={() =>
+            setPassengerModalState({open: true, editing: null, initialSmartMode: null})
+          }
+          onOpenSmartImport={(mode = 'file') =>
+            setPassengerModalState({open: true, editing: null, initialSmartMode: mode})
+          }
+          onEditPassengerLog={(log) =>
+            setPassengerModalState({open: true, editing: log, initialSmartMode: null})
+          }
           onDeletePassengerLog={(log) => setConfirmDelete({kind: 'passengerLog', item: log})}
           onUpdateAttendanceStatus={handleUpdateAttendanceStatus}
           onRefreshGps={handleRefreshOfficerGps}
           onDeleteAttendance={(item) => setConfirmDelete({kind: 'attendance', item})}
-          onVerifyAttendance={handleVerifyAttendance}
+          onVerifyAttendance={
+            effectiveIsAdmin || coordinatorPoskoIds.length > 0
+              ? handleVerifyAttendance
+              : undefined
+          }
           onUploadToDrive={effectiveIsAdmin ? handleUploadAttendanceToDrive : undefined}
           uploadingDriveId={uploadingDriveAttId}
           updatingAttendanceId={updatingAttendanceId}
@@ -3229,16 +5762,10 @@ function AppContent() {
               editingOperation: null,
             });
           }}
+          onInlineUpdatePosko={effectiveIsAdmin ? handleInlineUpdatePosko : undefined}
           onTogglePoskoActive={handleTogglePoskoActive}
           onDeletePosko={(item) => setConfirmDelete({kind: 'posko', item})}
-          onOpenNewOperation={() =>
-            setPoskoModalState({
-              open: true,
-              mode: 'operation',
-              editing: null,
-              editingOperation: null,
-            })
-          }
+          onOpenNewOperation={() => setCreateActivityPageOpen(true)}
           onEditOperation={(op) =>
             setPoskoModalState({
               open: true,
@@ -3252,6 +5779,12 @@ function AppContent() {
           onQuickInitialize={handleQuickInitialize}
           onImportBantenPoskos={handleImportBantenPoskoPresets}
           importingPresets={importingPresets}
+          assignedPassengerPoskos={assignedPassengerPoskos}
+          customEmployees={customEmployees}
+          employeeMasters={centralizedEmployeeMasters}
+          onUpdateMasterEmployee={handleUpdateMasterEmployeeAndSync}
+          onAddCustomEmployee={handleAddCustomEmployee}
+          onDeleteCustomEmployee={handleDeleteCustomEmployee}
           onUpdateUserRole={handleUpdateUserRole}
           onToggleUserDisabled={handleToggleUserDisabled}
           onResetUser={handleResetUser}
@@ -3311,7 +5844,23 @@ function AppContent() {
           onTogglePrayerNotif={handleTogglePrayerNotif}
           onTestPrayerAlert={handleTestPrayerAlert}
           activePrayerBanner={activePrayerBanner}
-          onDismissPrayerBanner={() => setActivePrayerBanner(null)}
+          onDismissPrayerBanner={() => {
+            stopPrayerAdzanSfx();
+            setActivePrayerBanner(null);
+          }}
+          orgOfficials={visibleOrgOfficials}
+          onSaveOrgOfficial={handleSaveOrgOfficial}
+          onDeleteOrgOfficial={handleDeleteOrgOfficial}
+          onSeedOrgOfficials={handleSeedOrgOfficials}
+          onOpenSuratTugas={() => setSuratTugasOpen(true)}
+          railwayPointOverrides={railwayPointOverrides}
+          onMovePoskoCoords={effectiveIsAdmin ? handleMovePoskoCoords : undefined}
+          onMoveRailwayPointCoords={effectiveIsAdmin ? handleMoveRailwayPointCoords : undefined}
+          onResetRailwayPointCoords={effectiveIsAdmin ? handleResetRailwayPointCoords : undefined}
+          asdpScheduleOverrides={asdpScheduleOverrides}
+          onSaveAsdpScheduleOverride={effectiveIsAdmin ? handleSaveAsdpScheduleOverride : undefined}
+          onResetAsdpScheduleOverride={effectiveIsAdmin ? handleResetAsdpScheduleOverride : undefined}
+          onRefreshPassengerLogs={refreshPassengerLogsNow}
         />
       ) : activeTab === 'overview' && !isExternalOfficer ? (
         <PublicMapDashboard
@@ -3323,9 +5872,13 @@ function AppContent() {
           passengerLogs={passengerLogs}
           attendances={activeAttendances}
           assignments={activeAssignments}
+          shiftConfig={shiftConfig}
           poskoChats={activePoskoChats}
+          sessionContacts={sessionContacts}
           currentUserUid={user.uid}
           userBadge={userBadge}
+          activeRoles={activeRoles}
+          orgOfficials={visibleOrgOfficials}
           driveConnected={Boolean(driveAccessToken)}
           onConnectDrive={handleConnectGoogleDrive}
           onSendPoskoChat={handleSendPoskoChat}
@@ -3355,17 +5908,17 @@ function AppContent() {
           adminPreviewMode={adminPreviewMode}
           onChangePreviewMode={(next) => {
             setAdminPreviewMode(next);
-            if (next === 'petugas_luar') {
+            if (next === 'petugas_bko' || next === 'petugas_luar') {
               setActiveTab('recap');
             }
           }}
-          navItems={navItems.map((n) => ({
+          navItems={simplifiedNavItems.map((n) => ({
             id: n.id,
             label: n.label,
             visible: n.visible,
-            badgeCount: n.id === 'users' ? pendingUserCount : 0,
+            badgeCount: n.badgeCount ?? 0,
           }))}
-          onNavigateTab={(tab) => setActiveTab(tab)}
+          onNavigateTab={(tab) => handleSelectNav(tab)}
           onOpenCheckIn={() => {
             setCheckInMode('attendance');
             setCheckInOpen(true);
@@ -3422,7 +5975,20 @@ function AppContent() {
           onTogglePrayerNotif={handleTogglePrayerNotif}
           onTestPrayerAlert={handleTestPrayerAlert}
           activePrayerBanner={activePrayerBanner}
-          onDismissPrayerBanner={() => setActivePrayerBanner(null)}
+          onDismissPrayerBanner={() => {
+            stopPrayerAdzanSfx();
+            setActivePrayerBanner(null);
+          }}
+          userRoles={isActualAdmin ? [] : assignedUserRoles}
+          activeRoleFilter={activeRoleFilter}
+          onChangeActiveRoleFilter={setActiveRoleFilter}
+          railwayPointOverrides={railwayPointOverrides}
+          onMovePoskoCoords={effectiveIsAdmin ? handleMovePoskoCoords : undefined}
+          onMoveRailwayPointCoords={effectiveIsAdmin ? handleMoveRailwayPointCoords : undefined}
+          onResetRailwayPointCoords={effectiveIsAdmin ? handleResetRailwayPointCoords : undefined}
+          asdpScheduleOverrides={asdpScheduleOverrides}
+          onSaveAsdpScheduleOverride={effectiveIsAdmin ? handleSaveAsdpScheduleOverride : undefined}
+          onResetAsdpScheduleOverride={effectiveIsAdmin ? handleResetAsdpScheduleOverride : undefined}
         />
       ) : (
         <div className="min-h-screen dishub-warm-canvas text-[#2B1D18] dark:text-slate-100 p-2 sm:p-3 flex flex-col">
@@ -3444,16 +6010,17 @@ function AppContent() {
             <div className="w-8 h-px bg-white/20" />
 
             <nav className="flex flex-col items-center gap-2 w-full">
-              {visibleNavItems.map((item) => {
-                const active = activeTab === item.id;
-                const hasPendingBadge = item.id === 'users' && pendingUserCount > 0;
+              {visibleSimplifiedNav.map((item) => {
+                const active = activeNavGroup === item.id;
+                const hasPendingBadge =
+                  item.id === 'manajemen_posko' && (item.badgeCount ?? 0) > 0;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     title={item.label}
                     aria-label={item.label}
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => handleSelectNav(item.id)}
                     className={`relative w-11 h-11 rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer ${
                       active
                         ? 'bg-white text-[#1C1917] shadow-sm'
@@ -3501,26 +6068,30 @@ function AppContent() {
                         const next = e.target.value as AdminPreviewMode;
                         setAdminPreviewMode(next);
                         setPreviewMenuOpen(false);
-                        if (next === 'petugas_luar') {
+                        if (next === 'petugas_bko' || next === 'petugas_luar') {
                           setActiveTab('recap');
                         } else if (
-                          next === 'petugas_lalin' &&
-                          (activeTab === 'posko' || activeTab === 'users' || activeTab === 'passengers')
+                          next === 'pengolah_data' ||
+                          next === 'petugas_penumpang'
                         ) {
-                          setActiveTab('overview');
+                          if (activeTab === 'posko' || activeTab === 'users') {
+                            setActiveTab('overview');
+                          }
                         } else if (
-                          next === 'petugas_penumpang' &&
-                          (activeTab === 'posko' || activeTab === 'users')
+                          next !== 'auto' &&
+                          next !== 'admin' &&
+                          (activeTab === 'posko' || activeTab === 'users' || activeTab === 'passengers')
                         ) {
                           setActiveTab('overview');
                         }
                       }}
                       className="w-full px-2.5 py-1.5 text-xs bg-stone-50 border border-stone-300 rounded-lg text-stone-900"
                     >
-                      <option value="auto">Admin (Penuh)</option>
-                      <option value="petugas_lalin">Petugas: Pengatur Lalin</option>
-                      <option value="petugas_penumpang">Petugas: Data Penumpang</option>
-                      <option value="petugas_luar">Petugas Luar Dishub (Terbatas)</option>
+                      {ADMIN_PREVIEW_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 )}
@@ -3581,23 +6152,30 @@ function AppContent() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <nav className="flex-1 p-3 space-y-1">
-                {visibleNavItems.map((item) => (
+              <nav className="flex-1 p-3 space-y-1.5">
+                {visibleSimplifiedNav.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      setActiveTab(item.id);
+                      handleSelectNav(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-xl whitespace-nowrap ${
-                      activeTab === item.id
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium rounded-xl whitespace-nowrap ${
+                      activeNavGroup === item.id
                         ? 'bg-white text-[#1C1917] shadow-xs'
                         : 'text-white/85 hover:bg-white/15'
                     }`}
                   >
-                    {item.icon}
-                    <span>{item.label}</span>
+                    <span className="inline-flex items-center gap-3 truncate">
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badgeCount && item.badgeCount > 0 ? (
+                      <span className="text-[11px] font-mono bg-amber-300 text-slate-900 px-1.5 py-0.5 rounded font-bold">
+                        {item.badgeCount}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </nav>
@@ -3616,26 +6194,30 @@ function AppContent() {
                       const next = e.target.value as AdminPreviewMode;
                       setAdminPreviewMode(next);
                       setMobileMenuOpen(false);
-                      if (next === 'petugas_luar') {
+                      if (next === 'petugas_bko' || next === 'petugas_luar') {
                         setActiveTab('recap');
                       } else if (
-                        next === 'petugas_lalin' &&
-                        (activeTab === 'posko' || activeTab === 'users' || activeTab === 'passengers')
+                        next === 'pengolah_data' ||
+                        next === 'petugas_penumpang'
                       ) {
-                        setActiveTab('overview');
+                        if (activeTab === 'posko' || activeTab === 'users') {
+                          setActiveTab('overview');
+                        }
                       } else if (
-                        next === 'petugas_penumpang' &&
-                        (activeTab === 'posko' || activeTab === 'users')
+                        next !== 'auto' &&
+                        next !== 'admin' &&
+                        (activeTab === 'posko' || activeTab === 'users' || activeTab === 'passengers')
                       ) {
                         setActiveTab('overview');
                       }
                     }}
                     className="w-full px-2.5 py-1.5 text-xs bg-white/15 text-white border border-white/25 rounded-lg"
                   >
-                    <option value="auto" className="text-stone-900">Admin (Penuh)</option>
-                    <option value="petugas_lalin" className="text-stone-900">Petugas: Pengatur Lalin</option>
-                    <option value="petugas_penumpang" className="text-stone-900">Petugas: Data Penumpang</option>
-                    <option value="petugas_luar" className="text-stone-900">Petugas Luar Dishub (Terbatas)</option>
+                    {ADMIN_PREVIEW_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value} className="text-stone-900">
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
@@ -3696,6 +6278,25 @@ function AppContent() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!effectiveIsAdmin && assignedUserRoles.length > 1 && (
+                <select
+                  aria-label="Switch Peran Aktif"
+                  value={activeRoleFilter}
+                  onChange={(e) =>
+                    setActiveRoleFilter(e.target.value as 'ALL' | CanonicalDutyCategory)
+                  }
+                  className="px-3 py-2 text-xs font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 rounded-xl shadow-2xs"
+                >
+                  <option value="ALL">
+                    Gabungan ({assignedUserRoles.join(' + ')})
+                  </option>
+                  {assignedUserRoles.map((r) => (
+                    <option key={r} value={r}>
+                      Fokus: {formatDutyCategoryLabel(r)}
+                    </option>
+                  ))}
+                </select>
+              )}
               <ThemeToggleButton variant="compact" />
               {!isExternalOfficer && (
                 <button
@@ -3717,6 +6318,7 @@ function AppContent() {
                   <span className="hidden xl:inline">{sfxMuted ? 'SFX Bisukan' : 'SFX Pos Aktif'}</span>
                 </button>
               )}
+              <SimastenBkdLink variant="workspace" />
               <BantenRadioTriggerButton variant="desktop" />
               <PWAInstallButton compact />
               {!isExternalOfficer && (
@@ -3785,14 +6387,24 @@ function AppContent() {
               )}
 
               {effectiveIsAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setLeadershipReportOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2B1D18] dark:bg-slate-800 hover:bg-stone-800 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 rounded-xl transition-colors whitespace-nowrap shrink-0 shadow-xs cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5 text-amber-300" />
-                  Laporan Pimpinan
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSuratTugasOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-900 dark:text-slate-100 bg-white/95 dark:bg-[#24242C] hover:bg-stone-50 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-700 rounded-xl transition-colors whitespace-nowrap shrink-0 shadow-2xs cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#C23B26]" />
+                    Surat Tugas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeadershipReportOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#2B1D18] dark:bg-slate-800 hover:bg-stone-800 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 rounded-xl transition-colors whitespace-nowrap shrink-0 shadow-xs cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-amber-300" />
+                    Laporan Pimpinan
+                  </button>
+                </>
               )}
 
               {effectiveIsAdmin && activeOperation && (
@@ -3849,8 +6461,18 @@ function AppContent() {
               unreadBroadcastIds={unreadBroadcastIdSet}
               prayerSchedule={prayerSchedule}
               activePrayerBanner={activePrayerBanner}
-              onDismissPrayerBanner={() => setActivePrayerBanner(null)}
-              onFocusMap={(target) => focusMapPoint(target.lat, target.lng, target.label)}
+              onDismissPrayerBanner={() => {
+                stopPrayerAdzanSfx();
+                setActivePrayerBanner(null);
+              }}
+              onFocusMap={(target) =>
+                focusMapPoint(target.lat, target.lng, target.label, {
+                  zoom: target.zoom,
+                  targetKind: target.targetKind,
+                  targetId: target.targetId,
+                  focusNonce: target.focusNonce ?? Date.now(),
+                })
+              }
               onSelectBroadcast={(b) => {
                 if (unreadBroadcastIdSet.has(b.id)) {
                   void handleMarkBroadcastRead(b.id);
@@ -3909,6 +6531,66 @@ function AppContent() {
 
           {/* Main Content Viewport */}
           <main className="flex-1 p-4 sm:p-6 lg:p-7 space-y-6 w-full">
+            {currentGroupSubTabs.length > 0 && (
+              <div className="no-print bg-white/90 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {dataGroupItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNav('manajemen_data')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                        activeNavGroup === 'manajemen_data'
+                          ? 'bg-[#C23B26] text-white shadow-2xs'
+                          : 'bg-stone-100 dark:bg-[#24242C] text-stone-700 dark:text-slate-300 hover:bg-stone-200 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>1. Manajemen Data</span>
+                    </button>
+                  )}
+                  {poskoGroupItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNav('manajemen_posko')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                        activeNavGroup === 'manajemen_posko'
+                          ? 'bg-[#2B1D18] dark:bg-sky-700 text-white shadow-2xs'
+                          : 'bg-stone-100 dark:bg-[#24242C] text-stone-700 dark:text-slate-300 hover:bg-stone-200 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Building2 className="w-3.5 h-3.5" />
+                      <span>2. Manajemen Posko</span>
+                      {pendingUserCount > 0 && (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-300 text-slate-900 font-mono text-[10px]">
+                          {pendingUserCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {currentGroupSubTabs.map((sub) => {
+                    const isSubActive = activeTab === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => setActiveTab(sub.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          isSubActive
+                            ? 'bg-amber-50 dark:bg-slate-800 border-[#C23B26]/50 dark:border-amber-500/60 text-[#C23B26] dark:text-amber-300'
+                            : 'bg-white dark:bg-[#24242C] border-[#EADFD7] dark:border-slate-700 text-stone-700 dark:text-slate-300 hover:bg-stone-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {sub.icon}
+                        <span>{sub.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {isUserDisabled && (
               <section className="bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-2xl p-4 flex items-start gap-3 text-sm text-red-950 dark:text-red-100">
                 <Ban className="w-5 h-5 text-red-700 dark:text-red-400 shrink-0 mt-0.5" />
@@ -3933,9 +6615,9 @@ function AppContent() {
                   </div>
                   <p className="text-xs text-amber-800 dark:text-amber-200 mt-0.5 leading-relaxed">
                     Akun Anda sudah terdaftar di sistem Dishub Provinsi Banten. Admin Posko akan
-                    menetapkan tugas Anda sebagai Petugas Pengatur Lalu Lintas atau Petugas Data
-                    Penumpang Harian. Sementara menunggu, Anda dapat melihat peta titik Posko dan
-                    melengkapi profil Anda.
+                    menetapkan tugas Anda sesuai Tugas Dalam Kegiatan (Petugas Gatur Lalin, PJL,
+                    Patroli, Pengolah Data, Pengawasan, Driver, atau BKO). Sementara menunggu, Anda
+                    dapat melihat peta titik Posko dan melengkapi profil Anda.
                   </p>
                 </div>
               </section>
@@ -3990,17 +6672,10 @@ function AppContent() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        setPoskoModalState({
-                          open: true,
-                          mode: 'operation',
-                          editing: null,
-                          editingOperation: null,
-                        })
-                      }
+                      onClick={() => setCreateActivityPageOpen(true)}
                       className="px-4 py-2.5 text-sm font-medium text-stone-700 dark:text-slate-200 bg-white dark:bg-[#24242C] hover:bg-stone-50 dark:hover:bg-slate-800 border border-stone-300 dark:border-slate-700 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Tambah Kegiatan Manual
+                      Kegiatan Baru
                     </button>
                   </div>
                 )}
@@ -4018,6 +6693,16 @@ function AppContent() {
               />
             )}
 
+            {/* TAB REKAP HARIAN PER POS */}
+            {activeTab === 'rekap_pos' && (
+              <RekapHarianPosPage
+                passengerLogs={passengerLogs}
+                onRefreshLogs={refreshPassengerLogsNow}
+                initialVideoWall={videoWallHashActive}
+                onExitVideoWall={() => setVideoWallHashActive(false)}
+              />
+            )}
+
             {/* TAB 2: DEDICATED PASSENGER DATA VIEW (Admin & Petugas Data Penumpang / Petugas Luar) */}
             {activeTab === 'passengers' && canViewPassengerData && (
               <PassengerPanel
@@ -4025,12 +6710,20 @@ function AppContent() {
                 operationName={activeOperation?.name || 'dishub-banten'}
                 operation={activeOperation}
                 poskos={activePoskos}
+                assignedPoskos={assignedPassengerPoskos}
                 currentUserUid={user.uid}
                 isAdmin={effectiveIsAdmin}
                 canInput={canInputPassengerData}
                 isLoading={dataLoading}
-                onAddLog={() => setPassengerModalState({open: true, editing: null})}
-                onEditLog={(log) => setPassengerModalState({open: true, editing: log})}
+                onAddLog={() =>
+                  setPassengerModalState({open: true, editing: null, initialSmartMode: null})
+                }
+                onOpenSmartImport={(mode = 'file') =>
+                  setPassengerModalState({open: true, editing: null, initialSmartMode: mode})
+                }
+                onEditLog={(log) =>
+                  setPassengerModalState({open: true, editing: log, initialSmartMode: null})
+                }
                 onDeleteLog={(log) => setConfirmDelete({kind: 'passengerLog', item: log})}
                 onOpenLeadershipReport={
                   effectiveIsAdmin ? () => setLeadershipReportOpen(true) : undefined
@@ -4048,6 +6741,8 @@ function AppContent() {
                     currentUserUid={user.uid}
                     isAdmin={effectiveIsAdmin}
                     effectiveDutyCategory={effectiveDutyCategory}
+                    userRoles={activeRoles}
+                    assignedRoles={userAssignedRoles}
                     onSendBroadcast={handleSendBroadcast}
                     onDeleteBroadcast={handleDeleteBroadcast}
                     onMarkAsRead={handleMarkBroadcastRead}
@@ -4060,6 +6755,9 @@ function AppContent() {
                   operationName={activeOperation?.name || 'dishub-banten'}
                   shiftOptions={shiftOptions}
                   isAdmin={effectiveIsAdmin}
+                  isDataProcessor={isDataProcessor}
+                  coordinatorPoskoIds={coordinatorPoskoIds}
+                  currentUserUid={user.uid}
                   isLoading={dataLoading}
                   onFocusMap={isExternalOfficer ? undefined : focusMapPoint}
                   onUpdateStatus={handleUpdateAttendanceStatus}
@@ -4078,12 +6776,30 @@ function AppContent() {
                   uploadingDriveId={uploadingDriveAttId}
                   onUploadToDrive={effectiveIsAdmin ? handleUploadAttendanceToDrive : undefined}
                   driveSection={adminSyncCardElement}
-                  onVerifyAttendance={effectiveIsAdmin ? handleVerifyAttendance : undefined}
+                  onVerifyAttendance={
+                    effectiveIsAdmin || coordinatorPoskoIds.length > 0
+                      ? handleVerifyAttendance
+                      : undefined
+                  }
                   onOpenLeadershipReport={
                     effectiveIsAdmin ? () => setLeadershipReportOpen(true) : undefined
                   }
                 />
               </div>
+            )}
+
+            {/* TAB STRUKTUR ORGANISASI DINAS PERHUBUNGAN PROVINSI BANTEN */}
+            {activeTab === 'struktur' && (
+              <OrgStructurePanel
+                officials={visibleOrgOfficials}
+                employeeMasters={centralizedEmployeeMasters}
+                isAdmin={effectiveIsAdmin}
+                isSaving={orgSaving}
+                onSaveOfficial={handleSaveOrgOfficial}
+                onDeleteOfficial={handleDeleteOrgOfficial}
+                onSeedDefaults={handleSeedOrgOfficials}
+                onOpenSuratTugas={effectiveIsAdmin ? () => setSuratTugasOpen(true) : undefined}
+              />
             )}
 
             {/* TAB 4: ADMIN POS PAM & OFFICER MANAGEMENT */}
@@ -4095,26 +6811,19 @@ function AppContent() {
                       Pengaturan Pos Pam &amp; Titik Simpul (Terminal, Bandara, Pelabuhan, Toll)
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Admin dapat menambahkan Pos Pam (Pengatur Lalu Lintas) maupun Terminal,
-                      Bandara, Pelabuhan, dan Toll untuk Petugas Pengisian Data. Warna nama biru
-                      menandakan sudah hadir dan abu-abu jika belum hadir.
+                      Admin dapat menambahkan Pos Pam, Pos Yan, Pos Terpadu, POS PJL maupun
+                      Terminal, Bandara, Pelabuhan, Stasiun, dan Toll untuk Pengolah Data. Warna
+                      nama biru menandakan sudah hadir dan abu-abu jika belum hadir.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setPoskoModalState({
-                          open: true,
-                          mode: 'operation',
-                          editing: null,
-                          editingOperation: null,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#24242C] hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                      onClick={() => setCreateActivityPageOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-sky-700 hover:bg-slate-800 dark:hover:bg-sky-600 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
-                      Tambah Kegiatan Hari Besar
+                      Kegiatan Baru
                     </button>
                     <button
                       type="button"
@@ -4126,6 +6835,14 @@ function AppContent() {
                       {importingPresets
                         ? 'Memasukkan 33 Pos...'
                         : 'Muat 33 Data Pos Banten'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSuratTugasOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-[#24242C] hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4 text-[#C23B26]" />
+                      Cetak Surat Tugas
                     </button>
                     <button
                       type="button"
@@ -4158,7 +6875,7 @@ function AppContent() {
                   <section className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Daftar Kegiatan Hari Besar ({operations.length})
+                        Daftar Kegiatan Operasional ({operations.length})
                       </h3>
                       <span className="text-xs text-slate-500 dark:text-slate-400">
                         Klik kegiatan untuk memilih · Ubah tanggal/status, Duplikasi, atau Hapus
@@ -4200,7 +6917,15 @@ function AppContent() {
                                   {op.name}
                                 </div>
                                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                                  {op.holidayType} · {op.startDate} s/d {op.endDate}
+                                  {op.holidayType} ·{' '}
+                                  {op.effectiveDates && op.effectiveDates.length > 0
+                                    ? formatEffectiveDatesSummary(
+                                        getOperationEffectiveDates(op),
+                                        op.startDate,
+                                        op.endDate
+                                      )
+                                    : `${op.startDate} s/d ${op.endDate}`}
+                                  {op.skNumber ? ` · SK: ${op.skNumber}` : ''}
                                 </div>
                               </button>
                               <span
@@ -4284,132 +7009,28 @@ function AppContent() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
-                          {activePoskos.map((p) => {
-                            const assigned = assignmentsByPosko.get(p.id) || [];
-                            const isPosPresent = hasPoskoAttendanceToday(p.id, activeAttendances);
-                            return (
-                              <tr key={p.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                                <td className="py-3 px-4">
-                                  <div
-                                    className={`font-semibold ${
-                                      isPosPresent
-                                        ? 'text-blue-700 dark:text-blue-400'
-                                        : 'text-slate-600 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    {p.code} — {p.name}
-                                  </div>
-                                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                                    {p.type} · Radius {p.radiusMeters}m ·{' '}
-                                    <span
-                                      className={
-                                        isPosPresent
-                                          ? 'font-semibold text-blue-700 dark:text-blue-400'
-                                          : 'text-slate-400 dark:text-slate-500'
-                                      }
-                                    >
-                                      {isPosPresent ? 'Sudah Hadir' : 'Belum Hadir'}
-                                    </span>
-                                  </div>
-                                </td>
-                                <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{p.corridor}</td>
-                                <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{p.commanderName}</td>
-                                <td className="py-3 px-3">
-                                  {assigned.length === 0 ? (
-                                    <span className="text-xs text-slate-400 dark:text-slate-500">Belum diisi</span>
-                                  ) : (
-                                    <div className="space-y-0.5 text-xs">
-                                      {assigned.map((a) => {
-                                        const isOfficerPresent = Boolean(
-                                          getOfficerAttendanceToday(
-                                            p.id,
-                                            a.officerName,
-                                            activeAttendances
-                                          )
-                                        );
-                                        return (
-                                          <div
-                                            key={a.id}
-                                            className={
-                                              isOfficerPresent
-                                                ? 'text-blue-700 dark:text-blue-400 font-semibold'
-                                                : 'text-slate-500 dark:text-slate-400'
-                                            }
-                                          >
-                                            {a.officerName}{' '}
-                                            <span
-                                              className={
-                                                isOfficerPresent
-                                                  ? 'text-blue-600 dark:text-blue-300 font-normal'
-                                                  : 'text-slate-400 dark:text-slate-500'
-                                              }
-                                            >
-                                              (
-                                              {a.officerRole === 'Pendataan Penumpang'
-                                                ? 'Pengisian Data'
-                                                : a.officerRole}
-                                              {' · '}
-                                              {isOfficerPresent ? 'Hadir' : 'Belum Hadir'})
-                                            </span>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-3 px-3 font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
-                                  {p.lat.toFixed(6)}, {p.lng.toFixed(6)}
-                                </td>
-                                <td className="py-3 px-4 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => focusMapPoint(p.lat, p.lng, p.name)}
-                                      className="px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/60 rounded-md cursor-pointer"
-                                    >
-                                      Peta
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setPickedCoords(null);
-                                        setPoskoModalState({
-                                          open: true,
-                                          mode: 'posko',
-                                          editing: p,
-                                          editingOperation: null,
-                                        });
-                                      }}
-                                      className="px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer"
-                                    >
-                                      Ubah &amp; Petugas
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleTogglePoskoActive(p)}
-                                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer ${
-                                        p.isActive
-                                          ? 'text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/60'
-                                          : 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
-                                      }`}
-                                      title={p.isActive ? 'Nonaktifkan Posko' : 'Aktifkan Posko'}
-                                    >
-                                      <Power className="w-3.5 h-3.5" />
-                                      {p.isActive ? 'Nonaktif' : 'Aktifkan'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDelete({kind: 'posko', item: p})}
-                                      className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 rounded-md cursor-pointer"
-                                      title="Hapus Pos Pam"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                          {activePoskos.map((p) => (
+                            <PoskoInlineTableRow
+                              key={p.id}
+                              posko={p}
+                              assigned={assignmentsByPosko.get(p.id) || []}
+                              attendances={activeAttendances}
+                              isAdmin={effectiveIsAdmin}
+                              onInlineSave={handleInlineUpdatePosko}
+                              onFocusMap={focusMapPoint}
+                              onOpenModalEdit={(target) => {
+                                setPickedCoords(null);
+                                setPoskoModalState({
+                                  open: true,
+                                  mode: 'posko',
+                                  editing: target,
+                                  editingOperation: null,
+                                });
+                              }}
+                              onToggleActive={handleTogglePoskoActive}
+                              onDelete={(target) => setConfirmDelete({kind: 'posko', item: target})}
+                            />
+                          ))}
                         </tbody>
                       </table>
                     </div>
@@ -4418,32 +7039,27 @@ function AppContent() {
               </div>
             )}
 
-            {/* TAB 5: ADMIN USER MANAGEMENT (PENETAPAN USER BARU) */}
+            {/* TAB 5: ADMIN USER & EMPLOYEE DIRECTORY MANAGEMENT */}
             {activeTab === 'users' && effectiveIsAdmin && (
-              isBootstrappedAdmin ? (
-                <UserManagementPanel
-                  users={allUsers}
-                  privateInfoByUid={userPrivateInfoByUid}
-                  currentUserUid={user.uid}
-                  isLoading={dataLoading}
-                  onUpdateUserRole={handleUpdateUserRole}
-                  onToggleDisable={handleToggleUserDisabled}
-                  onResetUser={handleResetUser}
-                  onDeleteUser={async (targetUser) => {
-                    setConfirmDelete({kind: 'user', item: targetUser});
-                  }}
-                />
-              ) : (
-                <section className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-1.5">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    Manajemen Jenis Pengguna & User Baru
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Daftar seluruh pengguna baru dan penetapan peran akun dikelola oleh Admin Utama
-                    ({BOOTSTRAPPED_ADMIN_EMAIL}).
-                  </p>
-                </section>
-              )
+              <UserManagementPanel
+                canManageUsers={isBootstrappedAdmin}
+                users={allUsers}
+                poskos={activePoskos}
+                privateInfoByUid={userPrivateInfoByUid}
+                currentUserUid={user.uid}
+                isLoading={dataLoading}
+                customEmployees={customEmployees}
+                employeeMasters={centralizedEmployeeMasters}
+                onAddCustomEmployee={handleAddCustomEmployee}
+                onDeleteCustomEmployee={handleDeleteCustomEmployee}
+                onUpdateMasterEmployee={handleUpdateMasterEmployeeAndSync}
+                onUpdateUserRole={handleUpdateUserRole}
+                onToggleDisable={handleToggleUserDisabled}
+                onResetUser={handleResetUser}
+                onDeleteUser={async (targetUser) => {
+                  setConfirmDelete({kind: 'user', item: targetUser});
+                }}
+              />
             )}
 
             {/* TAB 6: OFFICER PROFILE & LOCAL GALLERY / ADMIN SYNC */}
@@ -4479,15 +7095,19 @@ function AppContent() {
                   {!(isExternalOfficer || userBadge?.employmentType === 'eksternal') && (
                     <EmployeeDirectorySelect
                       variant="desktop"
+                      hideNip={!effectiveIsAdmin}
+                      orgOfficials={visibleOrgOfficials}
                       selectedName={profName}
                       selectedNip={profNrp}
+                      extraEmployees={customEmployees}
                       onSelectEmployee={(emp) => {
                         setProfName(emp.name);
-                        setProfNrp(emp.nip);
+                        if (emp.nip) setProfNrp(emp.nip);
+                        if (emp.jabatan && !profPangkat.trim()) setProfPangkat(emp.jabatan);
                         showToast(
                           emp.nip
                             ? `Data pegawai "${emp.name}" diisi. Klik Simpan Profil untuk menyimpan.`
-                            : `Nama pegawai "${emp.name}" diisi (NIP belum terdata). Klik Simpan Profil untuk menyimpan.`
+                            : `Nama pegawai "${emp.name}" diisi. Klik Simpan Profil untuk menyimpan.`
                         );
                       }}
                     />
@@ -4515,15 +7135,16 @@ function AppContent() {
                       {isActualAdmin ? (
                         <select
                           id="prof-duty"
-                          value={profDutyCategory}
+                          value={normalizeDutyCategory(profDutyCategory, userBadge?.role)}
                           onChange={(e) => setProfDutyCategory(e.target.value as DutyCategory)}
                           className="w-full px-3 py-2.5 text-sm bg-white dark:bg-[#24242C] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                         >
-                          <option value="Koordinator Admin">Admin / Koordinator Posko</option>
-                          <option value="Pengatur Lalu Lintas">Petugas Pengatur Lalu Lintas</option>
-                          <option value="Pendataan Penumpang">
-                            Petugas Data Penumpang (Stasiun/Terminal/Pelabuhan/Bandara)
-                          </option>
+                          <option value="Admin Posko">Admin Posko</option>
+                          {ACTIVITY_TASK_ROLES.map((roleOpt) => (
+                            <option key={roleOpt} value={roleOpt}>
+                              {formatDutyCategoryLabel(roleOpt)}
+                            </option>
+                          ))}
                         </select>
                       ) : (
                         <>
@@ -4531,7 +7152,7 @@ function AppContent() {
                             id="prof-duty"
                             type="text"
                             disabled
-                            value={userBadge?.dutyCategory || 'Menunggu Penetapan'}
+                            value={formatDutyCategoryLabel(userBadge?.dutyCategory)}
                             className="w-full px-3 py-2.5 text-sm bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
                           />
                           <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -4665,6 +7286,52 @@ function AppContent() {
           </footer>
         </div>
       </div>
+
+      {/* Floating Role-Scoped Chat Launcher for Desktop Non-Map Views & BKO Officers */}
+      <div className="fixed bottom-4 right-4 z-40 pointer-events-none no-print flex flex-col items-end">
+        <PoskoChatBoxWidget
+          isOpen={desktopChatOpen}
+          onToggleOpen={() => setDesktopChatOpen((v) => !v)}
+          poskos={activePoskos}
+          assignments={activeAssignments}
+          messages={activePoskoChats}
+          sessionContacts={sessionContacts}
+          activeOperationId={activeOperation?.id || ''}
+          isAuthenticated
+          currentUserUid={user.uid}
+          userBadge={userBadge}
+          userDisplayName={displayName}
+          isAdmin={effectiveIsAdmin}
+          effectiveDutyCategory={effectiveDutyCategory}
+          activeRoles={activeRoles}
+          driveConnected={Boolean(driveAccessToken)}
+          onConnectDrive={handleConnectGoogleDrive}
+          onSendMessage={handleSendPoskoChat}
+          onDeleteMessage={handleDeletePoskoChat}
+          onBackupChatToDrive={handleBackupChatToDrive}
+          backingUpChatId={backingUpChatId}
+          onFocusPosko={
+            isExternalOfficer
+              ? undefined
+              : (p) => {
+                  setDesktopChatOpen(false);
+                  focusMapPoint(p.lat, p.lng, p.name, {
+                    zoom: 14,
+                    targetKind: 'posko',
+                    targetId: p.id,
+                  });
+                }
+          }
+          onFocusCoords={
+            isExternalOfficer
+              ? undefined
+              : (lat, lng, label) => {
+                  setDesktopChatOpen(false);
+                  focusMapPoint(lat, lng, label, {zoom: 16});
+                }
+          }
+        />
+      </div>
     </div>
       )}
 
@@ -4681,6 +7348,7 @@ function AppContent() {
           currentUserUid={user.uid}
           isAdmin={effectiveIsAdmin}
           userBadge={userBadge}
+          effectiveDutyCategory={effectiveDutyCategory}
           mode={checkInMode}
           onSubmit={handleCreateAttendance}
         />
@@ -4689,6 +7357,7 @@ function AppContent() {
           isOpen={checkInOpen}
           onClose={() => setCheckInOpen(false)}
           poskos={activePoskos}
+          assignments={activeAssignments}
           activeOperationId={activeOperation?.id || ''}
           activeOperationName={activeOperation?.name || 'Operasi Posko Dishub Banten'}
           shiftOptions={shiftOptions}
@@ -4696,6 +7365,7 @@ function AppContent() {
           currentUserUid={user.uid}
           isAdmin={effectiveIsAdmin}
           userBadge={userBadge}
+          effectiveDutyCategory={effectiveDutyCategory}
           mode={checkInMode}
           onSubmit={handleCreateAttendance}
         />
@@ -4703,14 +7373,21 @@ function AppContent() {
 
       <PassengerModal
         isOpen={passengerModalState.open}
-        onClose={() => setPassengerModalState({open: false, editing: null})}
+        onClose={() =>
+          setPassengerModalState({open: false, editing: null, initialSmartMode: null})
+        }
         activeOperationId={activeOperation?.id || ''}
         defaultReporterName={userBadge?.displayName || user.displayName || ''}
         registeredLocations={registeredHubLocations}
+        isAdmin={effectiveIsAdmin}
+        assignedPoskos={assignedPassengerPoskos}
+        assignments={activeAssignments}
         shiftOptions={shiftOptions}
         defaultShift={getCurrentShiftDefault(shiftConfig)}
         editingLog={passengerModalState.editing}
+        initialSmartMode={passengerModalState.initialSmartMode || null}
         onSave={handleSavePassengerLog}
+        onSaveBatch={handleSavePassengerLogsBatch}
       />
 
       <PoskoModal
@@ -4739,6 +7416,8 @@ function AppContent() {
         operations={operations}
         shiftOptions={shiftOptions}
         registeredUsers={allUsers}
+        extraEmployees={customEmployees}
+        orgOfficials={visibleOrgOfficials}
       />
 
       <DailyLeadershipReportModal
@@ -4750,6 +7429,26 @@ function AppContent() {
         attendances={activeAttendances}
         passengerLogs={activePassengerLogs}
         bantenTraffic={bantenTraffic}
+      />
+
+      {effectiveIsAdmin && (
+        <SuratTugasModal
+          isOpen={suratTugasOpen}
+          onClose={() => setSuratTugasOpen(false)}
+          operation={activeOperation}
+          poskos={activePoskos}
+          assignments={activeAssignments}
+          officials={adminOrgOfficials}
+          customEmployees={customEmployees}
+          employeeMasters={centralizedEmployeeMasters}
+          shiftConfig={shiftConfig}
+        />
+      )}
+      <RealtimeNotificationStack
+        alerts={realtimeAlerts}
+        onDismiss={(id) => setRealtimeAlerts((prev) => prev.filter((a) => a.id !== id))}
+        onDismissAll={() => setRealtimeAlerts([])}
+        onFocusLocation={(target) => focusMapPoint(target.lat, target.lng, target.label)}
       />
       <OfflineIndicator />
     </>

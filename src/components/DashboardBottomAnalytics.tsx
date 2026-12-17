@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -6,7 +6,6 @@ import {
   ChevronRight,
   ClipboardCheck,
   Plus,
-  ShieldCheck,
   Ship,
   Train,
 } from 'lucide-react';
@@ -18,18 +17,30 @@ import {
   formatTrafficMinutes,
   type BantenTrafficSnapshot,
 } from '../lib/bantenTraffic';
-import {hasPoskoAttendanceToday} from '../lib/validation';
-import type {
-  Attendance,
-  PassengerHubType,
-  PassengerLog,
-  Posko,
+import {
+  buildDateRangeList,
+  formatEffectiveDatesSummary,
+  formatRelativeTimeId,
+  getOperationEffectiveDates,
+  getTodayDateString,
+} from '../lib/validation';
+import {
+  isPassengerLocationType,
+  isPosPjlType,
+  type Attendance,
+  type Operation,
+  type PassengerHubType,
+  type PassengerLog,
+  type Posko,
+  type PoskoChatMessage,
 } from '../types/posko';
 
 interface DashboardBottomAnalyticsProps {
   poskos: Posko[];
   passengerLogs: PassengerLog[];
   attendances: Attendance[];
+  poskoChats?: PoskoChatMessage[];
+  activeOperation?: Operation | null;
   bantenTraffic: BantenTrafficSnapshot;
   isAuthenticated: boolean;
   canViewPassengerData: boolean;
@@ -38,6 +49,17 @@ interface DashboardBottomAnalyticsProps {
   onFocusPosko: (lat: number, lng: number, label: string, zoom?: number) => void;
   onNavigateTab?: (tab: 'nataru' | 'passengers' | 'recap') => void;
   onOpenAddPassenger?: () => void;
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function formatShortIdDate(iso?: string | null): string {
+  if (!iso) return '';
+  const parts = iso.slice(0, 10).split('-');
+  if (parts.length !== 3) return iso;
+  const day = Number(parts[2]);
+  const monthIdx = Number(parts[1]) - 1;
+  return `${day} ${SHORT_MONTHS[monthIdx] || parts[1]}`;
 }
 
 type BottomChartMode = 'trend' | 'moda' | 'live';
@@ -58,6 +80,8 @@ export function DashboardBottomAnalytics({
   poskos,
   passengerLogs,
   attendances,
+  poskoChats = [],
+  activeOperation = null,
   bantenTraffic,
   isAuthenticated,
   canViewPassengerData,
@@ -69,8 +93,40 @@ export function DashboardBottomAnalytics({
 }: DashboardBottomAnalyticsProps) {
   const [chartMode, setChartMode] = useState<BottomChartMode>('trend');
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
+  const [opsModeOverride, setOpsModeOverride] = useState<'ops' | 'simpul' | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const showPassengerView = !isAuthenticated || canViewPassengerData;
+  const activeOpsView: 'ops' | 'simpul' = !showPassengerView
+    ? 'ops'
+    : opsModeOverride ?? (passengerLogs.length === 0 ? 'ops' : 'simpul');
+
+  const opYear =
+    activeOperation?.startDate?.slice(0, 4) ||
+    activeOperation?.endDate?.slice(0, 4) ||
+    String(new Date().getFullYear());
+  const opPeriodLabel = (() => {
+    if (!activeOperation?.startDate || !activeOperation?.endDate) {
+      return `Operasi ${opYear}`;
+    }
+    const eff = getOperationEffectiveDates(activeOperation);
+    const fullRange = buildDateRangeList(activeOperation.startDate, activeOperation.endDate, 62);
+    if (
+      activeOperation.effectiveDates &&
+      activeOperation.effectiveDates.length > 0 &&
+      eff.length > 0 &&
+      eff.length < fullRange.length
+    ) {
+      return formatEffectiveDatesSummary(eff, activeOperation.startDate, activeOperation.endDate);
+    }
+    return `${formatShortIdDate(activeOperation.startDate)} – ${formatShortIdDate(activeOperation.endDate)}`;
+  })();
+  const todayStr = getTodayDateString();
 
   const fullNataruComp = useMemo(() => {
     const filters: NataruComparisonFilters = {
@@ -81,10 +137,15 @@ export function DashboardBottomAnalytics({
       period: 'total',
       startDayIndex: 0,
       endDayIndex: 8,
-      operationId: 'ALL',
+      operationId: activeOperation?.id || 'ALL',
     };
-    return computeNataruComparison({poskos, passengerLogs, filters});
-  }, [poskos, passengerLogs]);
+    return computeNataruComparison({
+      poskos,
+      passengerLogs,
+      filters,
+      activeOperation,
+    });
+  }, [poskos, passengerLogs, activeOperation]);
 
   const asdpGroupBreakdown = useMemo(() => {
     const asdpGroup = fullNataruComp.recapGroups.find((g) => g.groupId === 'ASDP');
@@ -107,8 +168,22 @@ export function DashboardBottomAnalytics({
       const logs = passengerLogs.filter((l) => types.includes(l.hubType));
       const arrivals = logs.reduce((s, l) => s + (l.arrivals || 0), 0);
       const departures = logs.reduce((s, l) => s + (l.departures || 0), 0);
-      const total = logs.reduce((s, l) => s + (l.totalPassengers || 0), 0);
-      const vehicles = logs.reduce((s, l) => s + (l.vehicleCount || 0), 0);
+      const total = logs.reduce(
+        (s, l) =>
+          s +
+          (l.hubType === 'Toll'
+            ? Math.max(0, l.vehicleCount || 0, l.totalPassengers || 0, (l.arrivals || 0) + (l.departures || 0))
+            : Math.max(0, l.totalPassengers ?? (l.arrivals || 0) + (l.departures || 0))),
+        0
+      );
+      const vehicles = logs.reduce(
+        (s, l) =>
+          s +
+          (l.hubType === 'Toll'
+            ? Math.max(0, l.vehicleCount || 0, l.totalPassengers || 0, (l.arrivals || 0) + (l.departures || 0))
+            : Math.max(0, l.vehicleCount || 0)),
+        0
+      );
       const hubs = poskos.filter((p) => types.includes(p.type as PassengerHubType));
       return {logs, arrivals, departures, total, vehicles, hubs};
     };
@@ -185,44 +260,68 @@ export function DashboardBottomAnalytics({
       ? fullNataruComp.dailySeries[hoveredDayIdx]
       : fullNataruComp.dailySeries[0];
 
-  if (!showPassengerView) {
-    // Traffic-Officer-Only Informative Bottom Analytics (no passenger figures)
-    const posPamList = poskos.filter(
-      (p) =>
-        p.type !== 'Terminal' &&
-        p.type !== 'Bandara' &&
-        p.type !== 'Pelabuhan' &&
-        p.type !== 'Toll' &&
-        p.type !== 'Stasiun'
-    );
-    const presentCount = posPamList.filter((p) => hasPoskoAttendanceToday(p.id, attendances)).length;
+  if (activeOpsView === 'ops') {
+    const posPjlList = poskos.filter((p) => isPosPjlType(p.type));
+    const pjlIds = new Set(posPjlList.map((p) => p.id));
+    const posPamList = poskos.filter((p) => !isPassengerLocationType(p.type));
     const maxCorrSeconds = Math.max(
       1,
       ...bantenTraffic.corridors.map((c) => c.durationSeconds)
     );
+    const activeTodayAttendances = attendances.filter((a) => a.checkInDate === todayStr);
+    const displayedAttendances = (
+      activeTodayAttendances.length > 0 ? activeTodayAttendances : attendances
+    ).slice(0, 3);
+
+    const pjlReports = poskoChats
+      .filter((c) => c.condition === 'Kereta Lewat' || pjlIds.has(c.poskoId))
+      .slice(0, 3);
+    const generalTrafficChats = poskoChats
+      .filter((c) => c.condition !== 'Kereta Lewat' && !pjlIds.has(c.poskoId))
+      .slice(0, 2);
 
     return (
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 h-full lg:pointer-events-none">
         {/* Traffic Corridor Delay Chart */}
         <div className="pointer-events-auto lg:col-span-5 bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-white/60 dark:border-stone-700/60 rounded-2xl p-3 shadow-lg flex flex-col justify-between min-h-[168px]">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-bold text-slate-900 dark:text-stone-100">
-                Grafik Kondisi Arus Koridor Banten
+            <div className="min-w-0">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-stone-100 truncate">
+                Operasional Live {activeOperation?.name ? `· ${activeOperation.name}` : 'Koridor Banten'}
               </h3>
-              <p className="text-[10px] text-slate-500 dark:text-stone-400">
-                Waktu tempuh &amp; estimasi tundaan langsung per ruas utama
+              <p className="text-[10px] text-slate-500 dark:text-stone-400 truncate">
+                {opPeriodLabel} · {posPamList.length} Pos ({posPjlList.length} POS PJL)
               </p>
             </div>
-            {onNavigateTab && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('recap')}
-                className="text-[11px] font-semibold text-[#E55039] hover:underline inline-flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
-              >
-                Absensi <ChevronRight className="w-3 h-3" />
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {showPassengerView && (
+                <div className="inline-flex bg-white/45 dark:bg-stone-900/45 border border-white/55 dark:border-stone-700/50 p-0.5 rounded-lg text-[10px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setOpsModeOverride('ops')}
+                    className="px-2 py-0.5 rounded-md bg-[#EA580C] text-white shadow-2xs cursor-pointer whitespace-nowrap"
+                  >
+                    Operasional Live
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpsModeOverride('simpul')}
+                    className="px-2 py-0.5 rounded-md text-slate-700 dark:text-stone-300 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap"
+                  >
+                    Grafik Simpul
+                  </button>
+                </div>
+              )}
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('recap')}
+                  className="text-[11px] font-semibold text-[#E55039] hover:underline inline-flex items-center gap-0.5 whitespace-nowrap cursor-pointer"
+                >
+                  Rekap <ChevronRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="space-y-1.5 mt-2">
@@ -261,106 +360,174 @@ export function DashboardBottomAnalytics({
           </div>
         </div>
 
-        {/* 3 Posko & Attendance Cards */}
+        {/* 3 Live Operational Cards */}
         <div className="pointer-events-auto lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {/* Card 1: Log Pengguna Aktif */}
           <div className="bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-white/60 dark:border-stone-700/60 rounded-2xl p-3 shadow-lg flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-stone-100">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#E55039]" />
-                Pos Pam &amp; Pantau
+                <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                Log Pengguna Aktif
               </span>
-              <span className="text-xs font-bold font-mono tabular-nums text-[#1D4ED8] dark:text-sky-400">
-                {presentCount}/{posPamList.length} hadir
+              <span className="text-xs font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                {activeTodayAttendances.length} hari ini
               </span>
             </div>
             <div className="space-y-1 my-1.5">
-              {posPamList.slice(0, 3).map((p) => (
+              {displayedAttendances.map((a) => (
                 <button
-                  key={p.id}
+                  key={a.id}
                   type="button"
-                  onClick={() => onFocusPosko(p.lat, p.lng, p.name, 15)}
+                  onClick={() => onFocusPosko(a.lat, a.lng, a.officerName, 15)}
                   className="w-full text-left flex items-center justify-between gap-2 text-[11px] hover:text-[#E55039] cursor-pointer"
                 >
                   <span className="truncate font-medium text-slate-800 dark:text-stone-200">
-                    {p.code} · {p.name}
+                    {a.officerName}
                   </span>
-                  <span className="text-[10px] font-mono text-slate-500 shrink-0">
-                    {hasPoskoAttendanceToday(p.id, attendances) ? 'Hadir' : 'Siaga'}
+                  <span className="text-[10px] font-mono text-slate-500 dark:text-stone-400 shrink-0 max-w-[130px] truncate">
+                    {a.validationMode === 'mobile_banten'
+                      ? 'Mobile'
+                      : a.attendanceTaskRole || a.poskoName}{' '}
+                    · {formatRelativeTimeId(a.createdAt || a.capturedAtIso, nowMs)}
                   </span>
                 </button>
               ))}
-            </div>
-            <div className="text-[10px] text-slate-500 dark:text-stone-400">
-              Klik titik Pos untuk fokus di peta
-            </div>
-          </div>
-
-          <div className="bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-white/60 dark:border-stone-700/60 rounded-2xl p-3 shadow-lg flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-stone-100">
-                <ClipboardCheck className="w-3.5 h-3.5 text-[#E55039]" />
-                Kehadiran Geotag
-              </span>
-              <span className="text-xs font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                {attendances.length} log
-              </span>
-            </div>
-            <div className="space-y-1 my-1.5">
-              {attendances.slice(0, 3).map((a) => (
-                <div key={a.id} className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate font-medium text-slate-800 dark:text-stone-200">
-                    {a.officerName}
-                  </span>
-                  <span className="text-[10px] font-mono text-slate-500 shrink-0 max-w-[95px] truncate">
-                    {a.poskoName}
-                  </span>
-                </div>
-              ))}
-              {attendances.length === 0 && (
+              {displayedAttendances.length === 0 && (
                 <div className="text-[11px] text-slate-500 dark:text-stone-400">
-                  Belum ada absensi geotag hari ini.
+                  Belum ada petugas check-in aktif.
                 </div>
               )}
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-stone-400">
-              Radius wajib 100 m dari titik posko
+            <div className="text-[10px] text-slate-500 dark:text-stone-400 truncate">
+              Klik nama petugas untuk lihat posisi GPS
             </div>
           </div>
 
+          {/* Card 2: Kondisi Lalu Lintas */}
           <div className="bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-white/60 dark:border-stone-700/60 rounded-2xl p-3 shadow-lg flex flex-col justify-between">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-stone-100">
                 <AlertTriangle className="w-3.5 h-3.5 text-[#E55039]" />
-                Titik Simpul Banten
+                Kondisi Lalu Lintas
               </span>
-              <span className="text-xs font-bold font-mono tabular-nums text-slate-600 dark:text-stone-300">
-                {poskos.length - posPamList.length} titik
+              <span className="text-xs font-bold font-mono tabular-nums text-[#1D4ED8] dark:text-sky-400">
+                {bantenTraffic.corridors.filter((c) => c.level === 'Macet').length} Macet
               </span>
             </div>
             <div className="space-y-1 my-1.5">
-              {poskos
-                .filter((p) =>
-                  ['Terminal', 'Pelabuhan', 'Stasiun', 'Toll', 'Bandara'].includes(p.type)
-                )
-                .slice(0, 3)
-                .map((p) => (
+              {generalTrafficChats.length > 0 ? (
+                generalTrafficChats.map((msg) => {
+                  const p = poskosById.get(msg.poskoId);
+                  return (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      onClick={() => p && onFocusPosko(p.lat, p.lng, p.name, 14)}
+                      className="w-full text-left flex items-center justify-between gap-2 text-[11px] hover:text-[#E55039] cursor-pointer"
+                    >
+                      <span className="truncate font-medium text-slate-800 dark:text-stone-200">
+                        {msg.poskoName}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold shrink-0 whitespace-nowrap ${
+                          msg.condition === 'Macet' || msg.condition === 'Kejadian Darurat'
+                            ? 'text-red-600 dark:text-red-400'
+                            : msg.condition === 'Padat'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {msg.condition} · {formatRelativeTimeId(msg.createdAt, nowMs)}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                bantenTraffic.corridors.slice(0, 2).map((c) => (
                   <button
-                    key={p.id}
+                    key={c.id}
                     type="button"
-                    onClick={() => onFocusPosko(p.lat, p.lng, p.name, 14)}
+                    onClick={() => onFocusPosko(c.focus.lat, c.focus.lng, c.name, 13)}
                     className="w-full text-left flex items-center justify-between gap-2 text-[11px] hover:text-[#E55039] cursor-pointer"
                   >
                     <span className="truncate font-medium text-slate-800 dark:text-stone-200">
-                      {p.name}
+                      {c.name}
                     </span>
                     <span className="text-[10px] font-mono text-slate-500 shrink-0">
-                      {p.type}
+                      {c.level}
                     </span>
                   </button>
-                ))}
+                ))
+              )}
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-stone-400">
-              Data lalu lintas diperbarui berkala
+            <div className="text-[10px] text-slate-500 dark:text-stone-400 truncate">
+              Update situasi pos &amp; koridor Banten
+            </div>
+          </div>
+
+          {/* Card 3: Laporan Kereta Lewat / POS PJL */}
+          <div className="bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-amber-300/80 dark:border-amber-700/60 rounded-2xl p-3 shadow-lg flex flex-col justify-between">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-stone-100">
+                <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+                  <polygon
+                    points="8,1.5 14.5,14 1.5,14"
+                    fill="#FACC15"
+                    stroke="#854D0E"
+                    strokeWidth="1.6"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                Kereta Lewat / POS PJL
+              </span>
+              <span className="text-xs font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                {posPjlList.length} titik
+              </span>
+            </div>
+            <div className="space-y-1 my-1.5">
+              {pjlReports.length > 0 ? (
+                pjlReports.map((msg) => {
+                  const target = poskosById.get(msg.poskoId);
+                  return (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      onClick={() => target && onFocusPosko(target.lat, target.lng, target.name, 15)}
+                      className="w-full text-left flex items-center justify-between gap-2 text-[11px] hover:text-amber-700 cursor-pointer"
+                    >
+                      <span className="truncate font-medium text-slate-800 dark:text-stone-200">
+                        {msg.poskoName}
+                      </span>
+                      <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
+                        {msg.condition} · {formatRelativeTimeId(msg.createdAt, nowMs)}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : posPjlList.length > 0 ? (
+                posPjlList.slice(0, 3).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => onFocusPosko(p.lat, p.lng, p.name, 15)}
+                    className="w-full text-left flex items-center justify-between gap-2 text-[11px] hover:text-amber-700 cursor-pointer"
+                  >
+                    <span className="truncate font-medium text-slate-800 dark:text-stone-200">
+                      {p.code} · {p.name}
+                    </span>
+                    <span className="text-[10px] font-mono text-amber-700 dark:text-amber-300 shrink-0">
+                      POS PJL
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="text-[11px] text-slate-500 dark:text-stone-400">
+                  Belum ada laporan kereta melintas.
+                </div>
+              )}
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-stone-400 truncate">
+              Segitiga kuning POS PJL perlintasan sebidang
             </div>
           </div>
         </div>
@@ -394,13 +561,31 @@ export function DashboardBottomAnalytics({
             </h3>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            {showPassengerView && (
+              <div className="inline-flex bg-white/45 dark:bg-stone-900/45 border border-white/55 dark:border-stone-700/50 p-0.5 rounded-lg text-[10px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setOpsModeOverride('ops')}
+                  className="px-2 py-0.5 rounded-md text-slate-700 dark:text-stone-300 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap"
+                >
+                  Operasional Live
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpsModeOverride('simpul')}
+                  className="px-2 py-0.5 rounded-md bg-[#1D4ED8] text-white shadow-2xs cursor-pointer whitespace-nowrap"
+                >
+                  Grafik Simpul
+                </button>
+              </div>
+            )}
             <div className="inline-flex bg-white/45 dark:bg-stone-900/45 border border-white/55 dark:border-stone-700/50 p-0.5 rounded-lg text-[10px] font-semibold">
               {(
                 [
                   {id: 'trend', label: 'Tren 9 Hari'},
                   {id: 'moda', label: 'Per Moda'},
-                  {id: 'live', label: 'Live 2026'},
+                  {id: 'live', label: `Live ${opYear}`},
                 ] as const
               ).map((tab) => (
                 <button
@@ -436,16 +621,16 @@ export function DashboardBottomAnalytics({
               <span className="text-slate-700 dark:text-stone-200 font-semibold truncate">
                 {activeHoverDay
                   ? `${activeHoverDay.shortLabel} (${activeHoverDay.dayName})`
-                  : '24 Des – 01 Jan'}
+                  : opPeriodLabel}
               </span>
               <div className="flex items-center gap-3 shrink-0">
                 <span className="inline-flex items-center gap-1 text-[#2563EB] dark:text-sky-400 font-semibold">
                   <span className="w-2 h-2 rounded-xs bg-[#2563EB] inline-block" />
-                  2025: {activeHoverDay?.val2025?.toLocaleString('id-ID') ?? '-'}
+                  Ref. 2025: {activeHoverDay?.val2025?.toLocaleString('id-ID') ?? '-'}
                 </span>
                 <span className="inline-flex items-center gap-1 text-[#E55039] dark:text-[#FF7861] font-semibold">
                   <span className="w-2 h-2 rounded-xs bg-[#E55039] inline-block" />
-                  2026:{' '}
+                  {opYear}:{' '}
                   {activeHoverDay?.val2026 !== null && activeHoverDay?.val2026 !== undefined
                     ? activeHoverDay.val2026.toLocaleString('id-ID')
                     : 'belum ada'}
@@ -617,8 +802,8 @@ export function DashboardBottomAnalytics({
             {liveDailySeries.length === 0 ? (
               <div className="h-full rounded-xl bg-white/40 dark:bg-stone-900/40 border border-dashed border-slate-400/40 dark:border-stone-600/50 p-3 flex flex-col items-center justify-center text-center gap-2">
                 <p className="text-[11px] text-slate-600 dark:text-stone-300 leading-snug max-w-xs">
-                  Belum ada laporan harian tahun ini (2026). Gunakan tab{' '}
-                  <strong>Tren 9 Hari</strong> atau input laporan penumpang pertama.
+                  Belum ada laporan harian untuk {activeOperation?.name || `operasi ${opYear}`}. Gunakan{' '}
+                  <strong>Tren 9 Hari</strong> atau input laporan pertama.
                 </p>
                 {canInputPassenger && onOpenAddPassenger && hasActiveOperation && (
                   <button
@@ -627,7 +812,7 @@ export function DashboardBottomAnalytics({
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E55039] hover:bg-[#D1412A] text-white text-[11px] font-semibold cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
-                    Input Data 2026
+                    Input Data {opYear}
                   </button>
                 )}
               </div>
@@ -680,19 +865,14 @@ export function DashboardBottomAnalytics({
 
             <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-stone-400 mt-0.5 font-mono tabular-nums">
               <span>{liveSummaryByHub.terminalTol.hubs.length} titik terdaftar</span>
-              <span>2025: {formatCompact(termTotal25 + tolTotal25)}</span>
+              <span>Ref. 2025: {formatCompact(termTotal25 + tolTotal25)}</span>
             </div>
 
-            {/* Proportional Breakdown Bar: Terminal vs Tol (using 2025 ref or 2026 live) */}
+            {/* Proportional Breakdown Bar: Terminal vs Tol (live vs Ref. 2025 explicitly labeled) */}
             {(() => {
-              const termVal =
-                liveSummaryByHub.terminalTol.total > 0
-                  ? liveSummaryByHub.terminalOnly.total
-                  : termTotal25;
-              const tolVal =
-                liveSummaryByHub.terminalTol.total > 0
-                  ? liveSummaryByHub.tolOnly.total
-                  : tolTotal25;
+              const hasLive = liveSummaryByHub.terminalTol.logs.length > 0;
+              const termVal = hasLive ? liveSummaryByHub.terminalOnly.total : termTotal25;
+              const tolVal = hasLive ? liveSummaryByHub.tolOnly.total : tolTotal25;
               const sum = Math.max(1, termVal + tolVal);
               const termPct = Math.round((termVal / sum) * 100);
               return (
@@ -702,8 +882,8 @@ export function DashboardBottomAnalytics({
                     <div style={{width: `${100 - termPct}%`}} className="h-full bg-[#2563EB]" />
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500 dark:text-stone-400">
-                    <span>Trm {formatCompact(termVal)}</span>
-                    <span>Tol {formatCompact(tolVal)}</span>
+                    <span>{hasLive ? 'Trm' : 'Ref25 Trm'} {formatCompact(termVal)}</span>
+                    <span>{hasLive ? 'Tol' : 'Tol'} {formatCompact(tolVal)}</span>
                   </div>
                 </div>
               );
@@ -749,7 +929,7 @@ export function DashboardBottomAnalytics({
               ))
             ) : (
               <div className="text-[10px] text-slate-500 dark:text-stone-400">
-                Belum ada input Terminal/Tol 2026
+                Belum ada input Terminal/Tol {opYear}
               </div>
             )}
           </div>
@@ -770,24 +950,22 @@ export function DashboardBottomAnalytics({
 
             <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-stone-400 mt-0.5 font-mono tabular-nums">
               <span>{liveSummaryByHub.pelabuhan.hubs.length} simpul ASDP</span>
-              <span>2025: {formatCompact(asdpPax25)} pnp</span>
+              <span>Ref. 2025: {formatCompact(asdpPax25)} pnp</span>
             </div>
 
             {/* 3-segment breakdown: Pnp vs R2 vs R4 */}
             {(() => {
-              const pnp =
-                liveSummaryByHub.pelabuhan.total > 0 ? liveSummaryByHub.pelabuhan.total : asdpPax25;
-              const r2 =
-                liveSummaryByHub.pelabuhan.logs.length > 0
-                  ? liveSummaryByHub.pelabuhan.logs.reduce((s, l) => s + (l.asdpRoda2 ?? 0), 0)
-                  : asdpR2_25;
-              const r4 =
-                liveSummaryByHub.pelabuhan.logs.length > 0
-                  ? liveSummaryByHub.pelabuhan.logs.reduce(
-                      (s, l) => s + (l.asdpRoda4 ?? l.vehicleCount),
-                      0
-                    )
-                  : asdpR4_25;
+              const hasLive = liveSummaryByHub.pelabuhan.logs.length > 0;
+              const pnp = hasLive ? liveSummaryByHub.pelabuhan.total : asdpPax25;
+              const r2 = hasLive
+                ? liveSummaryByHub.pelabuhan.logs.reduce((s, l) => s + (l.asdpRoda2 ?? 0), 0)
+                : asdpR2_25;
+              const r4 = hasLive
+                ? liveSummaryByHub.pelabuhan.logs.reduce(
+                    (s, l) => s + (l.asdpRoda4 ?? l.vehicleCount),
+                    0
+                  )
+                : asdpR4_25;
               const tot = Math.max(1, pnp + r2 + r4);
               const wP = Math.round((pnp / tot) * 100);
               const wR4 = Math.round((r4 / tot) * 100);
@@ -799,7 +977,7 @@ export function DashboardBottomAnalytics({
                     <div style={{width: `${Math.max(2, 100 - wP - wR4)}%`}} className="h-full bg-emerald-600" />
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500 dark:text-stone-400">
-                    <span>R2 {formatCompact(r2)}</span>
+                    <span>{hasLive ? 'R2' : 'Ref25 R2'} {formatCompact(r2)}</span>
                     <span>R4+ {formatCompact(r4)}</span>
                   </div>
                 </div>
@@ -826,12 +1004,12 @@ export function DashboardBottomAnalytics({
               ))
             ) : (
               <div className="text-[10px] text-slate-500 dark:text-stone-400">
-                Puncak 2025: 25 Des (51.177 pnp)
+                Puncak Ref. 2025: 25 Des (51.177 pnp)
               </div>
             )}
             <div className="text-[10px] text-slate-500 dark:text-stone-400 truncate font-mono">
               {liveSummaryByHub.pelabuhan.logs.length > 0
-                ? `${liveSummaryByHub.pelabuhan.logs.length} laporan 2026 masuk`
+                ? `${liveSummaryByHub.pelabuhan.logs.length} laporan ${opYear} masuk`
                 : 'Siaga lintasan Merak–Bakauheni'}
             </div>
           </div>
@@ -852,18 +1030,13 @@ export function DashboardBottomAnalytics({
 
             <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-stone-400 mt-0.5 font-mono tabular-nums">
               <span>{liveSummaryByHub.stasiun.hubs.length} stasiun aktif</span>
-              <span>2025: {formatCompact(stasiunTotal25)}</span>
+              <span>Ref. 2025: {formatCompact(stasiunTotal25)}</span>
             </div>
 
             {(() => {
-              const turunVal =
-                liveSummaryByHub.stasiun.total > 0
-                  ? liveSummaryByHub.stasiun.arrivals
-                  : stasiunTurun25;
-              const naikVal =
-                liveSummaryByHub.stasiun.total > 0
-                  ? liveSummaryByHub.stasiun.departures
-                  : stasiunNaik25;
+              const hasLive = liveSummaryByHub.stasiun.logs.length > 0;
+              const turunVal = hasLive ? liveSummaryByHub.stasiun.arrivals : stasiunTurun25;
+              const naikVal = hasLive ? liveSummaryByHub.stasiun.departures : stasiunNaik25;
               const sum = Math.max(1, turunVal + naikVal);
               const turunPct = Math.round((turunVal / sum) * 100);
               return (
@@ -873,7 +1046,7 @@ export function DashboardBottomAnalytics({
                     <div style={{width: `${100 - turunPct}%`}} className="h-full bg-sky-600" />
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-500 dark:text-stone-400">
-                    <span>↓Trn {formatCompact(turunVal)}</span>
+                    <span>{hasLive ? '↓Trn' : 'Ref25 ↓Trn'} {formatCompact(turunVal)}</span>
                     <span>↑Naik {formatCompact(naikVal)}</span>
                   </div>
                 </div>
@@ -905,8 +1078,8 @@ export function DashboardBottomAnalytics({
             )}
             <div className="text-[10px] text-slate-500 dark:text-stone-400 truncate font-mono">
               {liveSummaryByHub.stasiun.logs.length > 0
-                ? `${liveSummaryByHub.stasiun.logs.length} laporan 2026`
-                : 'Data pembanding Nataru 2025 siap'}
+                ? `${liveSummaryByHub.stasiun.logs.length} laporan ${opYear}`
+                : 'Data pembanding Ref. 2025 siap'}
             </div>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Compass, LogIn, ShieldCheck} from 'lucide-react';
+import {Compass, KeyRound, LogIn, Network, ShieldCheck} from 'lucide-react';
 import {type FormattedAuthError} from '../firebase';
 import {type Operation} from '../types/posko';
 import {AuthErrorBanner} from './AuthErrorBanner';
@@ -11,6 +11,8 @@ interface MobileLoginScreenProps {
   operations: Operation[];
   onSignIn: () => Promise<void> | void;
   onSignInRedirect?: () => Promise<void> | void;
+  onQuickVerificationLogin?: (username: string, password: string) => Promise<boolean>;
+  onOpenOrgChart?: () => void;
   authError: FormattedAuthError | null;
   onClearAuthError?: () => void;
   quotaBanner?: React.ReactNode;
@@ -21,11 +23,19 @@ export function MobileLoginScreen({
   operations,
   onSignIn,
   onSignInRedirect,
+  onQuickVerificationLogin,
+  onOpenOrgChart,
   authError,
   onClearAuthError,
   quotaBanner,
 }: MobileLoginScreenProps) {
   const [signingIn, setSigningIn] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickUsername, setQuickUsername] = useState('');
+  const [quickPassword, setQuickPassword] = useState('');
+  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+
   const activeOp = operations.find((o) => o.status === 'active') || operations[0] || null;
 
   const handleLoginClick = async () => {
@@ -37,6 +47,21 @@ export function MobileLoginScreen({
     }
   };
 
+  const handleQuickSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onQuickVerificationLogin) return;
+    setQuickError(null);
+    setQuickLoading(true);
+    try {
+      const ok = await onQuickVerificationLogin(quickUsername, quickPassword);
+      if (!ok) {
+        setQuickError('Username atau kata sandi verifikasi tidak sesuai.');
+      }
+    } finally {
+      setQuickLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-[100dvh] dishub-warm-canvas text-[#1C1917] dark:text-stone-100 flex flex-col justify-between">
       {quotaBanner}
@@ -44,6 +69,16 @@ export function MobileLoginScreen({
       {/* Top Coral Gradient Brand Header */}
       <header className="dishub-coral-header text-white px-5 pt-safe pb-14 rounded-b-[36px] shadow-sm relative">
         <div className="max-w-lg mx-auto pt-3 flex items-center justify-end gap-2">
+          {onOpenOrgChart && (
+            <button
+              type="button"
+              onClick={onOpenOrgChart}
+              className="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Network className="w-3.5 h-3.5" />
+              <span>Struktur Dinas</span>
+            </button>
+          )}
           <PWAInstallButton compact showFallbackHint />
           <ThemeToggleButton variant="pill" />
         </div>
@@ -120,6 +155,92 @@ export function MobileLoginScreen({
             <LogIn className="w-5 h-5 shrink-0" />
             <span>{signingIn ? 'Menghubungkan Akun...' : 'Masuk dengan Akun Google'}</span>
           </button>
+
+          {onQuickVerificationLogin && (
+            <div className="pt-2 border-t border-[#EADFD7] dark:border-stone-800 space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickOpen((v) => !v);
+                  setQuickError(null);
+                }}
+                className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-[#FBF7F4] dark:bg-stone-900 hover:bg-[#F5EBE4] dark:hover:bg-stone-800 border border-[#E5D4C8] dark:border-stone-700 text-[#1C1917] dark:text-stone-200 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-[#C23B26] dark:text-[#FF8A75]" />
+                <span>Masuk Verifikasi Data Petugas (Login Sederhana)</span>
+              </button>
+
+              {quickOpen && (
+                <form
+                  onSubmit={(e) => void handleQuickSubmit(e)}
+                  className="rounded-2xl bg-[#FBF7F4] dark:bg-stone-900/80 border border-[#E5D4C8] dark:border-stone-700 p-4 space-y-3"
+                >
+                  <div className="text-xs font-bold text-[#1C1917] dark:text-stone-100">
+                    Portal Pengisian Data Verifikasi Petugas
+                  </div>
+                  <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-relaxed">
+                    Masukkan username dan kata sandi akses petugas untuk langsung mengisi &amp;
+                    memeriksa data verifikasi identitas Anda.
+                  </p>
+
+                  {quickError && (
+                    <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 px-3 py-2 text-xs font-semibold text-red-800 dark:text-red-200">
+                      {quickError}
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="quick-auth-user"
+                      className="block text-xs font-semibold text-stone-700 dark:text-stone-300"
+                    >
+                      Username
+                    </label>
+                    <input
+                      id="quick-auth-user"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={quickUsername}
+                      onChange={(e) => setQuickUsername(e.target.value)}
+                      placeholder="Masukkan username"
+                      className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="quick-auth-pass"
+                      className="block text-xs font-semibold text-stone-700 dark:text-stone-300"
+                    >
+                      Kata Sandi
+                    </label>
+                    <input
+                      id="quick-auth-pass"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      value={quickPassword}
+                      onChange={(e) => setQuickPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi"
+                      className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={quickLoading}
+                    className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#1C1917] dark:bg-[#C23B26] hover:bg-stone-800 dark:hover:bg-[#A9311E] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      {quickLoading ? 'Memeriksa Akses...' : 'Masuk ke Pengisian Data Verifikasi'}
+                    </span>
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </main>
 

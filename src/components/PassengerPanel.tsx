@@ -5,11 +5,15 @@ import {
   Edit3,
   FileSpreadsheet,
   FileText,
+  Lock,
+  MapPin,
   Plane,
   Plus,
   Route,
   Search,
+  ShieldAlert,
   Ship,
+  Sparkles,
   Train,
   Trash2,
 } from 'lucide-react';
@@ -23,17 +27,20 @@ import {
 import {exportPassengerLogsToCsv} from '../lib/validation';
 import {PassengerDailyChart} from './PassengerDailyChart';
 import {PassengerExcelReportModal} from './PassengerExcelReportModal';
+import type {SmartImportInputMode} from './PassengerSmartImportSection';
 
 interface PassengerPanelProps {
   logs: PassengerLog[];
   operationName: string;
   operation?: Operation | null;
   poskos?: Posko[];
+  assignedPoskos?: Posko[];
   currentUserUid: string;
   isAdmin: boolean;
   canInput?: boolean;
   isLoading: boolean;
   onAddLog: () => void;
+  onOpenSmartImport?: (mode?: SmartImportInputMode) => void;
   onEditLog: (log: PassengerLog) => void;
   onDeleteLog: (log: PassengerLog) => void;
   onOpenLeadershipReport?: () => void;
@@ -59,11 +66,13 @@ export function PassengerPanel({
   operationName,
   operation,
   poskos = [],
+  assignedPoskos = [],
   currentUserUid,
   isAdmin,
   canInput = false,
   isLoading,
   onAddLog,
+  onOpenSmartImport,
   onEditLog,
   onDeleteLog,
   onOpenLeadershipReport,
@@ -96,8 +105,41 @@ export function PassengerPanel({
     });
   }, [logs, hubFilter, searchQuery]);
 
+  const assignedIdSet = useMemo(
+    () => new Set(assignedPoskos.map((p) => p.id)),
+    [assignedPoskos]
+  );
+
   return (
     <div className="space-y-5">
+      {!isAdmin && canInput && (
+        assignedPoskos.length > 0 ? (
+          <section className="p-3.5 bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/60 rounded-xl flex items-start gap-2.5 text-xs text-sky-900 dark:text-sky-200">
+            <MapPin className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Lokasi Penugasan Anda: </span>
+              <span>
+                {assignedPoskos.map((p) => `${p.name} (${p.type})`).join(', ')}.
+              </span>{' '}
+              <span className="text-sky-700 dark:text-sky-300">
+                Pengisian data hanya dapat dilakukan di lokasi penugasan tersebut.
+              </span>
+            </div>
+          </section>
+        ) : (
+          <section className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+            <ShieldAlert className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Lokasi Penugasan Belum Ditetapkan Admin. </span>
+              <span>
+                Anda belum dapat mengisi data penumpang sampai Admin Posko menetapkan nama/NIP Anda
+                pada lokasi Pos/Simpul penugasan.
+              </span>
+            </div>
+          </section>
+        )
+      )}
+
       {/* 5-Hub Breakdown Cards: Stasiun, Terminal, Pelabuhan, Bandara, Toll */}
       <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
         {hubSummary.map((hub) => {
@@ -172,8 +214,8 @@ export function PassengerPanel({
               Data Jumlah Penumpang Harian (Terminal, Bandara, Pelabuhan, Toll & Stasiun)
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Pantauan real-time pergerakan penumpang harian (diisi khusus oleh Petugas Pengambil
-              Data, tidak diisi di Pos Pam).
+              Pantauan real-time pergerakan penumpang &amp; kendaraan harian (diisi oleh Pengolah Data
+              serta petugas yang ditugaskan di Terminal, Stasiun, Pelabuhan, atau Toll).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -205,14 +247,42 @@ export function PassengerPanel({
               Ekspor CSV ({filteredLogs.length})
             </button>
             {canInput && (
-              <button
-                type="button"
-                onClick={onAddLog}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Input Data Penumpang
-              </button>
+              <>
+                {onOpenSmartImport && (
+                  <button
+                    type="button"
+                    disabled={!isAdmin && assignedPoskos.length === 0}
+                    title={
+                      !isAdmin && assignedPoskos.length === 0
+                        ? 'Lokasi penugasan belum ditetapkan oleh Admin Posko'
+                        : 'Isi data otomatis dari File (Excel/PDF/DOCX/CSV), Screenshot, atau Copy-Paste Teks'
+                    }
+                    onClick={() => onOpenSmartImport('file')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-800 dark:text-sky-200 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Impor File / Screenshot / Teks
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={!isAdmin && assignedPoskos.length === 0}
+                  title={
+                    !isAdmin && assignedPoskos.length === 0
+                      ? 'Lokasi penugasan belum ditetapkan oleh Admin Posko'
+                      : 'Input data penumpang di lokasi penugasan'
+                  }
+                  onClick={onAddLog}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {!isAdmin && assignedPoskos.length === 0 ? (
+                    <Lock className="w-3.5 h-3.5" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  Input Data Penumpang
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -278,7 +348,10 @@ export function PassengerPanel({
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
                 {filteredLogs.map((log) => {
-                  const canEdit = canInput && log.recordedByUid === currentUserUid;
+                  const canEdit =
+                    canInput &&
+                    log.recordedByUid === currentUserUid &&
+                    (isAdmin || assignedIdSet.has(log.poskoId));
                   const canDelete = isAdmin || (canInput && log.recordedByUid === currentUserUid);
                   const hasSplitVeh =
                     log.vehiclesIn !== undefined || log.vehiclesOut !== undefined;

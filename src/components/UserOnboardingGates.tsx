@@ -16,10 +16,19 @@ import {
 } from 'lucide-react';
 import {
   KESATUAN_OPTIONS,
-  type DutyCategory,
+  formatDutyCategoryLabel,
+  isBkoDutyCategory,
+  normalizeKesatuan,
+  type CustomDishubEmployee,
   type Kesatuan,
+  type OrgOfficial,
   type UserBadge,
 } from '../types/posko';
+import {
+  inspectOfficialEmployeeId,
+  matchDishubEmployeeByNameAndNip,
+  normalizeOfficialIdDigits,
+} from '../lib/employeeDirectory';
 import {FIELD_LIMITS, renderProfilePhotoToDataUrl} from '../lib/validation';
 import {EmployeeDirectorySelect} from './EmployeeDirectorySelect';
 import {ThemeToggleButton} from './ThemeContext';
@@ -298,13 +307,114 @@ export function DisabledAccountGate({
   );
 }
 
+export function ExpiredBkoGate({
+  logo,
+  email,
+  displayName,
+  externalInstitution,
+  bkoStartDate,
+  bkoEndDate,
+  status,
+  onRefreshStatus,
+  onSignOut,
+  quotaBanner,
+}: {
+  logo: React.ReactNode;
+  email: string;
+  displayName: string;
+  externalInstitution?: string;
+  bkoStartDate?: string;
+  bkoEndDate?: string;
+  status: 'expired' | 'not_started';
+  onRefreshStatus: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  quotaBanner?: React.ReactNode;
+}) {
+  const [refreshing, setRefreshing] = useState(false);
+
+  return (
+    <div className="min-h-[100dvh] dishub-warm-canvas text-[#1C1917] dark:text-stone-100 flex flex-col justify-between">
+      {quotaBanner}
+      <header className="dishub-coral-header text-white px-5 pt-safe pb-10 rounded-b-[32px] shadow-sm text-center">
+        <div className="max-w-lg mx-auto flex justify-end pt-2">
+          <ThemeToggleButton variant="pill" />
+        </div>
+        <div className="max-w-lg mx-auto pt-2 space-y-2">
+          <div className="inline-flex items-center justify-center bg-white rounded-2xl px-4 py-2.5 shadow-sm">
+            {logo}
+          </div>
+          <h1 className="text-lg font-bold">
+            {status === 'not_started'
+              ? 'Masa Tugas Petugas BKO Belum Dimulai'
+              : 'Masa Tugas Petugas BKO Telah Berakhir'}
+          </h1>
+        </div>
+      </header>
+      <main className="w-full max-w-lg mx-auto px-5 -mt-6 flex-1 flex items-center justify-center pb-8">
+        <div className="dishub-apk-card p-6 w-full space-y-4 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 flex items-center justify-center mx-auto">
+            <Clock className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base font-bold text-[#1C1917] dark:text-stone-100">{displayName}</h2>
+            {externalInstitution && (
+              <p className="text-xs font-semibold text-violet-800 dark:text-violet-300">
+                Instansi BKO: {externalInstitution}
+              </p>
+            )}
+            <p className="text-xs text-stone-500 dark:text-stone-400">{email}</p>
+            {(bkoStartDate || bkoEndDate) && (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-stone-100 dark:bg-stone-800 text-xs font-mono text-stone-700 dark:text-stone-300 mt-1">
+                <span>
+                  Periode: {bkoStartDate || '—'} s/d {bkoEndDate || '—'}
+                </span>
+              </div>
+            )}
+            <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed pt-2">
+              {status === 'not_started'
+                ? 'Akses akun Petugas BKO Anda aktif otomatis mulai tanggal mulai tugas yang ditetapkan Admin.'
+                : 'Akses akun Petugas BKO Anda otomatis dinonaktifkan karena masa penugasan telah berakhir. Seluruh riwayat absensi & laporan Anda tetap tersimpan aman di sistem.'}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => {
+                setRefreshing(true);
+                void onRefreshStatus().finally(() => setRefreshing(false));
+              }}
+              className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Cek Status Tugas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#1C1917] dark:bg-stone-800 hover:bg-stone-800 dark:hover:bg-stone-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Keluar dari Akun</span>
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 export function IdentityVerificationGate({
   logo,
   email,
   initialName,
   initialNip,
-  initialInstitution,
+  orgOfficials = [],
+  customEmployees = [],
+  quickVerificationMode = false,
   onSubmitIdentity,
+  onQuickVerifyProceed,
+  onExitQuickMode,
   onSignOut,
   quotaBanner,
 }: {
@@ -312,43 +422,63 @@ export function IdentityVerificationGate({
   email: string;
   initialName: string;
   initialNip: string;
-  initialInstitution: string;
+  orgOfficials?: OrgOfficial[];
+  customEmployees?: CustomDishubEmployee[];
+  quickVerificationMode?: boolean;
   onSubmitIdentity: (payload: {
     displayName: string;
     nrp: string;
-    externalInstitution: string;
-    preferredDishubRole: 'Pengatur Lalu Lintas' | 'Pendataan Penumpang';
   }) => Promise<void>;
-  onSignOut: () => Promise<void>;
+  onQuickVerifyProceed?: (payload: {displayName: string; nrp: string}) => Promise<void> | void;
+  onExitQuickMode?: () => void;
+  onSignOut?: () => Promise<void>;
   quotaBanner?: React.ReactNode;
 }) {
   const [displayName, setDisplayName] = useState(initialName || '');
-  const [nrp, setNrp] = useState(initialNip || '');
-  const [externalInstitution, setExternalInstitution] = useState(initialInstitution || '');
-  const [preferredDishubRole, setPreferredDishubRole] = useState<
-    'Pengatur Lalu Lintas' | 'Pendataan Penumpang'
-  >('Pengatur Lalu Lintas');
+  const [nrp, setNrp] = useState(() => normalizeOfficialIdDigits(initialNip || ''));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [quickResult, setQuickResult] = useState<{
+    matched: boolean;
+    name: string;
+    nip: string;
+    jabatan?: string;
+    unit?: string;
+  } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (displayName.trim().length < 2) {
-      setError('Nama lengkap wajib diisi minimal 2 karakter.');
+    const cleanName = displayName.trim();
+    const cleanNip = normalizeOfficialIdDigits(nrp);
+    if (cleanName.length < 2) {
+      setError('Nama lengkap (tanpa gelar) wajib diisi minimal 2 karakter.');
       return;
     }
-    if (nrp.trim().length < 3) {
-      setError('Nomor NIP atau Nomor Pegawai / ID Petugas wajib diisi.');
+    if (cleanNip.length < 3) {
+      setError('Nomor NIP (tanpa spasi) atau ID petugas wajib diisi.');
       return;
     }
     setSubmitting(true);
     try {
+      if (quickVerificationMode) {
+        const matched = matchDishubEmployeeByNameAndNip(
+          cleanName,
+          cleanNip,
+          customEmployees,
+          orgOfficials
+        );
+        setQuickResult({
+          matched: Boolean(matched),
+          name: matched ? matched.name : cleanName,
+          nip: cleanNip,
+          jabatan: matched?.jabatan,
+          unit: matched?.unit,
+        });
+      }
       await onSubmitIdentity({
-        displayName,
-        nrp,
-        externalInstitution,
-        preferredDishubRole,
+        displayName: cleanName,
+        nrp: cleanNip,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memverifikasi identitas petugas.');
@@ -372,11 +502,13 @@ export function IdentityVerificationGate({
             Dinas Perhubungan Provinsi Banten
           </p>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-            Verifikasi Identitas &amp; Nomor NIP
+            {quickVerificationMode
+              ? 'Pengisian Data untuk Verifikasi Petugas'
+              : 'Verifikasi Otomatis Nama & NIP'}
           </h1>
           <p className="text-xs text-white/90 max-w-md mx-auto">
-            Masukkan Nama Lengkap dan Nomor NIP/Pegawai untuk mencocokkan database Dishub Banten
-            atau mendaftar sebagai petugas mitra instansi luar.
+            Cukup isi <strong>Nama (tanpa gelar)</strong> dan <strong>NIP (tanpa spasi)</strong>{' '}
+            untuk verifikasi database Pegawai &amp; Struktural Dishub Banten.
           </p>
         </div>
       </header>
@@ -384,8 +516,12 @@ export function IdentityVerificationGate({
       <main className="w-full max-w-lg mx-auto px-4 sm:px-5 -mt-6 flex-1 flex flex-col justify-center pb-8">
         <form onSubmit={(e) => void handleSubmit(e)} className="dishub-apk-card p-5 sm:p-6 space-y-4">
           <div className="rounded-2xl bg-[#FBF7F4] dark:bg-stone-900 border border-[#E5D4C8] dark:border-stone-700 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-            <span className="text-stone-600 dark:text-stone-400">Akun Google:</span>
-            <span className="font-semibold text-[#1C1917] dark:text-stone-100 truncate">{email}</span>
+            <span className="text-stone-600 dark:text-stone-400">
+              {quickVerificationMode ? 'Mode Akses:' : 'Akun Google:'}
+            </span>
+            <span className="font-semibold text-[#1C1917] dark:text-stone-100 truncate">
+              {quickVerificationMode ? 'Portal Verifikasi Cepat Petugas' : email}
+            </span>
           </div>
 
           {error && (
@@ -394,9 +530,72 @@ export function IdentityVerificationGate({
             </div>
           )}
 
-          <div className="space-y-1">
+          {quickResult && (
+            <div
+              className={`rounded-2xl border p-4 space-y-2.5 text-xs ${
+                quickResult.matched
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-700 dark:text-emerald-400" />
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-bold">
+                    {quickResult.matched
+                      ? 'Data Cocok dengan Database Dishub Banten'
+                      : 'Data Dicatat (Menunggu Verifikasi Admin)'}
+                  </div>
+                  <div className="font-semibold truncate">{quickResult.name}</div>
+                  {quickResult.jabatan && (
+                    <div className="text-[11px] opacity-90">
+                      {quickResult.jabatan}
+                      {quickResult.unit ? ` · ${quickResult.unit}` : ''}
+                    </div>
+                  )}
+                  <div className="text-[11px] opacity-90 leading-relaxed pt-1">
+                    {quickResult.matched
+                      ? 'Silakan lanjutkan masuk dengan Google untuk mengaktifkan sesi kerja resmi Anda.'
+                      : 'Jika Anda pegawai baru atau petugas instansi mitra/BKO, lanjutkan masuk dengan Google agar Admin dapat menetapkan akses Anda.'}
+                  </div>
+                </div>
+              </div>
+              {onQuickVerifyProceed && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onQuickVerifyProceed({
+                      displayName: quickResult.name,
+                      nrp: quickResult.nip,
+                    })
+                  }
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#C23B26] hover:bg-[#A9311E] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Lanjutkan Masuk Google untuk Aktivasi Akun</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {orgOfficials.length > 0 && (
+            <EmployeeDirectorySelect
+              variant="mobile"
+              hideNip
+              orgOfficials={orgOfficials}
+              extraEmployees={customEmployees}
+              selectedName={displayName}
+              label="Pilih Nama Anda (Opsional)"
+              helperText="Pilih nama Anda lalu ketik NIP Anda secara manual untuk verifikasi."
+              onSelectEmployee={(emp) => {
+                setDisplayName(emp.name);
+              }}
+            />
+          )}
+
+          <div className="space-y-1.5">
             <label htmlFor="idv-name" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
-              Nama Lengkap <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
+              Nama Lengkap (Tanpa Gelar) <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
             </label>
             <input
               id="idv-name"
@@ -404,15 +603,22 @@ export function IdentityVerificationGate({
               required
               maxLength={FIELD_LIMITS.nameMax}
               value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Contoh: DIKI WIRABUANA (atau nama sesuai SK)"
+              onChange={(e) => {
+                setDisplayName(e.target.value);
+                setQuickResult(null);
+              }}
+              placeholder="Contoh: DIKI WIRABUANA atau AANG ASEP SAEPUDIN"
               className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
             />
+            <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-snug">
+              Tulis nama tanpa gelar depan/belakang (contoh: tanpa <em>H.</em>, <em>Drs.</em>,{' '}
+              <em>S.E.</em>, <em>M.Si</em>).
+            </p>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label htmlFor="idv-nip" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
-              Nomor NIP / Nomor Pegawai <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
+              Nomor NIP (Tanpa Spasi) <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
             </label>
             <input
               id="idv-nip"
@@ -420,55 +626,41 @@ export function IdentityVerificationGate({
               required
               maxLength={FIELD_LIMITS.nrpMax}
               value={nrp}
-              onChange={(e) => setNrp(e.target.value)}
-              placeholder="Contoh: 19810601 202521 1 041 atau ID Petugas Luar"
+              onChange={(e) => {
+                setNrp(normalizeOfficialIdDigits(e.target.value));
+                setQuickResult(null);
+              }}
+              placeholder="Contoh: 198106012025211041"
               className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
             />
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="idv-role" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
-              Fokus Tugas (Khusus Pegawai Dishub Banten Terverifikasi NIP)
-            </label>
-            <select
-              id="idv-role"
-              value={preferredDishubRole}
-              onChange={(e) =>
-                setPreferredDishubRole(
-                  e.target.value as 'Pengatur Lalu Lintas' | 'Pendataan Penumpang'
-                )
+            {(() => {
+              const idMeta = inspectOfficialEmployeeId(nrp);
+              if (idMeta.needsValidation) {
+                return (
+                  <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300 leading-snug">
+                    {idMeta.validationNote} — verifikasi otomatis pegawai Dishub membutuhkan 18 digit NIP/NI PPPK.
+                  </p>
+                );
               }
-              className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
-            >
-              <option value="Pengatur Lalu Lintas">Pengatur Lalu Lintas (Pos Pam / LLAJ)</option>
-              <option value="Pendataan Penumpang">Pendataan Penumpang &amp; Jalur Tol</option>
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="idv-inst" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
-              Asal Instansi / Simpul (Jika Petugas Luar Dishub)
-            </label>
-            <input
-              id="idv-inst"
-              type="text"
-              maxLength={FIELD_LIMITS.institutionMax}
-              value={externalInstitution}
-              onChange={(e) => setExternalInstitution(e.target.value)}
-              placeholder="Opsional: Stasiun KAI / Terminal / ASDP / Pengelola Tol"
-              className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
-            />
+              return (
+                <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-snug">
+                  Tulis 18 digit NIP atau NI PPPK (spasi, titik, tanda kutip, dan awalan label otomatis
+                  dihapus). Petugas luar Dishub dapat mengisi ID petugas angka.
+                </p>
+              );
+            })()}
           </div>
 
           <div className="rounded-xl bg-sky-50/80 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3 text-[11px] text-sky-950 dark:text-sky-200 space-y-1 leading-relaxed">
             <div className="font-bold flex items-center gap-1.5">
               <BadgeCheck className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
-              <span>Cara Verifikasi Otomatis vs Admin:</span>
+              <span>Ketentuan Verifikasi Otomatis:</span>
             </div>
             <p>
-              Jika Nama &amp; NIP cocok dengan database Pegawai Dishub Banten, Anda langsung aktif
-              tanpa menunggu Admin. Jika tidak cocok (atau pegawai luar seperti Stasiun, Terminal,
-              Pelabuhan, Tol), akun akan diteruskan ke Admin untuk verifikasi peran.
+              Cukup isi <strong>Nama (tanpa gelar)</strong> dan <strong>NIP (tanpa spasi)</strong>.
+              Jika data cocok dengan daftar Pegawai Dishub Banten (termasuk pegawai baru yang
+              ditambahkan Admin), akun Anda langsung aktif otomatis. Jika belum terdaftar atau
+              petugas mitra luar, akun akan diteruskan ke Admin untuk verifikasi.
             </p>
           </div>
 
@@ -479,15 +671,27 @@ export function IdentityVerificationGate({
               className="flex-1 min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>{submitting ? 'Memeriksa Data...' : 'Verifikasi Nama & NIP'}</span>
+              <span>
+                {submitting
+                  ? 'Memeriksa Data...'
+                  : quickVerificationMode
+                    ? 'Periksa Data Verifikasi'
+                    : 'Verifikasi Nama & NIP'}
+              </span>
             </button>
             <button
               type="button"
-              onClick={() => void onSignOut()}
+              onClick={() => {
+                if (quickVerificationMode && onExitQuickMode) {
+                  onExitQuickMode();
+                } else if (onSignOut) {
+                  void onSignOut();
+                }
+              }}
               className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              <span>Keluar</span>
+              <span>{quickVerificationMode ? 'Kembali' : 'Keluar'}</span>
             </button>
           </div>
         </form>
@@ -597,7 +801,7 @@ export function PendingVerificationGate({
             </p>
             <p>
               Admin Posko akan memverifikasi akun Anda dan menetapkan peran (termasuk akses{' '}
-              <strong>Petugas Luar Dishub</strong> untuk Absensi, Foto Kegiatan, Pengisian Data,
+              <strong>Petugas BKO</strong> untuk Absensi, Foto Kegiatan, Pengisian Data,
               &amp; Rekap Data).
             </p>
             <div className="rounded-xl bg-[#FBF7F4] dark:bg-stone-900 border border-[#E5D4C8] dark:border-stone-700 p-3 text-[11px] text-[#6B574E] dark:text-stone-300 flex items-start gap-2">
@@ -656,6 +860,8 @@ export function ProfileAndPhotoSetupGate({
   userEmail,
   userBadge,
   initialPhone,
+  extraEmployees = [],
+  orgOfficials = [],
   onSubmitOnboarding,
   onSignOut,
   quotaBanner,
@@ -664,6 +870,8 @@ export function ProfileAndPhotoSetupGate({
   userEmail: string;
   userBadge: UserBadge;
   initialPhone: string;
+  extraEmployees?: CustomDishubEmployee[];
+  orgOfficials?: OrgOfficial[];
   onSubmitOnboarding: (payload: {
     displayName: string;
     pangkat: string;
@@ -679,8 +887,8 @@ export function ProfileAndPhotoSetupGate({
   const [pangkat, setPangkat] = useState(
     userBadge.pangkat === 'Petugas Baru' ? '' : userBadge.pangkat || ''
   );
-  const [nrp, setNrp] = useState(userBadge.nrp || '');
-  const [kesatuan, setKesatuan] = useState<Kesatuan>(userBadge.kesatuan);
+  const [nrp, setNrp] = useState(() => normalizeOfficialIdDigits(userBadge.nrp || ''));
+  const [kesatuan, setKesatuan] = useState<Kesatuan>(() => normalizeKesatuan(userBadge.kesatuan));
   const [phone, setPhone] = useState(initialPhone || '');
   const [photoDataUrl, setPhotoDataUrl] = useState(userBadge.photoDataUrl || '');
   const [saving, setSaving] = useState(false);
@@ -689,13 +897,14 @@ export function ProfileAndPhotoSetupGate({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const cleanNrp = normalizeOfficialIdDigits(nrp);
 
     if (displayName.trim().length < 2) {
       setError('Nama lengkap wajib diisi minimal 2 karakter.');
       return;
     }
-    if (nrp.trim().length < 3) {
-      setError('NIP / Nomor Pegawai wajib diisi untuk verifikasi identitas petugas.');
+    if (cleanNrp.length < 3) {
+      setError('NIP / NI PPPK / Nomor Pegawai (angka) wajib diisi untuk verifikasi identitas petugas.');
       return;
     }
     if (pangkat.trim().length < 2) {
@@ -712,7 +921,7 @@ export function ProfileAndPhotoSetupGate({
       await onSubmitOnboarding({
         displayName,
         pangkat,
-        nrp,
+        nrp: cleanNrp,
         kesatuan,
         phone,
         photoDataUrl,
@@ -725,7 +934,7 @@ export function ProfileAndPhotoSetupGate({
   };
 
   const isExternalOfficer =
-    userBadge.employmentType === 'eksternal' || userBadge.dutyCategory === 'Petugas Luar Dishub';
+    userBadge.employmentType === 'eksternal' || isBkoDutyCategory(userBadge.dutyCategory);
 
   return (
     <div className="min-h-[100dvh] dishub-warm-canvas text-[#1C1917] dark:text-stone-100 flex flex-col justify-between">
@@ -741,7 +950,7 @@ export function ProfileAndPhotoSetupGate({
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-200" />
             <span>
-              Akun Terverifikasi · {userBadge.dutyCategory}
+              Akun Terverifikasi · {formatDutyCategoryLabel(userBadge.dutyCategory)}
               {userBadge.externalInstitution ? ` (${userBadge.externalInstitution})` : ''}
             </span>
           </div>
@@ -773,11 +982,15 @@ export function ProfileAndPhotoSetupGate({
           {!isExternalOfficer && (
             <EmployeeDirectorySelect
               variant="mobile"
+              hideNip
+              orgOfficials={orgOfficials}
+              extraEmployees={extraEmployees}
               selectedName={displayName}
               selectedNip={nrp}
               onSelectEmployee={(emp) => {
                 setDisplayName(emp.name);
-                setNrp(emp.nip);
+                if (emp.nip) setNrp(emp.nip);
+                if (emp.jabatan && !pangkat.trim()) setPangkat(emp.jabatan);
               }}
             />
           )}
@@ -809,7 +1022,7 @@ export function ProfileAndPhotoSetupGate({
                 required
                 maxLength={FIELD_LIMITS.nrpMax}
                 value={nrp}
-                onChange={(e) => setNrp(e.target.value)}
+                onChange={(e) => setNrp(normalizeOfficialIdDigits(e.target.value))}
                 placeholder="19xxxxxxxxxx"
                 className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
               />

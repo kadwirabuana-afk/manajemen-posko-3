@@ -3,8 +3,14 @@ import {
   AlertTriangle,
   Bell,
   ChevronUp,
+  Flame,
   MoonStar,
+  Package,
+  Plane,
   Radio,
+  Ship,
+  TrainFront,
+  Waves,
   X,
 } from 'lucide-react';
 import {
@@ -18,17 +24,48 @@ import {
   type TomTomTrafficIncident,
 } from '../lib/bantenTraffic';
 import {type ComputedPrayerSchedule} from '../lib/prayerSchedule';
+import {
+  formatDistanceKmOrMeters,
+  formatEtaText,
+  type RailwayPredictionSnapshot,
+} from '../lib/bantenRailway';
+import {type AsdpPredictionSnapshot} from '../lib/bantenAsdp';
+import {type VesselLayerFilter} from '../lib/bantenAis';
+import {CGK_RUNWAY_CENTER, type BantenFlightSnapshot} from '../lib/bantenFlights';
+import type {BantenTsunamiSnapshot} from '../lib/bantenTsunami';
+import {extractOfficerFireReports, type BantenFireHotspotSnapshot} from '../lib/bantenFire';
+import type {MapFocusEntityKind} from './PoskoMap';
 
 export interface HighlightFocusTarget {
   lat: number;
   lng: number;
   zoom?: number;
   label: string;
+  targetKind?: MapFocusEntityKind;
+  targetId?: string;
+  focusNonce?: number;
 }
 
 interface HighlightTickerItem {
   id: string;
-  kind: 'prayer-arrived' | 'notif-red' | 'notif-amber' | 'notif-info' | 'map-red' | 'map-yellow' | 'prayer-next';
+  kind:
+    | 'prayer-arrived'
+    | 'notif-red'
+    | 'notif-amber'
+    | 'notif-info'
+    | 'map-red'
+    | 'map-yellow'
+    | 'prayer-next'
+    | 'train-alert'
+    | 'freight-alert'
+    | 'tsunami-alert'
+    | 'fire-alert'
+    | 'hotspot-alert'
+    | 'train-live'
+    | 'freight-live'
+    | 'asdp-live'
+    | 'flight-live'
+    | 'airport-alert';
   badge: string;
   title: string;
   meta: string;
@@ -49,6 +86,20 @@ interface RunningHighlightTickerProps {
     time: string;
     locationLabel: string;
   } | null;
+  railwaySnapshot?: RailwayPredictionSnapshot | null;
+  railwayLayerEnabled?: boolean;
+  freightLayerEnabled?: boolean;
+  asdpSnapshot?: AsdpPredictionSnapshot | null;
+  asdpLayerEnabled?: boolean;
+  vesselFilter?: VesselLayerFilter;
+  flightSnapshot?: BantenFlightSnapshot | null;
+  flightLayerEnabled?: boolean;
+  tsunamiSnapshot?: BantenTsunamiSnapshot | null;
+  tsunamiLayerEnabled?: boolean;
+  fireSnapshot?: BantenFireHotspotSnapshot | null;
+  fireLayerEnabled?: boolean;
+  onOpenTsunamiModal?: () => void;
+  onOpenFireModal?: () => void;
   onDismissPrayerBanner?: () => void;
   onFocusMap?: (target: HighlightFocusTarget) => void;
   onOpenPrayerSchedule?: () => void;
@@ -71,6 +122,20 @@ export function RunningHighlightTicker({
   unreadBroadcastIds,
   prayerSchedule,
   activePrayerBanner = null,
+  railwaySnapshot = null,
+  railwayLayerEnabled = true,
+  freightLayerEnabled = true,
+  asdpSnapshot = null,
+  asdpLayerEnabled = true,
+  vesselFilter = 'ALL',
+  flightSnapshot = null,
+  flightLayerEnabled = true,
+  tsunamiSnapshot = null,
+  tsunamiLayerEnabled = true,
+  fireSnapshot = null,
+  fireLayerEnabled = true,
+  onOpenTsunamiModal,
+  onOpenFireModal,
   onDismissPrayerBanner,
   onFocusMap,
   onOpenPrayerSchedule,
@@ -84,6 +149,158 @@ export function RunningHighlightTicker({
     let reds = 0;
     let yellows = 0;
     let notifs = 0;
+
+    // 00. BMKG InaTEWS Tsunami Warning / Banten Relevant Earthquakes
+    if (tsunamiLayerEnabled && tsunamiSnapshot) {
+      const isTsunamiWarn =
+        tsunamiSnapshot.warningLevel === 'AWAS' ||
+        tsunamiSnapshot.warningLevel === 'SIAGA' ||
+        tsunamiSnapshot.warningLevel === 'WASPADA';
+      const leadQuake =
+        tsunamiSnapshot.bantenRelevantQuakes[0] ||
+        (tsunamiSnapshot.latestAutoGempa &&
+        (tsunamiSnapshot.latestAutoGempa.isBantenRelevant ||
+          tsunamiSnapshot.latestAutoGempa.isTsunamiPotential)
+          ? tsunamiSnapshot.latestAutoGempa
+          : null);
+
+      if (isTsunamiWarn || (leadQuake && leadQuake.magnitude >= 4.0)) {
+        if (isTsunamiWarn) {
+          reds += 1;
+        } else {
+          yellows += 1;
+        }
+        notifs += 1;
+        built.push({
+          id: `tsunami-ticker-${leadQuake?.id || tsunamiSnapshot.warningLevel}`,
+          kind: 'tsunami-alert',
+          badge: isTsunamiWarn
+            ? `TSUNAMI · ${tsunamiSnapshot.warningLevel}`
+            : `BMKG M ${leadQuake ? leadQuake.magnitude.toFixed(1) : 'GEMPA'}`,
+          title: leadQuake
+            ? truncateText(leadQuake.wilayah, 44)
+            : truncateText(tsunamiSnapshot.warningHeadline, 44),
+          meta: leadQuake
+            ? `${leadQuake.depthLabel} · ±${leadQuake.distanceToNearestBantenKm} km dari ${leadQuake.nearestBantenLandmark}`
+            : tsunamiSnapshot.warningDetail,
+          focusTarget: leadQuake
+            ? {
+                lat: leadQuake.lat,
+                lng: leadQuake.lng,
+                zoom: 9,
+                label: `Gempa BMKG M ${leadQuake.magnitude.toFixed(1)} · ${leadQuake.wilayah}`,
+                targetKind: 'tsunami_quake',
+                targetId: leadQuake.id,
+              }
+            : undefined,
+          onAction: onOpenTsunamiModal,
+        });
+      }
+    }
+
+    // 00B. Geotagged Officer Fire Reports & NASA FIRMS Satellite Hotspots
+    if (fireLayerEnabled) {
+      const fireReports = extractOfficerFireReports(poskoChats, poskos);
+      for (const rep of fireReports.slice(0, 4)) {
+        reds += 1;
+        notifs += 1;
+        built.push({
+          id: `fire-rep-ticker-${rep.id}`,
+          kind: 'fire-alert',
+          badge: `KEBAKARAN · ${rep.poskoCode}`,
+          title: `${rep.categoryLabel} · ${truncateText(rep.corridorName, 32)}`,
+          meta: `Damkar ${rep.nearestDamkar.name} (${rep.nearestDamkar.phone})`,
+          focusTarget: {
+            lat: rep.lat,
+            lng: rep.lng,
+            zoom: 15,
+            label: `${rep.categoryLabel} · ${rep.corridorName}`,
+            targetKind: 'fire_report',
+            targetId: rep.id,
+          },
+          onAction: onOpenFireModal,
+        });
+      }
+
+      if (fireSnapshot && fireSnapshot.hotspots.length > 0) {
+        for (const hs of fireSnapshot.hotspots.slice(0, 4)) {
+          yellows += 1;
+          notifs += 1;
+          built.push({
+            id: `hotspot-ticker-${hs.id}`,
+            kind: 'hotspot-alert',
+            badge: `HOTSPOT ${Math.round(hs.brightnessK)}K`,
+            title: truncateText(hs.corridorName, 38),
+            meta: `${hs.satellite} (±${hs.distanceToCorridorKm} km) · ${hs.acquiredAtWib}`,
+            focusTarget: {
+              lat: hs.lat,
+              lng: hs.lng,
+              zoom: 14,
+              label: `Hotspot ${hs.satellite} (${hs.brightnessK.toFixed(1)}K)`,
+              targetKind: 'fire_hotspot',
+              targetId: hs.id,
+            },
+            onAction: onOpenFireModal,
+          });
+        }
+      }
+    }
+
+    // 0A. Real-time Train & Freight PJL Approaching Alerts + Officer Freight Field Reports
+    if (railwayLayerEnabled && railwaySnapshot) {
+      for (const al of railwaySnapshot.activeAlerts) {
+        const isFreight = Boolean(al.isFreight || al.isFieldReport);
+        if (isFreight && !freightLayerEnabled) continue;
+        reds += 1;
+        notifs += 1;
+        built.push({
+          id: `pjl-alert-${al.id}`,
+          kind: isFreight ? 'freight-alert' : 'train-alert',
+          badge: isFreight
+            ? `🚧 ${al.isFieldReport ? 'LAPORAN KA BARANG' : 'PJL KA BARANG'} · ${al.trainNumber}`
+            : `⚠️ PJL · ${al.trainNumber}`,
+          title: `Mendekati ${al.pjlName}`,
+          meta: al.isFieldReport
+            ? al.roadQueueEstimate?.summaryText || `Laporan Posko (${al.reporterLabel || 'Petugas'})`
+            : `${formatDistanceKmOrMeters(al.distanceMeters)} · ETA ${formatEtaText(al.etaSeconds)}${
+                al.roadQueueEstimate ? ` · Dampak ${al.roadQueueEstimate.severity}` : ''
+              }`,
+          focusTarget: {
+            lat: al.pjlLat,
+            lng: al.pjlLng,
+            zoom: 15,
+            label: `${al.trainNumber} → ${al.pjlName}`,
+            targetKind: al.isFieldReport ? 'freight_report' : 'pjl',
+            targetId: al.isFieldReport ? al.tripId : al.pjlId,
+          },
+        });
+      }
+
+      if (freightLayerEnabled && railwaySnapshot.freightFieldReports) {
+        for (const rep of railwaySnapshot.freightFieldReports.slice(0, 4)) {
+          if (built.some((b) => b.focusTarget?.targetKind === 'freight_report' && b.focusTarget?.targetId === rep.id)) {
+            continue;
+          }
+          yellows += 1;
+          notifs += 1;
+          built.push({
+            id: `freight-rep-${rep.id}`,
+            kind: 'freight-alert',
+            badge: `${rep.cargoCategory === 'Langsir / Khusus' ? 'LANGSIR' : 'KA BARANG'} · ${rep.trainCode}`,
+            title: `${rep.pjlName} (${rep.directionText})`,
+            meta: `${rep.queueImpact.summaryText} · ${rep.senderLabel}`,
+            focusTarget: {
+              lat: rep.lat,
+              lng: rep.lng,
+              zoom: 15,
+              label: `${rep.trainCode} · ${rep.pjlName}`,
+              targetKind: 'freight_report',
+              targetId: rep.id,
+            },
+          });
+        }
+      }
+    }
 
     // 1. Live Prayer Arrival Alert (Highest Visibility)
     if (activePrayerBanner) {
@@ -138,19 +355,34 @@ export function RunningHighlightTicker({
           meta: chat.message
             ? truncateText(chat.message, 52)
             : chat.templateLabel || 'Pantauan petugas posko',
-          focusTarget: {lat: posko.lat, lng: posko.lng, zoom: 14, label: posko.name},
+          focusTarget: {
+            lat: posko.lat,
+            lng: posko.lng,
+            zoom: 14,
+            label: posko.name,
+            targetKind: 'posko',
+            targetId: posko.id,
+          },
         });
-      } else if (chat.condition === 'Padat') {
+      } else if (chat.condition === 'Padat' || chat.condition === 'Kereta Lewat') {
         yellows += 1;
         built.push({
           id: `posko-yellow-${posko.id}`,
           kind: 'map-yellow',
-          badge: `${posko.code} · PADAT`,
+          badge: `${posko.code} · ${chat.condition === 'Kereta Lewat' ? 'KERETA LEWAT' : 'PADAT'}`,
           title: posko.name,
           meta: chat.message
             ? truncateText(chat.message, 52)
-            : chat.templateLabel || 'Arus ramai padat',
-          focusTarget: {lat: posko.lat, lng: posko.lng, zoom: 14, label: posko.name},
+            : chat.templateLabel ||
+              (chat.condition === 'Kereta Lewat' ? 'Kereta api melintas POS PJL' : 'Arus ramai padat'),
+          focusTarget: {
+            lat: posko.lat,
+            lng: posko.lng,
+            zoom: 14,
+            label: posko.name,
+            targetKind: 'posko',
+            targetId: posko.id,
+          },
         });
       }
     });
@@ -170,6 +402,8 @@ export function RunningHighlightTicker({
             lng: corridor.focus.lng,
             zoom: 13,
             label: corridor.name,
+            targetKind: 'corridor',
+            targetId: corridor.id,
           },
         });
       } else if (corridor.level === 'Padat') {
@@ -185,6 +419,8 @@ export function RunningHighlightTicker({
             lng: corridor.focus.lng,
             zoom: 13,
             label: corridor.name,
+            targetKind: 'corridor',
+            targetId: corridor.id,
           },
         });
       }
@@ -212,6 +448,8 @@ export function RunningHighlightTicker({
           lng: inc.lng,
           zoom: 14,
           label: inc.title,
+          targetKind: 'incident',
+          targetId: inc.id,
         },
       });
     }
@@ -243,6 +481,198 @@ export function RunningHighlightTicker({
       });
     }
 
+    // 5B. Active Trains (Tanah Abang–Rangkasbitung–Merak, Tangerang–Bandara SHIA, & KA Barang)
+    if (railwayLayerEnabled && railwaySnapshot && railwaySnapshot.activeTrains.length > 0) {
+      const visibleTrains = railwaySnapshot.activeTrains.filter(
+        (t) => !t.isFreight || freightLayerEnabled
+      );
+      const sortedTrains = [...visibleTrains].sort((a, b) => {
+        if (Boolean(a.isFreight) !== Boolean(b.isFreight)) {
+          return a.isFreight ? -1 : 1;
+        }
+        if (a.status !== b.status) {
+          return a.status === 'IN_TRANSIT' ? -1 : 1;
+        }
+        return a.nextStationEtaSec - b.nextStationEtaSec;
+      });
+      for (const train of sortedTrains.slice(0, 10)) {
+        const isFreight = Boolean(train.isFreight);
+        const isShunting = train.serviceType === 'LANGSIR_KHUSUS';
+        const isBandara = train.serviceType === 'KA_BANDARA';
+        const isKrl = train.serviceType === 'KRL_COMMUTER';
+        const badgePrefix = isShunting
+          ? 'KHUSUS · LANGSIR'
+          : isFreight
+            ? `KA BARANG${train.simulationTag ? ' (SIM)' : ''}`
+            : isBandara
+              ? 'KA BANDARA'
+              : isKrl
+                ? 'KRL'
+                : 'KA';
+        built.push({
+          id: `train-live-${train.tripId}`,
+          kind: isFreight ? 'freight-live' : 'train-live',
+          badge: `${badgePrefix} · ${train.trainNumber}`,
+          title: `${train.originName} → ${train.destinationName}`,
+          meta:
+            train.status === 'AT_STATION'
+              ? `Di ${train.currentStationName || train.nextStationName}`
+              : `Menuju ${train.nextStationName} (ETA ${formatEtaText(train.nextStationEtaSec)})${
+                  train.cargoCategory ? ` · ${train.cargoCategory}` : ''
+                }`,
+          focusTarget: {
+            lat: train.lat,
+            lng: train.lng,
+            zoom: 13,
+            label: `${train.trainNumber} (${train.trainName})`,
+            targetKind: 'train',
+            targetId: train.tripId,
+          },
+        });
+      }
+    }
+
+    // 5C. ASDP Ferry Crossings (Merak - Bakauheni) & Banten AIS Sea Traffic
+    if (asdpLayerEnabled && asdpSnapshot) {
+      if (vesselFilter !== 'NON_ASDP_ONLY' && asdpSnapshot.vessels.length > 0) {
+        const priorityRank = (status: string) =>
+          status === 'BERLAYAR' ? 0 : status === 'SANDAR_MUAT' ? 1 : 2;
+        const sortedVessels = [...asdpSnapshot.vessels].sort(
+          (a, b) => priorityRank(a.status) - priorityRank(b.status)
+        );
+        for (const vessel of sortedVessels.slice(0, 8)) {
+          if (vessel.status === 'BERLAYAR' || vessel.status === 'SANDAR_MUAT') {
+            notifs += 1;
+          }
+          built.push({
+            id: `asdp-live-${vessel.tripId}`,
+            kind: 'asdp-live',
+            badge: `${vessel.aisSynced ? 'AIS · ' : ''}${
+              vessel.serviceType === 'EKSEKUTIF'
+                ? 'ASDP EKS D6'
+                : `ASDP REG D${vessel.dermagaNumber}`
+            }`,
+            title: `${vessel.vesselName} · ${vessel.statusLabel}`,
+            meta:
+              vessel.status === 'BERLAYAR'
+                ? `${vessel.directionLabel} (${vessel.progressPercent}%) · ETA ${vessel.arrivalTime} WIB`
+                : `${vessel.directionLabel} · ETD ${vessel.departureTime} / ETA ${vessel.arrivalTime} WIB`,
+            focusTarget: {
+              lat: vessel.lat,
+              lng: vessel.lng,
+              zoom: 13,
+              label: `${vessel.vesselName} (${vessel.dermagaLabel})`,
+              targetKind: 'asdp_vessel',
+              targetId: vessel.tripId,
+            },
+          });
+        }
+      }
+
+      if (vesselFilter !== 'ASDP_ONLY' && asdpSnapshot.nonAsdpVessels.length > 0) {
+        const sortedSeaVessels = [...asdpSnapshot.nonAsdpVessels].sort(
+          (a, b) => b.speedKnots - a.speedKnots
+        );
+        for (const vessel of sortedSeaVessels.slice(0, 5)) {
+          built.push({
+            id: `banten-sea-${vessel.id}`,
+            kind: 'asdp-live',
+            badge: `${vessel.source === 'live_ais' ? 'LIVE AIS · ' : 'LAUT · '}${
+              vessel.alki1StatusLabel
+                ? vessel.alki1StatusLabel.toUpperCase()
+                : vessel.categoryLabel.toUpperCase()
+            }`,
+            title: `${vessel.vesselName} · ${vessel.corridorName}`,
+            meta: `${vessel.speedKnots.toFixed(1)} kt · Haluan ${Math.round(vessel.headingDeg)}° · ${vessel.navStatusLabel}`,
+            focusTarget: {
+              lat: vessel.lat,
+              lng: vessel.lng,
+              zoom: 12,
+              label: `${vessel.vesselName} (${vessel.categoryLabel})`,
+              targetKind: 'banten_vessel',
+              targetId: vessel.id,
+            },
+          });
+        }
+      }
+    }
+
+    // 5D. Airspace & Soekarno-Hatta (CGK) / Budiarto (BTO) Flights
+    if (flightLayerEnabled && flightSnapshot) {
+      const linkAlert = flightSnapshot.linkedTollCorridorAlert;
+      if (linkAlert.level !== 'NORMAL') {
+        if (linkAlert.level === 'TINGGI') {
+          yellows += 1;
+        }
+        notifs += 1;
+        built.push({
+          id: `airport-wave-${linkAlert.level}`,
+          kind: 'airport-alert',
+          badge: `BANDARA CGK · ${linkAlert.level}`,
+          title: `${linkAlert.tollName}`,
+          meta: linkAlert.reason,
+          focusTarget: {
+            lat: CGK_RUNWAY_CENTER.lat,
+            lng: CGK_RUNWAY_CENTER.lng,
+            zoom: 12,
+            label: 'Bandara Soekarno-Hatta (CGK)',
+            targetKind: 'airport',
+            targetId: 'CGK',
+          },
+        });
+      }
+
+      // Interleave CGK, PCB, and BTO so Pondok Cabe flights/helicopters always surface in ticker
+      const prioritizedFlights = [
+        ...flightSnapshot.activeFlights.filter((f) => f.airportTarget === 'PCB').slice(0, 3),
+        ...flightSnapshot.activeFlights.filter((f) => f.airportTarget === 'CGK').slice(0, 5),
+        ...flightSnapshot.activeFlights.filter((f) => f.airportTarget === 'BTO').slice(0, 2),
+      ];
+
+      for (const flight of prioritizedFlights) {
+        const isPcb = flight.airportTarget === 'PCB';
+        const isBto = flight.airportTarget === 'BTO';
+        const isHeli = flight.aircraftCategory === 'HELICOPTER';
+        const altFmt =
+          flight.altitudeFt > 0 ? `${flight.altitudeFt.toLocaleString('id-ID')} ft` : 'Landas';
+        const routeStr = flight.routeLabel || `${flight.airportCode} → ${flight.airportTarget}`;
+        const badgePrefix =
+          flight.phase === 'FINAL_APPROACH' || flight.phase === 'LANDED'
+            ? 'BANDARA'
+            : isHeli
+              ? 'HELI'
+              : 'UDARA';
+        const landingAirportName = isPcb
+          ? 'Pondok Cabe (PCB)'
+          : isBto
+            ? 'Budiarto Curug'
+            : 'Soekarno-Hatta';
+
+        built.push({
+          id: `flight-live-${flight.id}`,
+          kind: 'flight-live',
+          badge: `${badgePrefix} · ${flight.flightNumber} ${routeStr}`,
+          title:
+            flight.phase === 'FINAL_APPROACH' || flight.phase === 'LANDED'
+              ? `Mendarat di ${landingAirportName} (ETA ${flight.estimatedTimeWIB} WIB)`
+              : `${flight.phaseLabel} · Ketinggian ${altFmt}`,
+          meta: isPcb
+            ? `${flight.airline} · PCB RWY ${flight.runway}`
+            : isBto
+              ? `${flight.airline} · RWY ${flight.runway}`
+              : `${flight.terminal} · ${flight.speedKnots} kts`,
+          focusTarget: {
+            lat: flight.lat,
+            lng: flight.lng,
+            zoom: 12,
+            label: `${flight.flightNumber} · ${routeStr}`,
+            targetKind: 'flight',
+            targetId: flight.id,
+          },
+        });
+      }
+    }
+
     // 6. Always include Upcoming Location-Based Jadwal Sholat Highlight
     built.push({
       id: `prayer-next-${prayerSchedule.nextPrayer.id}-${prayerSchedule.location.key}`,
@@ -263,13 +693,36 @@ export function RunningHighlightTicker({
     tomTomIncidents,
     broadcasts,
     unreadBroadcastIds,
+    railwaySnapshot,
+    railwayLayerEnabled,
+    freightLayerEnabled,
+    asdpSnapshot,
+    asdpLayerEnabled,
+    vesselFilter,
+    flightSnapshot,
+    flightLayerEnabled,
+    tsunamiSnapshot,
+    tsunamiLayerEnabled,
+    fireSnapshot,
+    fireLayerEnabled,
+    onOpenTsunamiModal,
+    onOpenFireModal,
     onOpenPrayerSchedule,
     onSelectBroadcast,
   ]);
 
   if (items.length === 0) return null;
 
-  const hasUrgentRed = redCount > 0 || items.some((i) => i.kind === 'notif-red');
+  const hasUrgentRed =
+    redCount > 0 ||
+    items.some(
+      (i) =>
+        i.kind === 'notif-red' ||
+        i.kind === 'train-alert' ||
+        i.kind === 'freight-alert' ||
+        i.kind === 'tsunami-alert' ||
+        i.kind === 'fire-alert'
+    );
   const hasPrayerNow = Boolean(activePrayerBanner || prayerSchedule.arrivedPrayer);
   const hasYellow = yellowCount > 0 || items.some((i) => i.kind === 'notif-amber');
 
@@ -311,7 +764,7 @@ export function RunningHighlightTicker({
   return (
     <div
       role="region"
-      aria-label="Running Text Highlight Lalu Lintas, Notifikasi, dan Jadwal Sholat"
+      aria-label="Running Text Highlight Lalu Lintas, Kereta Api, Kapal ASDP, Notifikasi, dan Jadwal Sholat"
       className={`pointer-events-auto backdrop-blur-md border-b px-2.5 sm:px-3 ${
         compact ? 'py-1.5' : 'py-1'
       } flex items-center gap-2 z-40 shrink-0 ${barToneClass}`}
@@ -328,7 +781,7 @@ export function RunningHighlightTicker({
         <span className="hidden sm:inline">HIGHLIGHT</span>
         {redCount > 0 && (
           <span
-            title={`${redCount} lokasi macet atau darurat`}
+            title={`${redCount} peringatan darurat / macet / PJL`}
             className="inline-flex items-center gap-0.5 px-1 rounded bg-red-500/85 text-white font-mono tabular-nums"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-white" />
@@ -362,24 +815,58 @@ export function RunningHighlightTicker({
             <div key={dupIdx} className="inline-flex items-center gap-5 shrink-0 pr-5">
               {items.map((item) => {
                 const dotClass =
-                  item.kind === 'map-red' || item.kind === 'notif-red'
+                  item.kind === 'map-red' ||
+                  item.kind === 'notif-red' ||
+                  item.kind === 'train-alert' ||
+                  item.kind === 'freight-alert' ||
+                  item.kind === 'tsunami-alert' ||
+                  item.kind === 'fire-alert'
                     ? 'bg-red-500 ring-2 ring-red-300/60'
-                    : item.kind === 'map-yellow' || item.kind === 'notif-amber'
+                    : item.kind === 'map-yellow' ||
+                        item.kind === 'notif-amber' ||
+                        item.kind === 'hotspot-alert'
                       ? 'bg-amber-400 ring-2 ring-amber-200/60'
                       : item.kind === 'prayer-arrived'
                         ? 'bg-emerald-300 ring-2 ring-emerald-200/70 animate-pulse'
                         : item.kind === 'prayer-next'
                           ? 'bg-emerald-400'
-                          : 'bg-sky-400';
+                          : item.kind === 'asdp-live'
+                            ? 'bg-cyan-400'
+                            : item.kind === 'flight-live'
+                              ? 'bg-teal-300'
+                              : item.kind === 'airport-alert'
+                                ? 'bg-amber-300 ring-2 ring-amber-200/60'
+                                : item.kind === 'freight-live'
+                                  ? 'bg-amber-400'
+                                  : item.kind === 'train-live'
+                                    ? 'bg-yellow-300'
+                                    : 'bg-sky-400';
 
                 const badgeClass =
-                  item.kind === 'map-red' || item.kind === 'notif-red'
-                    ? 'bg-red-500/90 text-white border-red-200/50'
-                    : item.kind === 'map-yellow' || item.kind === 'notif-amber'
-                      ? 'bg-amber-400 text-slate-950 border-amber-100/70'
-                      : item.kind === 'prayer-arrived' || item.kind === 'prayer-next'
-                        ? 'bg-emerald-500/90 text-white border-emerald-200/60'
-                        : 'bg-sky-500/85 text-white border-sky-200/50';
+                  item.kind === 'map-red' ||
+                  item.kind === 'notif-red' ||
+                  item.kind === 'train-alert' ||
+                  item.kind === 'tsunami-alert' ||
+                  item.kind === 'fire-alert'
+                    ? 'bg-red-500/90 text-white border-yellow-200/75'
+                    : item.kind === 'freight-alert'
+                      ? 'bg-amber-600/95 text-white border-yellow-300/85'
+                      : item.kind === 'map-yellow' ||
+                          item.kind === 'notif-amber' ||
+                          item.kind === 'airport-alert' ||
+                          item.kind === 'hotspot-alert'
+                        ? 'bg-amber-400 text-slate-950 border-amber-100/70'
+                        : item.kind === 'prayer-arrived' || item.kind === 'prayer-next'
+                          ? 'bg-emerald-500/90 text-white border-emerald-200/60'
+                          : item.kind === 'asdp-live'
+                            ? 'bg-cyan-600/85 text-white border-cyan-200/55'
+                            : item.kind === 'flight-live'
+                              ? 'bg-teal-700/85 text-white border-teal-200/60'
+                              : item.kind === 'freight-live'
+                                ? 'bg-amber-700/90 text-amber-100 border-amber-300/70'
+                                : item.kind === 'train-live'
+                                  ? 'bg-rose-700/85 text-amber-100 border-amber-300/55'
+                                  : 'bg-sky-500/85 text-white border-sky-200/50';
 
                 return (
                   <button
@@ -387,18 +874,44 @@ export function RunningHighlightTicker({
                     type="button"
                     onClick={() => {
                       if (item.focusTarget && onFocusMap) {
-                        onFocusMap(item.focusTarget);
+                        onFocusMap({
+                          ...item.focusTarget,
+                          focusNonce: Date.now(),
+                        });
                       } else if (item.onAction) {
                         item.onAction();
                       }
                     }}
                     className="inline-flex items-center gap-1.5 hover:underline text-white whitespace-nowrap cursor-pointer"
                   >
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
                     <span
-                      className={`px-1.5 py-0.2 rounded border text-[9px] font-extrabold uppercase tracking-wide ${badgeClass}`}
+                      className={`w-2 h-2 rounded-full shrink-0 ${dotClass} ${
+                        item.kind === 'train-alert' ||
+                        item.kind === 'freight-alert' ||
+                        item.kind === 'tsunami-alert' ||
+                        item.kind === 'fire-alert'
+                          ? 'banten-alert-blink'
+                          : ''
+                      }`}
+                    />
+                    <span
+                      className={`px-1.5 py-0.2 rounded border text-[9px] font-extrabold uppercase tracking-wide inline-flex items-center gap-1 ${badgeClass}`}
                     >
-                      {item.badge}
+                      {item.kind === 'tsunami-alert' && <Waves className="w-2.5 h-2.5 shrink-0" />}
+                      {(item.kind === 'fire-alert' || item.kind === 'hotspot-alert') && (
+                        <Flame className="w-2.5 h-2.5 shrink-0" />
+                      )}
+                      {(item.kind === 'freight-alert' || item.kind === 'freight-live') && (
+                        <Package className="w-2.5 h-2.5 shrink-0" />
+                      )}
+                      {(item.kind === 'train-alert' || item.kind === 'train-live') && (
+                        <TrainFront className="w-2.5 h-2.5 shrink-0" />
+                      )}
+                      {item.kind === 'asdp-live' && <Ship className="w-2.5 h-2.5 shrink-0" />}
+                      {(item.kind === 'flight-live' || item.kind === 'airport-alert') && (
+                        <Plane className="w-2.5 h-2.5 shrink-0" />
+                      )}
+                      <span>{item.badge}</span>
                     </span>
                     <span className="font-bold">{item.title}</span>
                     <span className="text-white/80 font-medium">· {item.meta}</span>

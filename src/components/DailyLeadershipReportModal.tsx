@@ -244,6 +244,27 @@ export function DailyLeadershipReportModal({
                   </strong>
                 </div>
               </div>
+
+              <div className="pt-2">
+                <div className="text-[11px] font-bold text-[#6B574E] mb-1.5">
+                  Sebaran Penugasan Berdasarkan Peran ({reportData.assignedPersonnelCount} penugasan aktif
+                  {reportData.bkoPersonnelCount > 0
+                    ? ` · ${reportData.bkoPersonnelCount} Petugas BKO`
+                    : ''}
+                  ):
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  {reportData.roleBreakdown.map((item) => (
+                    <div
+                      key={item.role}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#FAF4EB] border border-[#EADFD7] flex items-center justify-between gap-2"
+                    >
+                      <span className="text-[#2B1D18] truncate">{item.role}</span>
+                      <strong className="font-mono text-[#C23B26]">{item.count}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {/* Section 3: 5-Hub Passenger Table */}

@@ -227,8 +227,8 @@ const RAW_PRESETS: Array<{
     type: 'Pelabuhan',
     address: 'Pelabuhan Merak, Tamansari, Pulomerak',
     regency: 'Kota Cilegon',
-    lat: -5.930722,
-    lng: 105.99566,
+    lat: -5.9298,
+    lng: 105.9932,
   },
   {
     code: 'STS-01',

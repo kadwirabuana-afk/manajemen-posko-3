@@ -1,6 +1,8 @@
 import {
+  ACTIVITY_TASK_ROLES,
   PASSENGER_HUB_TYPES,
   isPassengerLocationType,
+  type ActivityTaskRole,
   type Attendance,
   type Operation,
   type PassengerHubType,
@@ -10,9 +12,15 @@ import {
 } from '../types/posko';
 import type {BantenTrafficSnapshot} from './bantenTraffic';
 import {
+  computeLalinStatusRecap,
+  extractTollVehicleTotal,
+} from './operationalSummary';
+import {
+  getAssignmentRoles,
   getTodayDateString,
   getYesterdayDateString,
   isActivePresenceStatus,
+  isBkoAssignment,
 } from './validation';
 
 export interface HubSummaryRow {
@@ -46,6 +54,9 @@ export interface DailyLeadershipReportData {
   approvedCount: number;
   rejectedCount: number;
   assignedPersonnelCount: number;
+  bkoPersonnelCount: number;
+  multiRolePersonnelCount: number;
+  roleBreakdown: Array<{role: ActivityTaskRole; count: number}>;
   hubRows: HubSummaryRow[];
   todayArrivals: number;
   todayDepartures: number;
@@ -143,9 +154,16 @@ export function buildDailyLeadershipReportData(params: {
     const yLogs = yesterdayLogs.filter((l) => l.hubType === hubType);
     const arrivals = tLogs.reduce((acc, item) => acc + item.arrivals, 0);
     const departures = tLogs.reduce((acc, item) => acc + item.departures, 0);
-    const totalPassengers = tLogs.reduce((acc, item) => acc + item.totalPassengers, 0);
-    const vehicleCount = tLogs.reduce((acc, item) => acc + item.vehicleCount, 0);
-    const yesterdayPassengers = yLogs.reduce((acc, item) => acc + item.totalPassengers, 0);
+    const isToll = hubType === 'Toll';
+    const totalPassengers = isToll
+      ? 0
+      : tLogs.reduce((acc, item) => acc + item.totalPassengers, 0);
+    const vehicleCount = isToll
+      ? tLogs.reduce((acc, item) => acc + extractTollVehicleTotal(item), 0)
+      : tLogs.reduce((acc, item) => acc + item.vehicleCount, 0);
+    const yesterdayPassengers = isToll
+      ? 0
+      : yLogs.reduce((acc, item) => acc + item.totalPassengers, 0);
     return {
       hubType,
       arrivals,
@@ -157,16 +175,24 @@ export function buildDailyLeadershipReportData(params: {
     };
   });
 
-  const todayArrivals = hubRows.reduce((s, r) => s + r.arrivals, 0);
-  const todayDepartures = hubRows.reduce((s, r) => s + r.departures, 0);
+  const todayArrivals = hubRows
+    .filter((r) => r.hubType !== 'Toll')
+    .reduce((s, r) => s + r.arrivals, 0);
+  const todayDepartures = hubRows
+    .filter((r) => r.hubType !== 'Toll')
+    .reduce((s, r) => s + r.departures, 0);
   const todayTotalPassengers = hubRows.reduce((s, r) => s + r.totalPassengers, 0);
   const todayTotalVehicles = hubRows.reduce((s, r) => s + r.vehicleCount, 0);
   const yesterdayTotalPassengers = hubRows.reduce((s, r) => s + r.yesterdayPassengers, 0);
 
   const corridors = params.bantenTraffic.corridors || [];
-  const trafficLancarCount = corridors.filter((c) => c.level === 'Lancar').length;
-  const trafficPadatCount = corridors.filter((c) => c.level === 'Padat').length;
-  const trafficMacetCount = corridors.filter((c) => c.level === 'Macet').length;
+  const lalinRecap = computeLalinStatusRecap({
+    corridors,
+    loading: params.bantenTraffic.loading,
+  });
+  const trafficLancarCount = lalinRecap.lancar;
+  const trafficPadatCount = lalinRecap.padat;
+  const trafficMacetCount = lalinRecap.macet;
   const congestedCorridors = corridors
     .filter((c) => c.level === 'Macet' || c.level === 'Padat')
     .map((c) => ({name: c.name, level: c.level, delayMinutes: c.delayMinutes}));
@@ -186,6 +212,34 @@ export function buildDailyLeadershipReportData(params: {
       note: a.notes || a.verificationNote || '-',
       verificationStatus: a.verificationStatus || 'Disetujui',
     }));
+
+  const activeAssignments = params.assignments.filter((a) => a.isActive);
+  const roleCounter = new Map<ActivityTaskRole, number>(
+    ACTIVITY_TASK_ROLES.map((role) => [role, 0])
+  );
+  let bkoPersonnelCount = 0;
+  let multiRolePersonnelCount = 0;
+
+  for (const asg of activeAssignments) {
+    const roles = getAssignmentRoles(asg);
+    if (roles.length > 1) multiRolePersonnelCount += 1;
+    if (isBkoAssignment(asg)) bkoPersonnelCount += 1;
+    for (const r of roles) {
+      if (r === 'Pengatur Lalu Lintas') {
+        roleCounter.set('Petugas Gatur Lalin', (roleCounter.get('Petugas Gatur Lalin') || 0) + 1);
+      } else if (r === 'Pendataan Penumpang') {
+        roleCounter.set('Pengolah Data', (roleCounter.get('Pengolah Data') || 0) + 1);
+      } else if (roleCounter.has(r as ActivityTaskRole)) {
+        const typedRole = r as ActivityTaskRole;
+        roleCounter.set(typedRole, (roleCounter.get(typedRole) || 0) + 1);
+      }
+    }
+  }
+
+  const roleBreakdown = ACTIVITY_TASK_ROLES.map((role) => ({
+    role,
+    count: roleCounter.get(role) || 0,
+  }));
 
   return {
     reportDate,
@@ -209,7 +263,10 @@ export function buildDailyLeadershipReportData(params: {
     outsideRadiusCount,
     approvedCount,
     rejectedCount,
-    assignedPersonnelCount: params.assignments.filter((a) => a.isActive).length,
+    assignedPersonnelCount: activeAssignments.length,
+    bkoPersonnelCount,
+    multiRolePersonnelCount,
+    roleBreakdown,
     hubRows,
     todayArrivals,
     todayDepartures,
@@ -227,6 +284,10 @@ export function buildDailyLeadershipReportData(params: {
 
 export function formatLeadershipWhatsAppText(data: DailyLeadershipReportData): string {
   const deltaSign = data.deltaPassengersTotal >= 0 ? '+' : '';
+  const activeRoleSummary = data.roleBreakdown
+    .filter((item) => item.count > 0)
+    .map((item) => `${item.role} (${item.count})`)
+    .join(', ');
   const lines: string[] = [
     '*LAPORAN HARIAN POSKO LALIN DISHUB PROVINSI BANTEN*',
     `Tanggal: ${data.reportDate} (${data.generatedAtLabel})`,
@@ -235,6 +296,8 @@ export function formatLeadershipWhatsAppText(data: DailyLeadershipReportData): s
     '',
     '*1. KESIAPAN POSKO & KEHADIRAN SHIFT*',
     `• Posko Aktif: ${data.activePoskoCount} titik (${data.posPamCount} Pos Pam/Jalur, ${data.simpulCount} Simpul Transportasi)`,
+    `• Penugasan Personel: ${data.assignedPersonnelCount} penugasan aktif${data.bkoPersonnelCount > 0 ? ` (termasuk ${data.bkoPersonnelCount} Petugas BKO)` : ''}`,
+    ...(activeRoleSummary ? [`• Sebaran Peran Kegiatan: ${activeRoleSummary}`] : []),
     `• Cakupan Kehadiran Posko: ${data.presentPoskoCount}/${data.activePoskoCount} titik (${data.attendanceRatioPct}%)`,
     `• Total Absensi Masuk Hari Ini: ${data.todayAttendanceCount} laporan (Aktif Tugas: ${data.activePresenceCount}, Istirahat: ${data.restCount}, Izin: ${data.izinCount})`,
     `• Verifikasi Absen: ${data.approvedCount} Disetujui, ${data.rejectedCount} Ditolak · Luar Radius: ${data.outsideRadiusCount}`,
@@ -246,9 +309,15 @@ export function formatLeadershipWhatsAppText(data: DailyLeadershipReportData): s
   ];
 
   for (const row of data.hubRows) {
-    lines.push(
-      `  - ${row.hubType}: ${row.totalPassengers.toLocaleString('id-ID')} org (${row.vehicleCount.toLocaleString('id-ID')} armada)`
-    );
+    if (row.hubType === 'Toll') {
+      lines.push(
+        `  - ${row.hubType}: ${row.vehicleCount.toLocaleString('id-ID')} kend (Masuk: ${row.departures.toLocaleString('id-ID')} | Keluar: ${row.arrivals.toLocaleString('id-ID')})`
+      );
+    } else {
+      lines.push(
+        `  - ${row.hubType}: ${row.totalPassengers.toLocaleString('id-ID')} org (${row.vehicleCount.toLocaleString('id-ID')} armada)`
+      );
+    }
   }
 
   lines.push('');
