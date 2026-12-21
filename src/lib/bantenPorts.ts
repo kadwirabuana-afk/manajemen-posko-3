@@ -57,8 +57,8 @@ export const BANTEN_MAJOR_PORTS: BantenPortMaster[] = [
     vesselTypes: ['Feri Ro-Ro Reguler (D1–5, D7)', 'Feri Ro-Ro Eksekutif (D6)'],
     routeSummary: 'Lintasan Merak – Bakauheni (Selat Sunda)',
     regionLabel: 'Kota Cilegon',
-    lat: -5.9295,
-    lng: 105.9931,
+    lat: -5.9292,
+    lng: 105.9964,
     matchKeywords: ['MERAK', 'ASDP'],
   },
   {

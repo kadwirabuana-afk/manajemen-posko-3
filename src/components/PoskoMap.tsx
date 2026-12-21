@@ -121,6 +121,7 @@ import {
   BantenPortPopupCard,
   BantenVesselPopupCard,
   buildLeafletAsdpPierElement,
+  getAsdpPierVisualOffset,
   buildLeafletAsdpVesselElement,
   buildLeafletBantenPortElement,
   buildLeafletBantenVesselElement,
@@ -142,14 +143,17 @@ import {
 import {
   BANTEN_AIRPORT_TERMINALS,
   BANTEN_FLIGHT_CORRIDORS,
+  BANTEN_REFERENCE_AIRFIELDS,
   type AirportId,
   type BantenFlightSnapshot,
 } from '../lib/bantenFlights';
 import {
   AirportPopupCard,
   FlightPopupCard,
+  ReferenceAirfieldPopupCard,
   buildLeafletAirportElement,
   buildLeafletFlightElement,
+  buildLeafletReferenceAirfieldElement,
 } from './FlightMapVisuals';
 import {
   BANTEN_TSUNAMI_EVACUATION_POINTS,
@@ -270,6 +274,7 @@ interface PoskoMapProps {
   onOpenWeatherModal?: () => void;
   flightSnapshot?: BantenFlightSnapshot | null;
   flightLayerEnabled?: boolean;
+  refAirfieldsLayerEnabled?: boolean;
   onOpenFlightSchedule?: () => void;
   tsunamiSnapshot?: BantenTsunamiSnapshot | null;
   tsunamiLayerEnabled?: boolean;
@@ -1268,6 +1273,7 @@ type SelectedItem =
   | {kind: 'marine_wave'; zoneId: string}
   | {kind: 'flight'; flightId: string}
   | {kind: 'airport'; airportId: AirportId}
+  | {kind: 'reference_airfield'; airfieldId: string}
   | {kind: 'tsunami_quake'; quakeId: string}
   | {kind: 'evacuation_point'; tesId: string}
   | {kind: 'fire_report'; reportId: string}
@@ -1298,6 +1304,8 @@ function getSelectedItemKey(item: SelectedItem | null): string {
       return `asdp_vessel:${item.tripId}`;
     case 'banten_vessel':
       return `banten_vessel:${item.vesselId}`;
+    case 'reference_airfield':
+      return `reference_airfield:${item.airfieldId}`;
     case 'banten_port':
       return `banten_port:${item.portId}`;
     case 'alki_tss':
@@ -1482,6 +1490,7 @@ function PoskoMapInner({
   onOpenWeatherModal,
   flightSnapshot = null,
   flightLayerEnabled = true,
+  refAirfieldsLayerEnabled = true,
   onOpenFlightSchedule,
   tsunamiSnapshot = null,
   tsunamiLayerEnabled = true,
@@ -2752,7 +2761,7 @@ function PoskoMapInner({
             iconSize: [0, 0],
             iconAnchor: [0, 0],
           }),
-          zIndexOffset: pier.serviceType === 'EKSEKUTIF' ? 680 : 620,
+          zIndexOffset: getAsdpPierVisualOffset(pier).zIndex,
           interactive: !pickModeActive,
           title: pier.name,
         }).addTo(group);
@@ -3293,8 +3302,49 @@ function PoskoMapInner({
       });
       marker.addTo(group);
     }
+
+    if (refAirfieldsLayerEnabled) {
+      for (const refAf of BANTEN_REFERENCE_AIRFIELDS) {
+        const isRefSelected =
+          selectedItem?.kind === 'reference_airfield' && selectedItem.airfieldId === refAf.id;
+        const isFocusHighlighted =
+          activeFocusHighlight?.targetKind === 'airport' &&
+          activeFocusHighlight.targetId === refAf.id;
+        const isCompactRef =
+          mapZoom <= 10 && !isRefSelected && !canAdminDrag && !isFocusHighlighted;
+        const refMarker = L.marker([refAf.lat, refAf.lng], {
+          icon: L.divIcon({
+            html: buildLeafletReferenceAirfieldElement(
+              refAf,
+              isCompactRef,
+              isRefSelected,
+              isFocusHighlighted
+            ),
+            className: 'dishub-leaflet-divicon',
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+          }),
+          zIndexOffset: isFocusHighlighted ? 3080 : isRefSelected ? 2150 : 560,
+          interactive: !pickModeActive,
+          title: `${refAf.name} (${refAf.code}) — ${refAf.statusLabel} [Referensi Statis]`,
+        });
+        refMarker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          if (onMapPickRef.current) {
+            onMapPickRef.current({
+              lat: Number(refAf.lat.toFixed(6)),
+              lng: Number(refAf.lng.toFixed(6)),
+            });
+            return;
+          }
+          setSelectedItem({kind: 'reference_airfield', airfieldId: refAf.id});
+        });
+        refMarker.addTo(group);
+      }
+    }
   }, [
     flightLayerEnabled,
+    refAirfieldsLayerEnabled,
     flightSnapshot,
     mapZoom,
     canAdminDrag,
@@ -3865,6 +3915,9 @@ function PoskoMapInner({
     } else if (selectedItem.kind === 'airport') {
       const ap = BANTEN_AIRPORT_TERMINALS.find((a) => a.airportId === selectedItem.airportId);
       if (ap) pos = [ap.lat, ap.lng];
+    } else if (selectedItem.kind === 'reference_airfield') {
+      const refAf = BANTEN_REFERENCE_AIRFIELDS.find((a) => a.id === selectedItem.airfieldId);
+      if (refAf) pos = [refAf.lat, refAf.lng];
     } else if (selectedItem.kind === 'tsunami_quake') {
       const q = selectedTsunamiQuake;
       if (q) pos = [q.lat, q.lng];
@@ -4079,6 +4132,11 @@ function PoskoMapInner({
           landWeather={getWeatherRegionById(weatherSnapshot, 'tangerang-raya')}
         />
       ) : null
+    ) : selectedItem.kind === 'reference_airfield' ? (
+      (() => {
+        const refAf = BANTEN_REFERENCE_AIRFIELDS.find((a) => a.id === selectedItem.airfieldId);
+        return refAf ? <ReferenceAirfieldPopupCard airfield={refAf} /> : null;
+      })()
     ) : selectedItem.kind === 'tsunami_quake' ? (
       selectedTsunamiQuake ? (
         <TsunamiQuakePopupCard

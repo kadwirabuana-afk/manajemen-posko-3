@@ -515,6 +515,7 @@ export function PublicMapDashboard({
   const [tpiLayerEnabled, setTpiLayerEnabled] = useState(false);
   const [vesselFilter, setVesselFilter] = useState<VesselLayerFilter>('ALL');
   const [flightLayerEnabled, setFlightLayerEnabled] = useState(true);
+  const [refAirfieldsLayerEnabled, setRefAirfieldsLayerEnabled] = useState(true);
   const [weatherLayerEnabled, setWeatherLayerEnabled] = useState(true);
   const [tsunamiLayerEnabled, setTsunamiLayerEnabled] = useState(true);
   const [fireLayerEnabled, setFireLayerEnabled] = useState(true);
@@ -1285,6 +1286,7 @@ export function PublicMapDashboard({
                 onOpenWeatherModal={() => setWeatherModalOpen(true)}
                 flightSnapshot={flightSnapshot}
                 flightLayerEnabled={flightLayerEnabled}
+                refAirfieldsLayerEnabled={refAirfieldsLayerEnabled}
                 onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
                 tsunamiSnapshot={tsunamiSnapshot}
                 tsunamiLayerEnabled={tsunamiLayerEnabled}
@@ -1354,6 +1356,7 @@ export function PublicMapDashboard({
             onOpenWeatherModal={() => setWeatherModalOpen(true)}
             flightSnapshot={flightSnapshot}
             flightLayerEnabled={flightLayerEnabled}
+            refAirfieldsLayerEnabled={refAirfieldsLayerEnabled}
             onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
             tsunamiSnapshot={tsunamiSnapshot}
             tsunamiLayerEnabled={tsunamiLayerEnabled}
@@ -2219,6 +2222,11 @@ export function PublicMapDashboard({
                 onToggleFlightLayer={() => setFlightLayerEnabled((v) => !v)}
                 flightCount={flightSnapshot?.activeFlights.length ?? 0}
                 flightLoadHigh={flightSnapshot?.cgkSummary.terminalLoadLevel === 'TINGGI'}
+                refAirfieldsLayerEnabled={refAirfieldsLayerEnabled}
+                onToggleRefAirfieldsLayer={() => {
+                  setFlightLayerEnabled(true);
+                  setRefAirfieldsLayerEnabled((v) => !v);
+                }}
                 railwayLayerEnabled={railwayLayerEnabled}
                 onToggleRailwayLayer={() => setRailwayLayerEnabled((v) => !v)}
                 trainCount={railwaySnapshot.activeTrains.length}
@@ -2321,6 +2329,11 @@ export function PublicMapDashboard({
                 onOpenWeatherModal={() => setWeatherModalOpen(true)}
                 flightSnapshot={flightSnapshot}
                 onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+                refAirfieldsLayerEnabled={refAirfieldsLayerEnabled}
+                onToggleRefAirfieldsLayer={() => {
+                  setFlightLayerEnabled(true);
+                  setRefAirfieldsLayerEnabled((v) => !v);
+                }}
                 onClose={() => setRightSidebarOpen(false)}
               />
             </div>

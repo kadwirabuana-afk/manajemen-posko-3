@@ -23,6 +23,7 @@ import {
 import type {BantenWeatherSnapshot} from '../lib/bantenWeather';
 import {BantenWeatherSummaryCard} from './BantenWeatherWidget';
 import {
+  BANTEN_REFERENCE_AIRFIELDS,
   BUDIARTO_AIRPORT_CENTER,
   CGK_RUNWAY_CENTER,
   PONDOK_CABE_AIRPORT_CENTER,
@@ -63,6 +64,8 @@ interface NataruSidebarWidgetProps {
   onOpenWeatherModal?: () => void;
   flightSnapshot?: BantenFlightSnapshot | null;
   onOpenFlightSchedule?: () => void;
+  refAirfieldsLayerEnabled?: boolean;
+  onToggleRefAirfieldsLayer?: () => void;
   onClose?: () => void;
 }
 
@@ -150,6 +153,8 @@ function NataruSidebarWidgetInner({
   onOpenWeatherModal,
   flightSnapshot = null,
   onOpenFlightSchedule,
+  refAirfieldsLayerEnabled = true,
+  onToggleRefAirfieldsLayer,
   onClose,
 }: NataruSidebarWidgetProps) {
   const [selectedNodeId, setSelectedNodeId] = useState<WidgetNodeKey>('tol-cikupa');
@@ -1115,6 +1120,69 @@ function NataruSidebarWidgetInner({
                     <div className="px-2 py-1 rounded-lg bg-amber-50/75 dark:bg-amber-950/35 border border-amber-300/60 dark:border-amber-700/50 text-[10px] text-amber-950 dark:text-amber-200 leading-snug">
                       <span className="font-bold">{flightSnapshot.linkedTollCorridorAlert.tollName}:</span>{' '}
                       {flightSnapshot.linkedTollCorridorAlert.reason}
+                    </div>
+
+                    <div className="pt-1.5 mt-1 border-t border-dashed border-slate-300/80 dark:border-stone-700/80 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-200/90 dark:bg-stone-800 text-slate-700 dark:text-stone-300 border border-dashed border-slate-400 dark:border-stone-600 whitespace-nowrap shrink-0">
+                            Ref / Non-Reguler
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-700 dark:text-stone-300 truncate">
+                            Landasan &amp; Heli ({BANTEN_REFERENCE_AIRFIELDS.length})
+                          </span>
+                        </div>
+                        {onToggleRefAirfieldsLayer && (
+                          <button
+                            type="button"
+                            onClick={onToggleRefAirfieldsLayer}
+                            className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border border-dashed cursor-pointer shrink-0 ${
+                              refAirfieldsLayerEnabled
+                                ? 'bg-slate-600 text-white border-slate-300'
+                                : 'bg-white/60 dark:bg-stone-900/60 text-slate-500 dark:text-stone-400 border-slate-400 dark:border-stone-600'
+                            }`}
+                          >
+                            Peta: {refAirfieldsLayerEnabled ? 'ON' : 'OFF'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        {BANTEN_REFERENCE_AIRFIELDS.map((refAf) => (
+                          <button
+                            key={refAf.id}
+                            type="button"
+                            onClick={() =>
+                              onFocusTrafficPoint?.(
+                                refAf.lat,
+                                refAf.lng,
+                                `${refAf.name} (${refAf.code})`
+                              )
+                            }
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-100/80 dark:bg-stone-900/55 hover:bg-slate-200/80 dark:hover:bg-stone-800/75 border border-dashed border-slate-300 dark:border-stone-600/80 flex items-start justify-between gap-2 text-[10.5px] cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-800 dark:text-stone-200 truncate">
+                                {refAf.code} · {refAf.name}
+                              </div>
+                              <div className="text-[9.5px] text-slate-600 dark:text-stone-400 truncate">
+                                {refAf.locationLabel} · ~{refAf.elevationMeters} m ({refAf.elevationFtLabel})
+                              </div>
+                              <div className="text-[9px] text-slate-500 dark:text-stone-400 truncate">
+                                {refAf.statusLabel}
+                              </div>
+                            </div>
+                            <span className="text-[9px] font-bold text-slate-600 dark:text-stone-300 px-1 py-0.5 rounded border border-dashed border-slate-400 dark:border-stone-500 shrink-0 whitespace-nowrap">
+                              {refAf.categoryBadge}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <p className="text-[9px] text-slate-500 dark:text-stone-400 leading-snug">
+                        Referensi statis (bukan NOTAM/jadwal real-time) &amp; tidak dihitung dalam
+                        counter trafik aktif.
+                      </p>
                     </div>
                   </>
                 )}

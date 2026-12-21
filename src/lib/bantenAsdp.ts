@@ -115,8 +115,9 @@ export const ASDP_REGULER_DURATION_MIN = 120; // ±2 jam
 export const ASDP_EKSEKUTIF_DURATION_MIN = 75; // ±75 menit
 
 /**
- * Pelabuhan Merak Piers (Dermaga 1–7) along Merak coastline (westward facing Sunda Strait)
- * and Pelabuhan Bakauheni destination terminals across Selat Sunda.
+ * Pelabuhan Merak Piers (Dermaga 1–7) along the verified mainland shoreline
+ * (OpenStreetMap `amenity=ferry_terminal` positions, ordered cleanly from south near
+ * Sosoro/Stasiun Merak up to Dermaga 7 north) and Pelabuhan Bakauheni terminals.
  */
 export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
   {
@@ -127,8 +128,8 @@ export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
     shortLabel: 'Dermaga 1 (Reg)',
     serviceType: 'REGULER',
     port: 'MERAK',
-    lat: -5.9343,
-    lng: 105.9936,
+    lat: -5.931127,
+    lng: 105.996748,
   },
   {
     id: 'merak-d2',
@@ -138,8 +139,8 @@ export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
     shortLabel: 'Dermaga 2 (Reg)',
     serviceType: 'REGULER',
     port: 'MERAK',
-    lat: -5.9332,
-    lng: 105.9938,
+    lat: -5.930781,
+    lng: 105.995549,
   },
   {
     id: 'merak-d3',
@@ -149,8 +150,8 @@ export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
     shortLabel: 'Dermaga 3 (Reg)',
     serviceType: 'REGULER',
     port: 'MERAK',
-    lat: -5.9321,
-    lng: 105.9938,
+    lat: -5.929456,
+    lng: 105.993919,
   },
   {
     id: 'merak-d4',
@@ -160,8 +161,8 @@ export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
     shortLabel: 'Dermaga 4 (Reg)',
     serviceType: 'REGULER',
     port: 'MERAK',
-    lat: -5.9309,
-    lng: 105.9936,
+    lat: -5.928516,
+    lng: 105.99343,
   },
   {
     id: 'merak-d5',
@@ -171,19 +172,19 @@ export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
     shortLabel: 'Dermaga 5 (Reg)',
     serviceType: 'REGULER',
     port: 'MERAK',
-    lat: -5.9298,
-    lng: 105.9934,
+    lat: -5.926865,
+    lng: 105.99395,
   },
   {
     id: 'merak-d6',
     dermagaNumber: 6,
     code: 'D6 EKS',
-    name: 'Dermaga 6 Eksekutif (Anjungan Agung)',
+    name: 'Dermaga 6 Eksekutif (Anjungan Agung / Sosoro)',
     shortLabel: 'Dermaga 6 Eksekutif',
     serviceType: 'EKSEKUTIF',
     port: 'MERAK',
-    lat: -5.9286,
-    lng: 105.9936,
+    lat: -5.935283,
+    lng: 105.998956,
   },
   {
     id: 'merak-d7',
@@ -193,8 +194,8 @@ export const ASDP_MERAK_PIERS: AsdpPierMaster[] = [
     shortLabel: 'Dermaga 7 (Reg)',
     serviceType: 'REGULER',
     port: 'MERAK',
-    lat: -5.9362,
-    lng: 105.9934,
+    lat: -5.924219,
+    lng: 105.992836,
   },
 ];
 
@@ -203,59 +204,120 @@ export const ASDP_BAKAUHENI_HARBOR: AsdpPierMaster[] = [
     id: 'bakauheni-reg',
     dermagaNumber: 1,
     code: 'BAK REG',
-    name: 'Pelabuhan Bakauheni (Dermaga Reguler 1–7)',
+    name: 'Pelabuhan Bakauheni (Dermaga Reguler 1–6)',
     shortLabel: 'Bakauheni Reguler',
     serviceType: 'REGULER',
     port: 'BAKAUHENI',
-    lat: -5.8732,
-    lng: 105.7548,
+    lat: -5.870703,
+    lng: 105.754576,
   },
   {
     id: 'bakauheni-eks',
     dermagaNumber: 6,
     code: 'BAK EKS',
-    name: 'Pelabuhan Bakauheni (Dermaga Eksekutif)',
+    name: 'Pelabuhan Bakauheni (Dermaga 7 Eksekutif)',
     shortLabel: 'Bakauheni Eksekutif',
     serviceType: 'EKSEKUTIF',
     port: 'BAKAUHENI',
-    lat: -5.8716,
-    lng: 105.7555,
+    lat: -5.866342,
+    lng: 105.7573,
   },
 ];
 
 /**
- * Pure open-water fairway across Sunda Strait (north of Pulau Merak Besar/Kecil & Pulau Sangiang
- * and south of Tanjung Tua) so ferry polylines & vessel markers stay strictly in navigable sea waters.
+ * Pure open-water fairway corridors across Sunda Strait:
+ * - Reguler (D1–D5 & D7) exits NORTH of Pulau Merak Besar and outside the Merak breakwater
+ *   (OSM way 542838206: ~-5.92445, 105.98876 to -5.92970, 105.98904).
+ * - Eksekutif (D6 EKS / Sosoro) exits SOUTH of Pulau Merak Besar (between P. Merak Besar &
+ *   P. Merak Kecil), rounds clear west of the island, and runs a distinct northern fast lane
+ *   to Bakauheni Dermaga 7 Eksekutif without converging into a shared mid-strait hub.
  */
 const REGULER_FAIRWAY_SEA_POINTS: LatLngPoint[] = [
-  {lat: -5.9315, lng: 105.9922}, // Harbor basin exit
-  {lat: -5.9265, lng: 105.9895}, // Clear north of Pulau Merak Kecil/Besar
-  {lat: -5.9185, lng: 105.9620}, // Selat Sunda eastern channel
-  {lat: -5.9080, lng: 105.9150}, // Mid-east fairway
-  {lat: -5.8980, lng: 105.8680}, // Open strait (clear north of Pulau Sangiang)
-  {lat: -5.8895, lng: 105.8220}, // Mid-west fairway
-  {lat: -5.8810, lng: 105.7830}, // Lampung approach fairway
-  {lat: -5.8752, lng: 105.7625}, // Bakauheni harbor mouth
-  {lat: -5.8732, lng: 105.7548}, // Bakauheni Reguler Pier
+  {lat: -5.9234, lng: 105.9906}, // Northern basin mouth north of breakwater tip
+  {lat: -5.9221, lng: 105.9862}, // Clear NW outside breakwater (-5.92445, 105.98876)
+  {lat: -5.9182, lng: 105.9685}, // Selat Sunda eastern reguler channel
+  {lat: -5.9085, lng: 105.922},  // Mid-east fairway (north of Pulau Sangiang)
+  {lat: -5.899, lng: 105.872},   // Central open strait reguler lane
+  {lat: -5.89, lng: 105.825},    // Mid-west fairway
+  {lat: -5.881, lng: 105.786},   // Lampung approach reguler fairway
+  {lat: -5.8738, lng: 105.764},  // Bakauheni reguler harbor mouth
+  {lat: -5.870703, lng: 105.754576}, // Bakauheni Reguler Pier (D3)
 ];
 
 const EKSEKUTIF_FAIRWAY_SEA_POINTS: LatLngPoint[] = [
-  {lat: -5.9286, lng: 105.9936}, // Merak Dermaga 6 Anjungan Agung
-  {lat: -5.9245, lng: 105.9900}, // Northern harbor exit
-  {lat: -5.9190, lng: 105.9740}, // Fast lane exit
-  {lat: -5.9105, lng: 105.9380}, // North fast fairway
-  {lat: -5.9005, lng: 105.8920}, // Mid-strait fast corridor
-  {lat: -5.8905, lng: 105.8450}, // Strait central-west fast lane
-  {lat: -5.8825, lng: 105.8030}, // Approach fast lane
-  {lat: -5.8742, lng: 105.7645}, // Bakauheni executive approach
-  {lat: -5.8716, lng: 105.7555}, // Bakauheni Eksekutif Pier
+  {lat: -5.935283, lng: 105.998956}, // Merak Dermaga 6 Eksekutif (Sosoro / Anjungan Agung)
+  {lat: -5.93785, lng: 105.99635},   // Southward channel clear of mainland & Sosoro
+  {lat: -5.93945, lng: 105.99425},   // Safe passage between P. Merak Besar & P. Merak Kecil
+  {lat: -5.94035, lng: 105.9915},    // Open water south of Pulau Merak Besar
+  {lat: -5.94005, lng: 105.9883},    // Clearing SW corner of Pulau Merak Besar
+  {lat: -5.9379, lng: 105.9841},     // Rounding clear west of Pulau Merak Besar
+  {lat: -5.9318, lng: 105.9788},     // Sweeping NW well west of breakwater
+  {lat: -5.9212, lng: 105.9735},     // Fast lane crossing into open Sunda Strait
+  {lat: -5.9102, lng: 105.942},      // Northern fast fairway (clear of Reguler)
+  {lat: -5.8985, lng: 105.892},      // Mid-strait fast lane (~0.6 km north of Reguler)
+  {lat: -5.8878, lng: 105.842},      // Central-west fast lane
+  {lat: -5.8765, lng: 105.796},      // Lampung fast approach
+  {lat: -5.869, lng: 105.7725},      // Bakauheni outer fast bay approach
+  {lat: -5.8672, lng: 105.7632},     // Bakauheni executive approach
+  {lat: -5.866342, lng: 105.7573},   // Bakauheni Dermaga 7 Eksekutif
 ];
 
+/**
+ * Individual curved approach/exit lanes per Merak pier that join staggered waypoints along
+ * the northern outer channel instead of merging into one sharp hub point.
+ * - D1 curves east & south around the inner breakwater (OSM way 716025588), staying >250 m
+ *   clear of Dermaga Pulau Merak Besar and the island's eastern shore.
+ */
+const MERAK_PIER_APPROACH_PATHS: Record<number, LatLngPoint[]> = {
+  1: [
+    {lat: -5.931127, lng: 105.996748},
+    {lat: -5.93285, lng: 105.99758},
+    {lat: -5.93368, lng: 105.99705},
+    {lat: -5.93385, lng: 105.99605},
+    {lat: -5.9329, lng: 105.9949},
+    {lat: -5.9304, lng: 105.9936},
+    {lat: -5.9284, lng: 105.99165},
+    {lat: -5.9255, lng: 105.99055},
+    {lat: -5.9234, lng: 105.9906},
+  ],
+  2: [
+    {lat: -5.930781, lng: 105.995549},
+    {lat: -5.93162, lng: 105.99562},
+    {lat: -5.93192, lng: 105.99492},
+    {lat: -5.93095, lng: 105.99365},
+    {lat: -5.9281, lng: 105.99135},
+    {lat: -5.925, lng: 105.9902},
+    {lat: -5.92305, lng: 105.98965},
+  ],
+  3: [
+    {lat: -5.929456, lng: 105.993919},
+    {lat: -5.92985, lng: 105.99325},
+    {lat: -5.92855, lng: 105.99115},
+    {lat: -5.9254, lng: 105.99},
+    {lat: -5.92285, lng: 105.98905},
+  ],
+  4: [
+    {lat: -5.928516, lng: 105.99343},
+    {lat: -5.92815, lng: 105.9918},
+    {lat: -5.9257, lng: 105.99015},
+    {lat: -5.9227, lng: 105.98855},
+  ],
+  5: [
+    {lat: -5.926865, lng: 105.99395},
+    {lat: -5.9262, lng: 105.99165},
+    {lat: -5.9242, lng: 105.98985},
+    {lat: -5.9225, lng: 105.98805},
+  ],
+  6: EKSEKUTIF_FAIRWAY_SEA_POINTS.slice(0, 7),
+  7: [
+    {lat: -5.924219, lng: 105.992836},
+    {lat: -5.92385, lng: 105.99065},
+    {lat: -5.9221, lng: 105.9862},
+  ],
+};
+
 /** Visual polylines shown on the map for Reguler main sea corridor, Dermaga 1–7 spurs, & Eksekutif corridor */
-export const ASDP_REGULER_SEA_POLYLINE: LatLngPoint[] = [
-  {lat: -5.9332, lng: 105.9938},
-  ...REGULER_FAIRWAY_SEA_POINTS,
-];
+export const ASDP_REGULER_SEA_POLYLINE: LatLngPoint[] = REGULER_FAIRWAY_SEA_POINTS;
 
 export const ASDP_EKSEKUTIF_SEA_POLYLINE: LatLngPoint[] = EKSEKUTIF_FAIRWAY_SEA_POINTS;
 
@@ -263,32 +325,14 @@ export const ASDP_PIER_BRANCH_POLYLINES: Array<{
   dermagaNumber: number;
   serviceType: AsdpServiceType;
   path: LatLngPoint[];
-}> = ASDP_MERAK_PIERS.map((pier) => {
-  if (pier.serviceType === 'EKSEKUTIF') {
-    return {
-      dermagaNumber: pier.dermagaNumber,
-      serviceType: pier.serviceType,
-      path: [
-        {lat: pier.lat, lng: pier.lng},
-        EKSEKUTIF_FAIRWAY_SEA_POINTS[1],
-        EKSEKUTIF_FAIRWAY_SEA_POINTS[2],
-      ],
-    };
-  }
-  const mergePoint =
-    pier.dermagaNumber === 7
-      ? {lat: -5.9348, lng: 105.9924}
-      : {lat: -5.9315, lng: 105.9922};
-  return {
-    dermagaNumber: pier.dermagaNumber,
-    serviceType: pier.serviceType,
-    path: [
-      {lat: pier.lat, lng: pier.lng},
-      mergePoint,
-      REGULER_FAIRWAY_SEA_POINTS[1],
-    ],
-  };
-});
+}> = ASDP_MERAK_PIERS.filter((pier) => pier.serviceType !== 'EKSEKUTIF').map((pier) => ({
+  dermagaNumber: pier.dermagaNumber,
+  serviceType: pier.serviceType,
+  path: MERAK_PIER_APPROACH_PATHS[pier.dermagaNumber] ?? [
+    {lat: pier.lat, lng: pier.lng},
+    REGULER_FAIRWAY_SEA_POINTS[0],
+  ],
+}));
 
 /** Build full water-only route polyline for a specific Merak pier 1..7 <-> Bakauheni */
 export function buildSeaRouteForTrip(
@@ -305,17 +349,15 @@ export function buildSeaRouteForTrip(
       {lat: pier.lat, lng: pier.lng},
       ...EKSEKUTIF_FAIRWAY_SEA_POINTS.slice(1),
     ];
-  } else if (dermagaNumber === 7) {
-    forwardPath = [
-      {lat: pier.lat, lng: pier.lng},
-      {lat: -5.9348, lng: 105.9924},
-      ...REGULER_FAIRWAY_SEA_POINTS.slice(1),
-    ];
   } else {
-    forwardPath = [
+    const approach = MERAK_PIER_APPROACH_PATHS[pier.dermagaNumber] ?? [
       {lat: pier.lat, lng: pier.lng},
-      ...REGULER_FAIRWAY_SEA_POINTS,
+      REGULER_FAIRWAY_SEA_POINTS[0],
     ];
+    forwardPath =
+      pier.dermagaNumber === 7
+        ? [...approach, ...REGULER_FAIRWAY_SEA_POINTS.slice(2)]
+        : [...approach, ...REGULER_FAIRWAY_SEA_POINTS.slice(1)];
   }
 
   return direction === 'MERAK_TO_BAKAUHENI' ? forwardPath : [...forwardPath].reverse();

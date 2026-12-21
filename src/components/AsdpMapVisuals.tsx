@@ -231,22 +231,88 @@ export function buildLeafletAsdpVesselElement(
   return root;
 }
 
+export interface AsdpPierVisualOffset {
+  dx: number;
+  dy: number;
+  zIndex: number;
+}
+
+/**
+ * Directional label offsets & z-index priority so compact pier badges stay anchored accurately
+ * to each real dock while avoiding collisions with "Dermaga Pulau Merak Besar" (SW of D1)
+ * and adjacent Merak piers on both OSM Leaflet and Google Maps.
+ */
+export function getAsdpPierVisualOffset(pier: AsdpPierMaster): AsdpPierVisualOffset {
+  if (pier.port === 'BAKAUHENI') {
+    return pier.serviceType === 'EKSEKUTIF'
+      ? {dx: 10, dy: -8, zIndex: 780}
+      : {dx: -10, dy: 8, zIndex: 700};
+  }
+  switch (pier.dermagaNumber) {
+    case 6: // D6 EKS (Sosoro / Anjungan Agung)
+      return {dx: 10, dy: 4, zIndex: 790};
+    case 1: // D1: shift E/SE toward mainland, well clear of "Dermaga Pulau Merak Besar"
+      return {dx: 12, dy: 6, zIndex: 760};
+    case 2: // D2: shift W/N away from D1 & D3
+      return {dx: -12, dy: -10, zIndex: 720};
+    case 3: // D3: shift E toward mainland
+      return {dx: 10, dy: 2, zIndex: 710};
+    case 4: // D4: shift W toward basin
+      return {dx: -10, dy: -3, zIndex: 700};
+    case 5: // D5: shift E toward mainland
+      return {dx: 10, dy: -2, zIndex: 700};
+    case 7: // D7: shift E toward mainland
+      return {dx: 10, dy: -2, zIndex: 700};
+    default:
+      return {dx: 10, dy: 0, zIndex: 700};
+  }
+}
+
 /** Safe DOM builder (no innerHTML) for Leaflet DivIcon of Merak Dermaga 1–7 & Bakauheni Pier */
 export function buildLeafletAsdpPierElement(pier: AsdpPierMaster): HTMLElement {
   const isEks = pier.serviceType === 'EKSEKUTIF';
-  const wrap = document.createElement('div');
-  wrap.style.transform = 'translate(-50%, -50%)';
-  wrap.style.backgroundColor = isEks ? 'rgba(49,46,129,0.45)' : 'rgba(15,23,42,0.42)';
-  wrap.style.color = isEks ? '#FEF08A' : '#E0F2FE';
-  wrap.style.border = `1px solid ${isEks ? 'rgba(250,204,21,0.72)' : 'rgba(56,189,248,0.62)'}`;
-  wrap.style.borderRadius = '6px';
-  wrap.style.padding = '1px 5px';
-  wrap.style.fontSize = '9px';
-  wrap.style.fontWeight = '800';
-  wrap.style.whiteSpace = 'nowrap';
-  wrap.style.boxShadow = '0 1px 3px rgba(0,0,0,0.22)';
-  wrap.textContent = pier.code;
-  return wrap;
+  const offset = getAsdpPierVisualOffset(pier);
+
+  const root = document.createElement('div');
+  root.style.position = 'relative';
+  root.style.width = '0px';
+  root.style.height = '0px';
+  root.style.pointerEvents = 'auto';
+
+  // Exact coordinate anchor dot right on the pier position
+  const dot = document.createElement('span');
+  dot.style.position = 'absolute';
+  dot.style.left = '0px';
+  dot.style.top = '0px';
+  dot.style.width = isEks ? '7px' : '6px';
+  dot.style.height = isEks ? '7px' : '6px';
+  dot.style.transform = 'translate(-50%, -50%)';
+  dot.style.borderRadius = '9999px';
+  dot.style.backgroundColor = isEks ? '#FACC15' : '#38BDF8';
+  dot.style.border = `1.5px solid ${isEks ? '#312E81' : '#0F172A'}`;
+  dot.style.boxShadow = '0 1px 2px rgba(0,0,0,0.45)';
+  root.appendChild(dot);
+
+  const label = document.createElement('div');
+  const alignRight = offset.dx < 0;
+  label.style.position = 'absolute';
+  label.style.left = `${offset.dx}px`;
+  label.style.top = `${offset.dy}px`;
+  label.style.transform = alignRight ? 'translate(-100%, -50%)' : 'translate(0%, -50%)';
+  label.style.backgroundColor = isEks ? 'rgba(49,46,129,0.92)' : 'rgba(15,23,42,0.88)';
+  label.style.color = isEks ? '#FEF08A' : '#E0F2FE';
+  label.style.border = `1px solid ${isEks ? 'rgba(250,204,21,0.88)' : 'rgba(56,189,248,0.82)'}`;
+  label.style.borderRadius = '5px';
+  label.style.padding = '1px 5px';
+  label.style.fontSize = '9px';
+  label.style.fontWeight = '800';
+  label.style.lineHeight = '1.2';
+  label.style.whiteSpace = 'nowrap';
+  label.style.boxShadow = '0 1px 3px rgba(0,0,0,0.3)';
+  label.textContent = pier.code;
+  root.appendChild(label);
+
+  return root;
 }
 
 /** React Badge for Google Maps AdvancedMarker */
@@ -345,15 +411,32 @@ export const AsdpVesselMarkerBadge: React.FC<{
 
 export const AsdpPierMarkerBadge: React.FC<{pier: AsdpPierMaster}> = ({pier}) => {
   const isEks = pier.serviceType === 'EKSEKUTIF';
+  const offset = getAsdpPierVisualOffset(pier);
+  const alignRight = offset.dx < 0;
   return (
-    <div
-      className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold whitespace-nowrap shadow-2xs border ${
-        isEks
-          ? 'bg-indigo-950/45 text-amber-200 border-amber-300/70'
-          : 'bg-slate-900/42 text-sky-100 border-sky-400/60'
-      }`}
-    >
-      {pier.code}
+    <div className="relative w-0 h-0 select-none pointer-events-auto">
+      <span
+        aria-hidden="true"
+        className={`absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 rounded-full border shadow-2xs ${
+          isEks
+            ? 'w-[7px] h-[7px] bg-yellow-400 border-indigo-950'
+            : 'w-[6px] h-[6px] bg-sky-400 border-slate-900'
+        }`}
+      />
+      <div
+        style={{
+          left: `${offset.dx}px`,
+          top: `${offset.dy}px`,
+          transform: alignRight ? 'translate(-100%, -50%)' : 'translate(0%, -50%)',
+        }}
+        className={`absolute px-1.5 py-0.5 rounded-[5px] text-[9px] leading-tight font-extrabold whitespace-nowrap shadow-xs border ${
+          isEks
+            ? 'bg-indigo-950/92 text-amber-200 border-amber-300/88'
+            : 'bg-slate-900/88 text-sky-100 border-sky-400/82'
+        }`}
+      >
+        {pier.code}
+      </div>
     </div>
   );
 };

@@ -240,6 +240,107 @@ export const BANTEN_AIRPORT_TERMINALS: AirportTerminalMarkerData[] = [
   },
 ];
 
+export type ReferenceAirfieldCategory =
+  | 'TOURISM_CHARTER'
+  | 'MILITARY_TRAINING'
+  | 'CIVIL_AIRSTRIP'
+  | 'HELIPORT';
+
+export interface ReferenceAirfieldData {
+  id: string;
+  code: string;
+  name: string;
+  shortName: string;
+  category: ReferenceAirfieldCategory;
+  categoryBadge: string;
+  statusLabel: string;
+  locationLabel: string;
+  lat: number;
+  lng: number;
+  elevationMeters: number;
+  elevationFtLabel: string;
+  operator: string;
+  notes: string;
+  coordAccuracyNote?: string;
+}
+
+/**
+ * Titik referensi landasan udara & heliport non-komersial / khusus di Provinsi Banten.
+ * Sengaja dipisahkan dari BANTEN_AIRPORT_TERMINALS (CGK, PCB, BTO) agar TIDAK dihitung
+ * dalam counter penerbangan aktif, grafik load bandara, atau jadwal real-time.
+ */
+export const BANTEN_REFERENCE_AIRFIELDS: ReferenceAirfieldData[] = [
+  {
+    id: 'ref-wihi-salakanagara',
+    code: 'WIHI',
+    name: 'Bandara Salakanagara / Tanjung Lesung',
+    shortName: 'Salakanagara (WIHI)',
+    category: 'TOURISM_CHARTER',
+    categoryBadge: 'Wisata / Charter',
+    statusLabel: 'Airstrip / Wisata & Charter (Non-Reguler)',
+    locationLabel: 'Panimbang, Kab. Pandeglang',
+    lat: -6.49155,
+    lng: 105.66967,
+    elevationMeters: 6,
+    elevationFtLabel: '19–20 ft',
+    operator: 'KEK Tanjung Lesung / PT Banten West Java (BWJ)',
+    notes:
+      'Airstrip pendukung kawasan wisata Tanjung Lesung; melayani penerbangan charter/wisata terbatas (tidak terjadwal reguler).',
+  },
+  {
+    id: 'ref-gorda-airfield',
+    code: 'GORDA',
+    name: 'Lanud / Lapangan Terbang Gorda',
+    shortName: 'Lanud Gorda',
+    category: 'MILITARY_TRAINING',
+    categoryBadge: 'Militer / Latihan',
+    statusLabel: 'Airfield Militer / Latihan & Terjun Payung (Non-Komersial)',
+    locationLabel: 'Binuang / Cikande, Kab. Serang',
+    lat: -6.138,
+    lng: 106.345,
+    elevationMeters: 20,
+    elevationFtLabel: '±65 ft',
+    operator: 'TNI AU — Detasemen Gorda (koordinasi Lanud Halim Perdanakusuma)',
+    notes:
+      'Eks-lapangan terbang bersejarah peninggalan PD II; digunakan untuk latihan terbatas & terjun payung militer/olahraga kedirgantaraan.',
+    coordAccuracyNote: 'Titik tengah referensi perkiraan kawasan eks-landasan Gorda.',
+  },
+  {
+    id: 'ref-wiap-banyumas',
+    code: 'WIAP',
+    name: 'Airstrip Banyumas',
+    shortName: 'Airstrip Banyumas (WIAP)',
+    category: 'CIVIL_AIRSTRIP',
+    categoryBadge: 'Civil Airstrip',
+    statusLabel: 'Civil Airstrip Referensi',
+    locationLabel: 'Banten Selatan',
+    lat: -6.4647,
+    lng: 105.9689,
+    elevationMeters: 28,
+    elevationFtLabel: '92 ft',
+    operator: 'Pengelola tidak tercantum dalam feed publik / Referensi sipil',
+    notes:
+      'Titik referensi airstrip sipil non-reguler di wilayah Banten Selatan; tanpa telemetri ADS-B maupun jadwal komersial aktif.',
+  },
+  {
+    id: 'ref-id0183-heliport-serang',
+    code: 'ID-0183',
+    name: 'Heliport Serang',
+    shortName: 'Heliport Serang',
+    category: 'HELIPORT',
+    categoryBadge: 'Heliport',
+    statusLabel: 'Heliport Referensi',
+    locationLabel: 'Kota / Kab. Serang',
+    lat: -6.1406,
+    lng: 106.1981,
+    elevationMeters: 27,
+    elevationFtLabel: '89 ft',
+    operator: 'Referensi pendaratan helikopter wilayah Serang',
+    notes:
+      'Titik referensi helipad khusus/non-komersial di wilayah Serang; pergerakan helikopter bergantung pada izin terbang & operasional insidental.',
+  },
+];
+
 /**
  * Koridor pendekatan & keberangkatan udara wilayah Banten:
  * - Bandara Internasional Soekarno-Hatta (CGK)

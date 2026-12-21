@@ -49,6 +49,9 @@ export interface MapControlToolbarProps {
   onToggleFlightLayer: () => void;
   flightCount: number;
   flightLoadHigh: boolean;
+  refAirfieldsLayerEnabled?: boolean;
+  onToggleRefAirfieldsLayer?: () => void;
+  refAirfieldsCount?: number;
   railwayLayerEnabled: boolean;
   onToggleRailwayLayer: () => void;
   trainCount: number;
@@ -117,6 +120,9 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
   onToggleFlightLayer,
   flightCount,
   flightLoadHigh,
+  refAirfieldsLayerEnabled = true,
+  onToggleRefAirfieldsLayer,
+  refAirfieldsCount = 4,
   railwayLayerEnabled,
   onToggleRailwayLayer,
   trainCount,
@@ -402,6 +408,23 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             <Plane className="w-3 h-3 shrink-0" />
             <span>Pesawat &amp; Heli ({flightCount})</span>
           </button>
+
+          {onToggleRefAirfieldsLayer && (
+            <button
+              type="button"
+              onClick={onToggleRefAirfieldsLayer}
+              title="Tampilkan/sembunyikan titik referensi landasan udara non-komersial & heliport Banten (WIHI, Lanud Gorda, WIAP, ID-0183) — tidak dihitung sebagai trafik aktif"
+              className={`${btnBase} border-dashed ${
+                flightLayerEnabled && refAirfieldsLayerEnabled
+                  ? 'bg-slate-600 hover:bg-slate-700 text-slate-50 border-slate-300'
+                  : `${inactiveBtnClass} line-through opacity-75`
+              }`}
+            >
+              <span className="font-mono tabular-nums">
+                Landasan &amp; Heli Ref ({refAirfieldsCount})
+              </span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -661,6 +661,7 @@ export function MobileApkShell({
   const [mobileTpiEnabled, setMobileTpiEnabled] = useState(false);
   const [vesselFilter, setVesselFilter] = useState<VesselLayerFilter>('ALL');
   const [mobileFlightEnabled, setMobileFlightEnabled] = useState(true);
+  const [mobileRefAirfieldsEnabled, setMobileRefAirfieldsEnabled] = useState(true);
   const [mobileWeatherEnabled, setMobileWeatherEnabled] = useState(true);
   const [mobileTsunamiEnabled, setMobileTsunamiEnabled] = useState(true);
   const [mobileFireEnabled, setMobileFireEnabled] = useState(true);
@@ -4553,6 +4554,7 @@ export function MobileApkShell({
                 onOpenWeatherModal={() => setWeatherModalOpen(true)}
                 flightSnapshot={flightSnapshot}
                 flightLayerEnabled={mobileFlightEnabled}
+                refAirfieldsLayerEnabled={mobileRefAirfieldsEnabled}
                 onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
                 tsunamiSnapshot={tsunamiSnapshot}
                 tsunamiLayerEnabled={mobileTsunamiEnabled}
@@ -4607,6 +4609,7 @@ export function MobileApkShell({
                 onOpenWeatherModal={() => setWeatherModalOpen(true)}
                 flightSnapshot={flightSnapshot}
                 flightLayerEnabled={mobileFlightEnabled}
+                refAirfieldsLayerEnabled={mobileRefAirfieldsEnabled}
                 onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
                 tsunamiSnapshot={tsunamiSnapshot}
                 tsunamiLayerEnabled={mobileTsunamiEnabled}
@@ -4661,6 +4664,11 @@ export function MobileApkShell({
               onToggleFlightLayer={() => setMobileFlightEnabled((v) => !v)}
               flightCount={flightSnapshot?.activeFlights.length ?? 0}
               flightLoadHigh={flightSnapshot?.cgkSummary.terminalLoadLevel === 'TINGGI'}
+              refAirfieldsLayerEnabled={mobileRefAirfieldsEnabled}
+              onToggleRefAirfieldsLayer={() => {
+                setMobileFlightEnabled(true);
+                setMobileRefAirfieldsEnabled((v) => !v);
+              }}
               railwayLayerEnabled={mobileRailwayEnabled}
               onToggleRailwayLayer={() => setMobileRailwayEnabled((v) => !v)}
               trainCount={railwaySnapshot.activeTrains.length}

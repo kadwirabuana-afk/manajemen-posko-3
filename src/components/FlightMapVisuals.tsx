@@ -20,6 +20,7 @@ import {
   type FlightDirection,
   type FlightScheduleItem,
   type LiveFlightMarker,
+  type ReferenceAirfieldData,
 } from '../lib/bantenFlights';
 import type {LandWeatherObservation} from '../lib/bantenWeather';
 import {getNextAirportRailConnection} from '../lib/transportSync';
@@ -904,6 +905,220 @@ export const AirportPopupCard: React.FC<{
           Buka Jadwal Penerbangan
         </button>
       )}
+    </div>
+  );
+};
+
+function createRefAirfieldGlyphSvg(
+  isHeliport: boolean,
+  size: number,
+  strokeColor: string
+): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', strokeColor);
+  svg.setAttribute('stroke-width', '1.7');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+
+  if (isHeliport) {
+    const circle = document.createElementNS(SVG_NS, 'circle');
+    circle.setAttribute('cx', '8');
+    circle.setAttribute('cy', '8');
+    circle.setAttribute('r', '6');
+    svg.appendChild(circle);
+    const h = document.createElementNS(SVG_NS, 'path');
+    h.setAttribute('d', 'M5.8 5v6M10.2 5v6M5.8 8h4.4');
+    svg.appendChild(h);
+  } else {
+    const rwy = document.createElementNS(SVG_NS, 'path');
+    rwy.setAttribute('d', 'M3 12.5L13 3.5');
+    rwy.setAttribute('stroke-dasharray', '2 2');
+    svg.appendChild(rwy);
+    const bar1 = document.createElementNS(SVG_NS, 'path');
+    bar1.setAttribute('d', 'M5 4h2M9 12h2');
+    svg.appendChild(bar1);
+  }
+  return svg;
+}
+
+/** Safe DOM builder for Leaflet DivIcon of static non-commercial reference airfields & heliports */
+export function buildLeafletReferenceAirfieldElement(
+  airfield: ReferenceAirfieldData,
+  compact = false,
+  isSelected = false,
+  isFocusHighlighted = false
+): HTMLElement {
+  const isHeliport = airfield.category === 'HELIPORT';
+  const isCompactMode = compact && !isSelected && !isFocusHighlighted;
+  const wrap = document.createElement('div');
+  wrap.style.transform = 'translate(-50%, -50%)';
+
+  if (isCompactMode) {
+    wrap.style.width = '10px';
+    wrap.style.height = '10px';
+    wrap.style.borderRadius = isHeliport ? '9999px' : '3px';
+    wrap.style.border = '1.5px dashed #E2E8F0';
+    wrap.style.backgroundColor = '#64748B';
+    wrap.style.boxShadow = '0 1px 3px rgba(15,23,42,0.28)';
+    return wrap;
+  }
+
+  wrap.style.backgroundColor = isSelected ? 'rgba(51,65,85,0.92)' : 'rgba(71,85,105,0.82)';
+  wrap.style.color = '#F1F5F9';
+  wrap.style.border = isFocusHighlighted
+    ? '1.5px dashed #FDE047'
+    : '1.5px dashed rgba(226,232,240,0.9)';
+  wrap.style.boxShadow = isFocusHighlighted
+    ? '0 0 0 4px rgba(250,204,21,0.45), 0 3px 8px rgba(15,23,42,0.32)'
+    : isSelected
+      ? '0 0 0 3px rgba(148,163,184,0.48), 0 2px 6px rgba(15,23,42,0.3)'
+      : '0 1px 3px rgba(15,23,42,0.24)';
+  wrap.style.borderRadius = '6px';
+  wrap.style.padding = '1px 5px';
+  wrap.style.fontSize = '8.5px';
+  wrap.style.fontWeight = '700';
+  wrap.style.whiteSpace = 'nowrap';
+  wrap.style.display = 'inline-flex';
+  wrap.style.alignItems = 'center';
+  wrap.style.gap = '3.5px';
+
+  wrap.appendChild(createRefAirfieldGlyphSvg(isHeliport, 10, '#E2E8F0'));
+
+  const label = document.createElement('span');
+  label.textContent = `REF · ${airfield.code}`;
+  wrap.appendChild(label);
+
+  return wrap;
+}
+
+/** React marker badge for Google Maps AdvancedMarker (non-commercial reference airfields) */
+export const ReferenceAirfieldMarkerBadge: React.FC<{
+  airfield: ReferenceAirfieldData;
+  compact?: boolean;
+  selected?: boolean;
+  focusHighlighted?: boolean;
+}> = ({airfield, compact = false, selected = false, focusHighlighted = false}) => {
+  const isHeliport = airfield.category === 'HELIPORT';
+  const isCompactMode = compact && !selected && !focusHighlighted;
+
+  if (isCompactMode) {
+    return (
+      <div
+        className={`w-2.5 h-2.5 border-[1.5px] border-dashed border-slate-200 bg-slate-500 shadow-xs cursor-pointer select-none ${
+          isHeliport ? 'rounded-full' : 'rounded-[3px]'
+        }`}
+        title={`${airfield.name} (${airfield.code}) — Ref / Non-Reguler`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`px-1.5 py-0.5 rounded-md text-[8.5px] font-bold whitespace-nowrap border-[1.5px] border-dashed inline-flex items-center gap-1 cursor-pointer select-none ${
+        focusHighlighted
+          ? 'border-yellow-300 ring-4 ring-yellow-300/55 bg-slate-700/95 text-white scale-110'
+          : selected
+            ? 'border-slate-200 ring-2 ring-slate-400/60 bg-slate-700/95 text-white scale-105'
+            : 'border-slate-200/90 bg-slate-600/85 text-slate-100'
+      }`}
+      title={`${airfield.name} (${airfield.code}) — Ref / Non-Reguler`}
+    >
+      {isHeliport ? (
+        <svg
+          width={10}
+          height={10}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="6" />
+          <path d="M5.8 5v6M10.2 5v6M5.8 8h4.4" />
+        </svg>
+      ) : (
+        <svg
+          width={10}
+          height={10}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <path d="M3 12.5L13 3.5" strokeDasharray="2 2" />
+          <path d="M5 4h2M9 12h2" />
+        </svg>
+      )}
+      <span>REF · {airfield.code}</span>
+    </div>
+  );
+};
+
+export const ReferenceAirfieldPopupCard: React.FC<{
+  airfield: ReferenceAirfieldData;
+}> = ({airfield}) => {
+  return (
+    <div className="min-w-[245px] max-w-[300px] text-slate-800 space-y-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-700 text-slate-100 border border-dashed border-slate-300">
+          REF / NON-REGULER
+        </span>
+        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-dashed border-slate-400">
+          {airfield.categoryBadge}
+        </span>
+      </div>
+
+      <div>
+        <h4 className="text-xs font-extrabold text-slate-900 leading-snug">{airfield.name}</h4>
+        <div className="text-[10.5px] text-slate-600 mt-0.5 leading-snug">
+          <span className="font-mono font-bold text-slate-800">{airfield.code}</span>
+          <span> · {airfield.locationLabel}</span>
+        </div>
+      </div>
+
+      <div className="text-[10px] bg-slate-50 border border-dashed border-slate-300 rounded-lg px-2 py-1.5 space-y-1">
+        <div>
+          <span className="text-slate-500">Status:</span>{' '}
+          <span className="font-bold text-slate-900">{airfield.statusLabel}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          <div>
+            <div className="text-[9px] text-slate-500">Koordinat</div>
+            <div className="font-mono font-semibold text-slate-800 tabular-nums">
+              {airfield.lat.toFixed(5)}, {airfield.lng.toFixed(5)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[9px] text-slate-500">Elevasi</div>
+            <div className="font-mono font-semibold text-slate-800 tabular-nums">
+              ~{airfield.elevationMeters} m / {airfield.elevationFtLabel}
+            </div>
+          </div>
+        </div>
+        {airfield.coordAccuracyNote && (
+          <div className="text-[9.5px] italic text-slate-500">{airfield.coordAccuracyNote}</div>
+        )}
+      </div>
+
+      <div className="text-[10px] text-slate-700 leading-snug space-y-0.5">
+        <div>
+          <span className="font-bold text-slate-900">Pengelola:</span> {airfield.operator}
+        </div>
+        <div className="text-slate-600">{airfield.notes}</div>
+      </div>
+
+      <div className="text-[9.5px] rounded-lg bg-amber-50 border border-dashed border-amber-400/80 px-2 py-1.5 text-amber-950 leading-snug">
+        <span className="font-bold">Catatan Referensi Statis:</span> Titik ini bersifat data
+        referensi statis (bukan NOTAM, status operasional resmi, maupun jadwal real-time) dan tidak
+        dihitung pada counter penerbangan aktif (CGK, PCB, BTO).
+      </div>
     </div>
   );
 };

@@ -110,6 +110,7 @@ import {
 import {
   AlkiTssPopupCard,
   AsdpPierMarkerBadge,
+  getAsdpPierVisualOffset,
   AsdpVesselMarkerBadge,
   AsdpVesselPopupCard,
   BantenPortMarkerBadge,
@@ -134,6 +135,7 @@ import {
 import {
   BANTEN_AIRPORT_TERMINALS,
   BANTEN_FLIGHT_CORRIDORS,
+  BANTEN_REFERENCE_AIRFIELDS,
   type AirportId,
   type BantenFlightSnapshot,
 } from '../lib/bantenFlights';
@@ -142,6 +144,8 @@ import {
   AirportPopupCard,
   FlightMarkerBadge,
   FlightPopupCard,
+  ReferenceAirfieldMarkerBadge,
+  ReferenceAirfieldPopupCard,
 } from './FlightMapVisuals';
 import {
   BANTEN_TSUNAMI_EVACUATION_POINTS,
@@ -198,6 +202,7 @@ type GoogleSelectedItem =
   | {kind: 'marine_wave'; zoneId: string}
   | {kind: 'flight'; flightId: string}
   | {kind: 'airport'; airportId: AirportId}
+  | {kind: 'reference_airfield'; airfieldId: string}
   | {kind: 'tsunami_quake'; quakeId: string}
   | {kind: 'evacuation_point'; tesId: string}
   | {kind: 'fire_report'; reportId: string}
@@ -226,6 +231,8 @@ function getGoogleSelectedItemKey(item: GoogleSelectedItem | null): string {
       return `banten_vessel:${item.vesselId}`;
     case 'banten_port':
       return `banten_port:${item.portId}`;
+    case 'reference_airfield':
+      return `reference_airfield:${item.airfieldId}`;
     case 'alki_tss':
       return `alki_tss:${item.featureKind}:${item.clickLat ?? ''}:${item.clickLng ?? ''}`;
     case 'weather_region':
@@ -377,6 +384,7 @@ interface PoskoGoogleMapProps {
   onOpenWeatherModal?: () => void;
   flightSnapshot?: BantenFlightSnapshot | null;
   flightLayerEnabled?: boolean;
+  refAirfieldsLayerEnabled?: boolean;
   onOpenFlightSchedule?: () => void;
   tsunamiSnapshot?: BantenTsunamiSnapshot | null;
   tsunamiLayerEnabled?: boolean;
@@ -1276,6 +1284,7 @@ function PoskoGoogleMapInner({
   onOpenWeatherModal,
   flightSnapshot = null,
   flightLayerEnabled = true,
+  refAirfieldsLayerEnabled = true,
   onOpenFlightSchedule,
   tsunamiSnapshot = null,
   tsunamiLayerEnabled = true,
@@ -1625,6 +1634,10 @@ function PoskoGoogleMapInner({
     if (selectedItem.kind === 'airport') {
       const ap = BANTEN_AIRPORT_TERMINALS.find((a) => a.airportId === selectedItem.airportId);
       return ap ? {lat: ap.lat, lng: ap.lng} : null;
+    }
+    if (selectedItem.kind === 'reference_airfield') {
+      const refAf = BANTEN_REFERENCE_AIRFIELDS.find((a) => a.id === selectedItem.airfieldId);
+      return refAf ? {lat: refAf.lat, lng: refAf.lng} : null;
     }
     if (selectedItem.kind === 'weather_region') {
       return selectedWeatherRegion
@@ -2529,7 +2542,7 @@ function PoskoGoogleMapInner({
                 <AdvancedMarker
                   key={pier.id}
                   position={{lat: pier.lat, lng: pier.lng}}
-                  zIndex={pier.serviceType === 'EKSEKUTIF' ? 680 : 620}
+                  zIndex={getAsdpPierVisualOffset(pier).zIndex}
                   title={pier.name}
                 >
                   <AsdpPierMarkerBadge pier={pier} />
@@ -2784,6 +2797,45 @@ function PoskoGoogleMapInner({
                       loadLevel={loadLevel}
                       compact={mapZoom <= 11 && !isAirportSelected && !canAdminDrag && !isFocusHighlighted}
                       selected={isAirportSelected}
+                      focusHighlighted={isFocusHighlighted}
+                    />
+                  </AdvancedMarker>
+                );
+              })}
+
+            {/* Non-Commercial / Special Reference Airfields & Heliports (Static Ref Layer) */}
+            {flightLayerEnabled &&
+              refAirfieldsLayerEnabled &&
+              BANTEN_REFERENCE_AIRFIELDS.map((refAf) => {
+                const isRefSelected =
+                  selectedItem?.kind === 'reference_airfield' &&
+                  selectedItem.airfieldId === refAf.id;
+                const isFocusHighlighted =
+                  activeFocusHighlight?.targetKind === 'airport' &&
+                  activeFocusHighlight.targetId === refAf.id;
+                return (
+                  <AdvancedMarker
+                    key={refAf.id}
+                    position={{lat: refAf.lat, lng: refAf.lng}}
+                    zIndex={isFocusHighlighted ? 3080 : isRefSelected ? 2150 : 560}
+                    title={`${refAf.name} (${refAf.code}) — ${refAf.statusLabel} [Referensi Statis]`}
+                    onClick={() => {
+                      if (onMapPick) {
+                        onMapPick({
+                          lat: Number(refAf.lat.toFixed(6)),
+                          lng: Number(refAf.lng.toFixed(6)),
+                        });
+                        return;
+                      }
+                      setSelectedItem({kind: 'reference_airfield', airfieldId: refAf.id});
+                    }}
+                  >
+                    <ReferenceAirfieldMarkerBadge
+                      airfield={refAf}
+                      compact={
+                        mapZoom <= 10 && !isRefSelected && !canAdminDrag && !isFocusHighlighted
+                      }
+                      selected={isRefSelected}
                       focusHighlighted={isFocusHighlighted}
                     />
                   </AdvancedMarker>
@@ -3136,6 +3188,13 @@ function PoskoGoogleMapInner({
                       landWeather={getWeatherRegionById(weatherSnapshot, 'tangerang-raya')}
                     />
                   ) : null
+                ) : selectedItem.kind === 'reference_airfield' ? (
+                  (() => {
+                    const refAf = BANTEN_REFERENCE_AIRFIELDS.find(
+                      (a) => a.id === selectedItem.airfieldId
+                    );
+                    return refAf ? <ReferenceAirfieldPopupCard airfield={refAf} /> : null;
+                  })()
                 ) : selectedItem.kind === 'weather_region' ? (
                   selectedWeatherRegion ? (
                     <WeatherRegionPopupCard
