@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useState} from 'react';
 import {
   BarChart3,
   Bell,
@@ -11,14 +11,17 @@ import {
   ClipboardList,
   Crosshair,
   Eye,
+  KeyRound,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
   Move,
   Network,
+  PanelRightOpen,
   Plus,
   RefreshCw,
+  ShieldCheck,
   UserCheck,
   UserCog,
   Volume2,
@@ -68,10 +71,7 @@ import {
   getWeatherPointCount,
 } from '../lib/operationalSummary';
 import {filterPoskosActiveForSptSchedule} from '../lib/validation';
-import {InputGuidelinesModal} from './InputGuidelinesModal';
 import {type PoskoChatSendInput} from './PoskoChatPopupPanel';
-import {PoskoChatBoxWidget} from './PoskoChatBoxWidget';
-import {PoskoGoogleMap} from './PoskoGoogleMap';
 import {BantenTrafficHeadlessMonitor, PoskoMap, type MapFocusTarget} from './PoskoMap';
 import {PrayerScheduleWidget} from './PrayerScheduleWidget';
 import {RunningHighlightTicker} from './RunningHighlightTicker';
@@ -81,26 +81,23 @@ import {AuthErrorBanner} from './AuthErrorBanner';
 import {BantenRadioMiniStrip, BantenRadioTriggerButton} from './BantenRadioPlayer';
 import {OfflineIndicator, PWAInstallButton} from './PWAInstallButton';
 import {ThemeToggleButton} from './ThemeContext';
-import {OrgStructurePanel} from './OrgStructurePanel';
 import {SimastenBkdLink} from './SimastenBkdLink';
-import {OfficialRailwayScheduleModal} from './RailwayMapVisuals';
 import {type FreightSimScenario, type RailwayPointOverrideMap} from '../lib/bantenRailway';
 import {useBantenRailway} from '../hooks/useBantenRailway';
-import {
-  FreightReportQuickModal,
-  type FreightReportQuickPrefill,
-} from './FreightReportQuickModal';
-import {AsdpScheduleModal, type SaveAsdpScheduleOverrideInput} from './AsdpMapVisuals';
+import {type FreightReportQuickPrefill} from './FreightReportQuickModal';
+import {type SaveAsdpScheduleOverrideInput} from './AsdpMapVisuals';
 import {type VesselLayerFilter} from '../lib/bantenAis';
-import {type AsdpScheduleOverrideMap, type AsdpVesselStatus} from '../lib/bantenAsdp';
-import {useBantenAsdp} from '../hooks/useBantenAsdp';
-import {useBantenWeather} from '../hooks/useBantenWeather';
 import {
-  BantenWeatherHeaderPill,
-  BantenWeatherModal,
-  WeatherHazardAlertBanner,
-} from './BantenWeatherWidget';
-import {FlightScheduleModal} from './FlightMapVisuals';
+  BANTEN_MAJOR_PORTS,
+  BANTEN_PRIMARY_PORTS,
+  BANTEN_TPI_PORTS,
+  BANTEN_TUKS_JETTY_PORTS,
+} from '../lib/bantenPorts';
+import {type AsdpScheduleOverrideMap, type AsdpVesselStatus} from '../lib/bantenAsdp';
+import {useBantenAsdpController} from '../hooks/useBantenAsdp';
+import {buildUnifiedTransportSyncSummary} from '../lib/transportSync';
+import {useBantenWeather} from '../hooks/useBantenWeather';
+import {BantenWeatherHeaderPill, WeatherHazardAlertBanner} from './BantenWeatherWidget';
 import {MapBottomLegendBar, MapControlToolbar} from './MapControlToolbar';
 import {
   BANTEN_AIRPORT_TERMINALS,
@@ -113,11 +110,43 @@ import {useBantenTsunami} from '../hooks/useBantenTsunami';
 import {useBantenFire} from '../hooks/useBantenFire';
 import {extractOfficerFireReports} from '../lib/bantenFire';
 import {EmergencyDisasterBanner} from './EmergencyDisasterBanner';
-import {
-  FireHotspotModal,
-  FireReportQuickModal,
-  TsunamiEarlyWarningModal,
-} from './EmergencyDisasterModals';
+
+const PoskoGoogleMap = lazy(() =>
+  import('./PoskoGoogleMap').then((m) => ({default: m.PoskoGoogleMap})),
+);
+const PoskoChatBoxWidget = lazy(() =>
+  import('./PoskoChatBoxWidget').then((m) => ({default: m.PoskoChatBoxWidget})),
+);
+const OrgStructurePanel = lazy(() =>
+  import('./OrgStructurePanel').then((m) => ({default: m.OrgStructurePanel})),
+);
+const InputGuidelinesModal = lazy(() =>
+  import('./InputGuidelinesModal').then((m) => ({default: m.InputGuidelinesModal})),
+);
+const FreightReportQuickModal = lazy(() =>
+  import('./FreightReportQuickModal').then((m) => ({default: m.FreightReportQuickModal})),
+);
+const OfficialRailwayScheduleModal = lazy(() =>
+  import('./RailwayMapVisuals').then((m) => ({default: m.OfficialRailwayScheduleModal})),
+);
+const AsdpScheduleModal = lazy(() =>
+  import('./AsdpMapVisuals').then((m) => ({default: m.AsdpScheduleModal})),
+);
+const BantenWeatherModal = lazy(() =>
+  import('./BantenWeatherWidget').then((m) => ({default: m.BantenWeatherModal})),
+);
+const FlightScheduleModal = lazy(() =>
+  import('./FlightMapVisuals').then((m) => ({default: m.FlightScheduleModal})),
+);
+const TsunamiEarlyWarningModal = lazy(() =>
+  import('./EmergencyDisasterModals').then((m) => ({default: m.TsunamiEarlyWarningModal})),
+);
+const FireHotspotModal = lazy(() =>
+  import('./EmergencyDisasterModals').then((m) => ({default: m.FireHotspotModal})),
+);
+const FireReportQuickModal = lazy(() =>
+  import('./EmergencyDisasterModals').then((m) => ({default: m.FireReportQuickModal})),
+);
 import {
   playAirportChimeSfx,
   playFireAlarmSfx,
@@ -177,8 +206,9 @@ interface PublicMapDashboardProps {
   trafficRefreshTrigger: number;
   onBantenTrafficUpdate: (snapshot: BantenTrafficSnapshot) => void;
   onRefreshTraffic: () => void;
-  onSignIn: () => void;
-  onSignInRedirect?: () => void;
+  onSignIn: () => void | Promise<void>;
+  onSignInRedirect?: () => void | Promise<void>;
+  onQuickVerificationLogin?: (username: string, password: string) => Promise<boolean>;
   onSignOut?: () => void;
   authError: FormattedAuthError | null;
   onClearAuthError?: () => void;
@@ -306,6 +336,7 @@ export function PublicMapDashboard({
   onRefreshTraffic,
   onSignIn,
   onSignInRedirect,
+  onQuickVerificationLogin,
   onSignOut,
   authError,
   onClearAuthError,
@@ -370,8 +401,30 @@ export function PublicMapDashboard({
   onResetAsdpScheduleOverride,
 }: PublicMapDashboardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [officerLoginModalOpen, setOfficerLoginModalOpen] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickUsername, setQuickUsername] = useState('');
+  const [quickPassword, setQuickPassword] = useState('');
+  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
   const [orgModalOpen, setOrgModalOpen] = useState(false);
   const [chatBoxOpen, setChatBoxOpen] = useState(false);
+  const [rightSidebarOpen, setRightSidebarOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('poskolalin_right_sidebar_open');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('poskolalin_right_sidebar_open', String(rightSidebarOpen));
+    } catch {
+      // ignore storage errors
+    }
+  }, [rightSidebarOpen]);
   const [prayerOpenNonce, setPrayerOpenNonce] = useState(0);
   const [internalIncidents, setInternalIncidents] = useState<TomTomTrafficIncident[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -458,30 +511,97 @@ export function PublicMapDashboard({
   }, [freightSimScenario]);
   const [asdpLayerEnabled, setAsdpLayerEnabled] = useState(true);
   const [alkiLayerEnabled, setAlkiLayerEnabled] = useState(true);
+  const [tuksLayerEnabled, setTuksLayerEnabled] = useState(true);
+  const [tpiLayerEnabled, setTpiLayerEnabled] = useState(false);
   const [vesselFilter, setVesselFilter] = useState<VesselLayerFilter>('ALL');
   const [flightLayerEnabled, setFlightLayerEnabled] = useState(true);
   const [weatherLayerEnabled, setWeatherLayerEnabled] = useState(true);
   const [tsunamiLayerEnabled, setTsunamiLayerEnabled] = useState(true);
   const [fireLayerEnabled, setFireLayerEnabled] = useState(true);
+  const safeOperations = useMemo(
+    () => (isAuthenticated ? operations : []),
+    [isAuthenticated, operations]
+  );
+  const safePoskos = useMemo(
+    () =>
+      isAuthenticated
+        ? poskos
+        : poskos.filter((p) => isPassengerLocationType(p.type)),
+    [isAuthenticated, poskos]
+  );
+  const safePassengerLogs = useMemo(
+    () => (isAuthenticated ? passengerLogs : []),
+    [isAuthenticated, passengerLogs]
+  );
+  const safeAttendances = useMemo(
+    () => (isAuthenticated ? attendances : []),
+    [isAuthenticated, attendances]
+  );
+  const safeAssignments = useMemo(
+    () => (isAuthenticated ? assignments : []),
+    [isAuthenticated, assignments]
+  );
+  const safePoskoChats = useMemo(
+    () => (isAuthenticated ? poskoChats : []),
+    [isAuthenticated, poskoChats]
+  );
+  const safeSessionContacts = useMemo(
+    () => (isAuthenticated ? sessionContacts : []),
+    [isAuthenticated, sessionContacts]
+  );
+  const safeBroadcasts = useMemo(
+    () => (isAuthenticated ? broadcasts : []),
+    [isAuthenticated, broadcasts]
+  );
+  const safeOrgOfficials = useMemo(
+    () => (isAuthenticated ? orgOfficials : []),
+    [isAuthenticated, orgOfficials]
+  );
+  const safeIsEffectiveAdmin = Boolean(isAuthenticated && isEffectiveAdmin);
+  const safeAdminDragMode = Boolean(safeIsEffectiveAdmin && adminDragMode);
+  const safeMapPickForPosko = Boolean(safeIsEffectiveAdmin && mapPickForPosko);
+  const safeCanViewPassengerData = Boolean(isAuthenticated && canViewPassengerData);
+  const safeCanAttend = Boolean(isAuthenticated && canAttend);
+  const safeCanInputPassenger = Boolean(isAuthenticated && canInputPassenger);
+  const effectiveFreightSimEnabled = Boolean(isAuthenticated && freightSimEnabled);
+
   const {syncStatus, refreshOfficialSchedules, ...railwaySnapshot} = useBantenRailway({
     enabled: railwayLayerEnabled,
-    intervalMs: 4000,
+    intervalMs: 8000,
     pointOverrides: railwayPointOverrides,
     freightLayerEnabled,
-    freightSimEnabled,
+    freightSimEnabled: effectiveFreightSimEnabled,
     freightSimScenario,
-    poskoChats,
-    poskos,
+    poskoChats: safePoskoChats,
+    poskos: safePoskos,
   });
-  const asdpSnapshot = useBantenAsdp({
+  const {asdpSnapshot, asdpSyncLoading, refreshAsdp} = useBantenAsdpController({
     enabled: asdpLayerEnabled,
-    intervalMs: 5000,
+    intervalMs: 8000,
     scheduleOverrides: asdpScheduleOverrides,
   });
   const {flightSnapshot, flightSyncLoading, refreshFlights} = useBantenFlights({
     enabled: flightLayerEnabled,
-    intervalMs: 5000,
+    intervalMs: 8000,
   });
+  const refreshAllTransportSchedules = useCallback(async () => {
+    await Promise.allSettled([
+      refreshOfficialSchedules(true),
+      refreshAsdp(true),
+      refreshFlights(true),
+    ]);
+  }, [refreshOfficialSchedules, refreshAsdp, refreshFlights]);
+  const transportSyncSummary = useMemo(
+    () =>
+      buildUnifiedTransportSyncSummary({
+        syncStatus,
+        asdpSnapshot,
+        asdpSyncLoading,
+        flightSnapshot,
+        flightSyncLoading,
+      }),
+    [syncStatus, asdpSnapshot, asdpSyncLoading, flightSnapshot, flightSyncLoading]
+  );
   const {weatherSnapshot, weatherLoading, refreshWeather} = useBantenWeather(true);
   const {
     tsunamiSnapshot,
@@ -497,6 +617,26 @@ export function PublicMapDashboard({
     setFireSimulationActive,
     refreshFire,
   } = useBantenFire(true);
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setTsunamiSimulationActive(false);
+      setFireSimulationActive(false);
+      setOrgModalOpen(false);
+      setChatBoxOpen(false);
+      setInputGuideOpen(false);
+      setAdminDragMode(false);
+      if (selectedCategory === 'POS_PAM' || selectedCategory === 'POS PJL') {
+        setSelectedCategory('ALL');
+      }
+    } else {
+      setOfficerLoginModalOpen(false);
+    }
+  }, [
+    isAuthenticated,
+    selectedCategory,
+    setTsunamiSimulationActive,
+    setFireSimulationActive,
+  ]);
   const [dismissedWeatherAlertIds, setDismissedWeatherAlertIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -791,49 +931,70 @@ export function PublicMapDashboard({
   const activeOperation = useMemo(
     () =>
       (selectedOperationId
-        ? operations.find((o) => o.id === selectedOperationId)
+        ? safeOperations.find((o) => o.id === selectedOperationId)
         : undefined) ||
-      operations.find((o) => o.status === 'active') ||
-      operations[0] ||
+      safeOperations.find((o) => o.status === 'active') ||
       null,
-    [operations, selectedOperationId]
+    [safeOperations, selectedOperationId]
   );
 
   const operationScopedPoskos = useMemo(() => {
-    if (!activeOperation) return poskos;
-    const matched = poskos.filter((p) => p.operationId === activeOperation.id);
-    if (matched.length > 0) return matched;
-    if (poskos.length > 0 && poskos.every((p) => p.id.startsWith('preview_pos_'))) {
-      return poskos;
-    }
-    return isAuthenticated ? matched : poskos;
-  }, [poskos, activeOperation, isAuthenticated]);
+    if (!activeOperation) return [];
+    return safePoskos.filter((p) => p.operationId === activeOperation.id);
+  }, [safePoskos, activeOperation]);
 
   const activePoskos = useMemo(
     () =>
       filterPoskosActiveForSptSchedule({
         poskos: operationScopedPoskos,
         operation: activeOperation,
-        operations,
-        assignments,
-        shiftConfig,
+        operations: safeOperations,
+        assignments: safeAssignments,
+        shiftConfig: isAuthenticated ? shiftConfig : null,
         now: scheduleClockNow,
       }),
     [
       operationScopedPoskos,
       activeOperation,
-      operations,
-      assignments,
+      safeOperations,
+      safeAssignments,
+      isAuthenticated,
       shiftConfig,
       scheduleClockNow,
     ]
   );
 
   const activeLogs = useMemo(() => {
-    if (!activeOperation) return passengerLogs;
-    const matched = passengerLogs.filter((l) => l.operationId === activeOperation.id);
-    return matched.length > 0 || isAuthenticated ? matched : passengerLogs;
-  }, [passengerLogs, activeOperation, isAuthenticated]);
+    if (!activeOperation) return [];
+    return safePassengerLogs.filter((l) => l.operationId === activeOperation.id);
+  }, [safePassengerLogs, activeOperation]);
+
+  const selectedPortFilterId = useMemo(
+    () => (selectedPoskoId.startsWith('port:') ? selectedPoskoId.slice(5) : null),
+    [selectedPoskoId]
+  );
+
+  const pelabuhanPoskoCount = useMemo(
+    () => activePoskos.filter((p) => p.type === 'Pelabuhan').length,
+    [activePoskos]
+  );
+
+  const dropdownPoskos = useMemo(() => {
+    return activePoskos.filter((p) => {
+      const isHub = isPassengerLocationType(p.type);
+      if (selectedCategory === 'POS_PAM' && isHub) return false;
+      if (selectedCategory === 'POS PJL' && !isPosPjlType(p.type)) return false;
+      if (
+        selectedCategory !== 'ALL' &&
+        selectedCategory !== 'POS_PAM' &&
+        selectedCategory !== 'POS PJL' &&
+        p.type !== selectedCategory
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [activePoskos, selectedCategory]);
 
   const filteredPoskos = useMemo(() => {
     return activePoskos.filter((p) => {
@@ -859,10 +1020,10 @@ export function PublicMapDashboard({
     () =>
       computeOperationalRecap({
         poskos: activePoskos,
-        attendances,
+        attendances: safeAttendances,
         passengerLogs: activeLogs,
       }),
-    [activePoskos, attendances, activeLogs]
+    [activePoskos, safeAttendances, activeLogs]
   );
 
   const posPamPoints = opRecap.posPamPoints;
@@ -879,11 +1040,11 @@ export function PublicMapDashboard({
     () =>
       computeLalinStatusRecap({
         corridors: bantenTraffic.corridors,
-        poskoChats,
+        poskoChats: safePoskoChats,
         tomTomIncidents: resolvedIncidents,
         loading: bantenTraffic.loading,
       }),
-    [bantenTraffic.corridors, bantenTraffic.loading, poskoChats, resolvedIncidents]
+    [bantenTraffic.corridors, bantenTraffic.loading, safePoskoChats, resolvedIncidents]
   );
   const filteredVesselCount = useMemo(
     () => getFilteredSeaVesselCount(asdpSnapshot, vesselFilter),
@@ -893,16 +1054,17 @@ export function PublicMapDashboard({
     () => getWeatherPointCount(weatherSnapshot),
     [weatherSnapshot]
   );
-  const officerFireReports = useMemo(
-    () => extractOfficerFireReports(poskoChats, activePoskos),
-    [poskoChats, activePoskos]
+  const safeOfficerFireReports = useMemo(
+    () =>
+      isAuthenticated ? extractOfficerFireReports(safePoskoChats, activePoskos) : [],
+    [isAuthenticated, safePoskoChats, activePoskos]
   );
   const hasTsunamiAlert =
     tsunamiSnapshot?.warningLevel === 'AWAS' ||
     tsunamiSnapshot?.warningLevel === 'SIAGA' ||
     tsunamiSnapshot?.warningLevel === 'WASPADA';
   const fireIncidentCount =
-    officerFireReports.length + (fireSnapshot?.hotspots.length ?? 0);
+    safeOfficerFireReports.length + (fireSnapshot?.hotspots.length ?? 0);
   const canReportFire = Boolean(isAuthenticated && onSendPoskoChat);
   const canReportFreight = Boolean(isAuthenticated && onSendPoskoChat);
   const freightTrainCount = useMemo(
@@ -994,13 +1156,13 @@ export function PublicMapDashboard({
 
   // Reactive Geotagged Officer Fire Report & Satellite Hotspot Watcher
   useEffect(() => {
-    const nextIds = new Set(officerFireReports.map((r) => r.id));
+    const nextIds = new Set(safeOfficerFireReports.map((r) => r.id));
     if (!fireReportsInitRef.current) {
       fireReportsInitRef.current = true;
       seenFireReportIdsRef.current = nextIds;
       return;
     }
-    const newest = officerFireReports.find((r) => !seenFireReportIdsRef.current.has(r.id));
+    const newest = safeOfficerFireReports.find((r) => !seenFireReportIdsRef.current.has(r.id));
     seenFireReportIdsRef.current = nextIds;
     if (newest) {
       if (!sfxMuted) {
@@ -1017,7 +1179,7 @@ export function PublicMapDashboard({
         data: {kind: 'fire', url: '/'},
       });
     }
-  }, [officerFireReports, sfxMuted]);
+  }, [safeOfficerFireReports, sfxMuted]);
 
   useEffect(() => {
     const hotspots = fireSnapshot?.hotspots ?? [];
@@ -1078,93 +1240,98 @@ export function PublicMapDashboard({
               onSnapshot={onBantenTrafficUpdate}
               onIncidents={handleIncidentsUpdate}
             />
-            <PoskoGoogleMap
-              fullBleed
-              poskos={filteredPoskos}
-              attendances={attendances}
-              assignments={assignments}
-              activeOperation={activeOperation}
-              shiftConfig={shiftConfig}
-              poskoChats={poskoChats}
-              isAuthenticated={isAuthenticated}
-              currentUserUid={currentUserUid}
-              userBadge={userBadge}
-              isAdmin={isEffectiveAdmin}
-              effectiveDutyCategory={dutyCategory}
-              onSendPoskoChat={onSendPoskoChat}
-              onDeletePoskoChat={onDeletePoskoChat}
-              onBackupChatToDrive={onBackupChatToDrive}
-              backingUpChatId={backingUpChatId}
-              focusTarget={focusTarget}
-              pickModeLabel={
-                mapPickForPosko
-                  ? 'Klik di mana saja pada peta untuk menempatkan titik Pos Pam / Simpul baru'
-                  : null
-              }
-              pickedCoords={pickedCoords}
-              onMapPick={mapPickForPosko ? onMapPick : undefined}
-              trafficLayerEnabled={trafficLayerEnabled}
-              onTrafficLayerChange={setTrafficLayerEnabled}
-              railwaySnapshot={railwaySnapshot}
-              railwayLayerEnabled={railwayLayerEnabled}
-              freightLayerEnabled={freightLayerEnabled}
-              onOpenQuickFreightReport={canReportFreight ? openQuickFreightReport : undefined}
-              asdpSnapshot={asdpSnapshot}
-              asdpLayerEnabled={asdpLayerEnabled}
-              alkiLayerEnabled={alkiLayerEnabled}
-              vesselFilter={vesselFilter}
-              onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
-              weatherSnapshot={weatherSnapshot}
-              weatherLayerEnabled={weatherLayerEnabled}
-              onOpenWeatherModal={() => setWeatherModalOpen(true)}
-              flightSnapshot={flightSnapshot}
-              flightLayerEnabled={flightLayerEnabled}
-              onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
-              tsunamiSnapshot={tsunamiSnapshot}
-              tsunamiLayerEnabled={tsunamiLayerEnabled}
-              onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
-              fireSnapshot={fireSnapshot}
-              fireLayerEnabled={fireLayerEnabled}
-              onOpenFireModal={() => setFireModalOpen(true)}
-              onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
-              adminDragMode={Boolean(isEffectiveAdmin && adminDragMode)}
-              onMovePoskoCoords={isEffectiveAdmin ? onMovePoskoCoords : undefined}
-              onMoveRailwayPointCoords={isEffectiveAdmin ? onMoveRailwayPointCoords : undefined}
-              onResetRailwayPointCoords={isEffectiveAdmin ? onResetRailwayPointCoords : undefined}
-              onFallbackToOsm={() => handleSelectMapEngine('osm')}
-              zoomControlClassName={
-                chatBoxOpen
-                  ? 'hidden lg:flex absolute lg:top-[78px] lg:left-[404px] z-20 flex-col gap-1.5'
-                  : 'flex absolute top-[172px] sm:top-[128px] lg:top-[124px] left-3 z-20 flex-col gap-1.5'
-              }
-            />
+            <Suspense fallback={null}>
+              <PoskoGoogleMap
+                fullBleed
+                poskos={filteredPoskos}
+                attendances={safeAttendances}
+                assignments={safeAssignments}
+                activeOperation={activeOperation}
+                shiftConfig={isAuthenticated ? shiftConfig : null}
+                poskoChats={safePoskoChats}
+                isAuthenticated={isAuthenticated}
+                currentUserUid={isAuthenticated ? currentUserUid : null}
+                userBadge={isAuthenticated ? userBadge : null}
+                isAdmin={safeIsEffectiveAdmin}
+                effectiveDutyCategory={isAuthenticated ? dutyCategory : undefined}
+                onSendPoskoChat={isAuthenticated ? onSendPoskoChat : undefined}
+                onDeletePoskoChat={isAuthenticated ? onDeletePoskoChat : undefined}
+                onBackupChatToDrive={isAuthenticated ? onBackupChatToDrive : undefined}
+                backingUpChatId={isAuthenticated ? backingUpChatId : null}
+                focusTarget={focusTarget}
+                pickModeLabel={
+                  safeMapPickForPosko
+                    ? 'Klik di mana saja pada peta untuk menempatkan titik Pos Pam / Simpul baru'
+                    : null
+                }
+                pickedCoords={safeMapPickForPosko ? pickedCoords : null}
+                onMapPick={safeMapPickForPosko ? onMapPick : undefined}
+                trafficLayerEnabled={trafficLayerEnabled}
+                onTrafficLayerChange={setTrafficLayerEnabled}
+                railwaySnapshot={railwaySnapshot}
+                railwayLayerEnabled={railwayLayerEnabled}
+                freightLayerEnabled={freightLayerEnabled}
+                onOpenQuickFreightReport={canReportFreight ? openQuickFreightReport : undefined}
+                asdpSnapshot={asdpSnapshot}
+                asdpLayerEnabled={asdpLayerEnabled}
+                alkiLayerEnabled={alkiLayerEnabled}
+                vesselFilter={vesselFilter}
+                tuksLayerEnabled={tuksLayerEnabled}
+                tpiLayerEnabled={tpiLayerEnabled}
+                selectedPortId={selectedPortFilterId}
+                onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
+                weatherSnapshot={weatherSnapshot}
+                weatherLayerEnabled={weatherLayerEnabled}
+                onOpenWeatherModal={() => setWeatherModalOpen(true)}
+                flightSnapshot={flightSnapshot}
+                flightLayerEnabled={flightLayerEnabled}
+                onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+                tsunamiSnapshot={tsunamiSnapshot}
+                tsunamiLayerEnabled={tsunamiLayerEnabled}
+                onOpenTsunamiModal={() => setTsunamiModalOpen(true)}
+                fireSnapshot={fireSnapshot}
+                fireLayerEnabled={fireLayerEnabled}
+                onOpenFireModal={() => setFireModalOpen(true)}
+                onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
+                adminDragMode={safeAdminDragMode}
+                onMovePoskoCoords={safeIsEffectiveAdmin ? onMovePoskoCoords : undefined}
+                onMoveRailwayPointCoords={safeIsEffectiveAdmin ? onMoveRailwayPointCoords : undefined}
+                onResetRailwayPointCoords={safeIsEffectiveAdmin ? onResetRailwayPointCoords : undefined}
+                onFallbackToOsm={() => handleSelectMapEngine('osm')}
+                zoomControlClassName={
+                  isAuthenticated && chatBoxOpen
+                    ? 'hidden lg:flex absolute lg:top-[78px] lg:left-[404px] z-20 flex-col gap-1.5'
+                    : 'flex absolute top-[172px] sm:top-[128px] lg:top-[124px] left-3 z-20 flex-col gap-1.5'
+                }
+              />
+            </Suspense>
           </>
         ) : (
           <PoskoMap
             fullBleed
             poskos={filteredPoskos}
-            attendances={attendances}
-            assignments={assignments}
+            attendances={safeAttendances}
+            assignments={safeAssignments}
             activeOperation={activeOperation}
-            shiftConfig={shiftConfig}
-            poskoChats={poskoChats}
+            shiftConfig={isAuthenticated ? shiftConfig : null}
+            poskoChats={safePoskoChats}
             isAuthenticated={isAuthenticated}
-            currentUserUid={currentUserUid}
-            userBadge={userBadge}
-            isAdmin={isEffectiveAdmin}
-            effectiveDutyCategory={dutyCategory}
-            onSendPoskoChat={onSendPoskoChat}
-            onDeletePoskoChat={onDeletePoskoChat}
-            onBackupChatToDrive={onBackupChatToDrive}
-            backingUpChatId={backingUpChatId}
+            currentUserUid={isAuthenticated ? currentUserUid : null}
+            userBadge={isAuthenticated ? userBadge : null}
+            isAdmin={safeIsEffectiveAdmin}
+            effectiveDutyCategory={isAuthenticated ? dutyCategory : undefined}
+            onSendPoskoChat={isAuthenticated ? onSendPoskoChat : undefined}
+            onDeletePoskoChat={isAuthenticated ? onDeletePoskoChat : undefined}
+            onBackupChatToDrive={isAuthenticated ? onBackupChatToDrive : undefined}
+            backingUpChatId={isAuthenticated ? backingUpChatId : null}
             focusTarget={focusTarget}
             pickModeLabel={
-              mapPickForPosko
+              safeMapPickForPosko
                 ? 'Klik di mana saja pada peta untuk menempatkan titik Pos Pam / Simpul baru'
                 : null
             }
-            pickedCoords={pickedCoords}
-            onMapPick={mapPickForPosko ? onMapPick : undefined}
+            pickedCoords={safeMapPickForPosko ? pickedCoords : null}
+            onMapPick={safeMapPickForPosko ? onMapPick : undefined}
             trafficRefreshTrigger={trafficRefreshTrigger}
             onBantenTrafficUpdate={onBantenTrafficUpdate}
             onTomTomIncidentsUpdate={handleIncidentsUpdate}
@@ -1178,6 +1345,9 @@ export function PublicMapDashboard({
             asdpLayerEnabled={asdpLayerEnabled}
             alkiLayerEnabled={alkiLayerEnabled}
             vesselFilter={vesselFilter}
+            tuksLayerEnabled={tuksLayerEnabled}
+            tpiLayerEnabled={tpiLayerEnabled}
+            selectedPortId={selectedPortFilterId}
             onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
             weatherSnapshot={weatherSnapshot}
             weatherLayerEnabled={weatherLayerEnabled}
@@ -1192,12 +1362,12 @@ export function PublicMapDashboard({
             fireLayerEnabled={fireLayerEnabled}
             onOpenFireModal={() => setFireModalOpen(true)}
             onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
-            adminDragMode={Boolean(isEffectiveAdmin && adminDragMode)}
-            onMovePoskoCoords={isEffectiveAdmin ? onMovePoskoCoords : undefined}
-            onMoveRailwayPointCoords={isEffectiveAdmin ? onMoveRailwayPointCoords : undefined}
-            onResetRailwayPointCoords={isEffectiveAdmin ? onResetRailwayPointCoords : undefined}
+            adminDragMode={safeAdminDragMode}
+            onMovePoskoCoords={safeIsEffectiveAdmin ? onMovePoskoCoords : undefined}
+            onMoveRailwayPointCoords={safeIsEffectiveAdmin ? onMoveRailwayPointCoords : undefined}
+            onResetRailwayPointCoords={safeIsEffectiveAdmin ? onResetRailwayPointCoords : undefined}
             zoomControlClassName={
-              chatBoxOpen
+              isAuthenticated && chatBoxOpen
                 ? 'hidden lg:flex absolute lg:top-[78px] lg:left-[404px] z-20 flex-col gap-1.5'
                 : 'flex absolute top-[172px] sm:top-[128px] lg:top-[124px] left-3 z-20 flex-col gap-1.5'
             }
@@ -1212,11 +1382,11 @@ export function PublicMapDashboard({
         {/* Running Text Highlight: Notif Kereta, Kapal ASDP, Lalu Lintas, & Jadwal Sholat */}
         <RunningHighlightTicker
           poskos={activePoskos}
-          poskoChats={poskoChats}
+          poskoChats={safePoskoChats}
           bantenTraffic={bantenTraffic}
           tomTomIncidents={resolvedIncidents}
-          broadcasts={broadcasts}
-          unreadBroadcastIds={unreadBroadcastIds}
+          broadcasts={safeBroadcasts}
+          unreadBroadcastIds={isAuthenticated ? unreadBroadcastIds : undefined}
           prayerSchedule={fallbackPrayerSchedule}
           activePrayerBanner={activePrayerBanner}
           railwaySnapshot={railwaySnapshot}
@@ -1262,26 +1432,48 @@ export function PublicMapDashboard({
         )}
         <div className="pointer-events-auto">
           <BantenRadioMiniStrip />
-          {pendingApprovalBanner}
-          {emptyOperationBanner}
+          {isAuthenticated && pendingApprovalBanner}
+          {isAuthenticated && emptyOperationBanner}
         </div>
 
         {/* Sleek Single-Row Translucent Top Bar (NO floating box below Menu) */}
         <header data-map-obstruction="top" className="px-2.5 pt-1.5 shrink-0 relative z-30 lg:pointer-events-none">
           <div className="pointer-events-auto bg-white/58 dark:bg-stone-950/58 backdrop-blur-md border border-white/60 dark:border-stone-700/60 rounded-2xl shadow-lg px-2 py-1 flex flex-nowrap items-center justify-between gap-1.5">
-          {/* Left: Menu Trigger + Brand + Filter Controls */}
+          {/* Left: Menu Trigger (disguised as Rambu Hati-hati in public mode) + Brand + Filter Controls */}
           <div className="flex flex-nowrap items-center gap-1 min-w-0">
-            {/* Circular/Pill Menu Trigger */}
             <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-expanded={menuOpen}
-                className="h-8 px-2.5 rounded-full bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-xs whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                <Menu className="w-3.5 h-3.5" />
-                <span>Menu</span>
-              </button>
+              {!isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  aria-expanded={menuOpen}
+                  aria-label="Informasi Lalu Lintas"
+                  title="Informasi Lalu Lintas"
+                  className="h-8 w-9 rounded-xl inline-flex items-center justify-center hover:brightness-95 active:scale-95 transition-all shrink-0 cursor-pointer focus:outline-none"
+                >
+                  <svg viewBox="0 0 36 32" className="w-8 h-7 drop-shadow-xs" aria-hidden="true">
+                    <path
+                      d="M16.1 2.2a2.2 2.2 0 0 1 3.8 0l13.7 24.4A2.2 2.2 0 0 1 31.7 30H4.3a2.2 2.2 0 0 1-1.9-3.4L16.1 2.2Z"
+                      fill="#FACC15"
+                      stroke="#1C1917"
+                      strokeWidth="2.6"
+                      strokeLinejoin="round"
+                    />
+                    <rect x="16.2" y="10" width="3.6" height="10.2" rx="1.8" fill="#1C1917" />
+                    <circle cx="18" cy="24.2" r="2.1" fill="#1C1917" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  aria-expanded={menuOpen}
+                  className="h-8 px-2.5 rounded-full bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-xs whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <Menu className="w-3.5 h-3.5" />
+                  <span>Menu</span>
+                </button>
+              )}
 
               {menuOpen && (
                 <div className="absolute left-0 top-11 w-[320px] max-w-[calc(100vw-1.5rem)] max-h-[82vh] overflow-y-auto bg-white/88 dark:bg-stone-950/88 backdrop-blur-xl border border-white/70 dark:border-stone-700/70 rounded-2xl shadow-2xl p-3.5 space-y-3 z-50">
@@ -1291,9 +1483,9 @@ export function PublicMapDashboard({
                         {logo}
                       </div>
                       <div className="text-[11px] font-medium text-slate-500 dark:text-stone-400 mt-1 truncate">
-                        {activeOperation
+                        {isAuthenticated && activeOperation
                           ? activeOperation.name
-                          : 'PoskoLalin Dishub Provinsi Banten'}
+                          : 'Informasi Lalu Lintas Provinsi Banten'}
                       </div>
                       {isAuthenticated && userDisplayName && (
                         <div className="text-xs font-bold text-slate-900 dark:text-stone-100 truncate mt-0.5">
@@ -1319,22 +1511,7 @@ export function PublicMapDashboard({
                     />
                   )}
 
-                  {!isAuthenticated ? (
-                    <div className="space-y-2">
-                      <button
-                        type="button"
-                        onClick={onSignIn}
-                        className="w-full py-2.5 px-4 bg-[#EA580C] hover:bg-[#C2410C] text-white font-semibold text-xs rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <LogIn className="w-4 h-4" />
-                        <span>Masuk dengan Akun Google</span>
-                      </button>
-                      <p className="text-[11px] text-slate-500 dark:text-stone-400 leading-relaxed">
-                        Login petugas &amp; admin untuk absensi geotag 100m, pengelolaan titik Pos
-                        Pam/Simpul, dan input data harian.
-                      </p>
-                    </div>
-                  ) : (
+                  {!isAuthenticated ? null : (
                     <div className="space-y-2.5">
                       {/* Quick Operational Actions inside Menu */}
                       <div className="grid grid-cols-2 gap-1.5">
@@ -1586,18 +1763,40 @@ export function PublicMapDashboard({
                         </button>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setInputGuideOpen(true);
-                      }}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 rounded-xl font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>Pedoman Input Petugas</span>
-                    </button>
+                    {isAuthenticated && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setInputGuideOpen(true);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/70 border border-sky-200 dark:border-sky-800 rounded-xl font-bold text-[#1D4ED8] dark:text-sky-300 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Pedoman Input Petugas</span>
+                      </button>
+                    )}
                     <PWAInstallButton className="w-full" showFallbackHint />
+                    {!isAuthenticated && (
+                      <div className="pt-2 border-t border-slate-100 dark:border-stone-800/80 flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-400 dark:text-stone-500">
+                          Layanan Publik (Baca Saja)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setQuickError(null);
+                            setQuickOpen(false);
+                            setOfficerLoginModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 hover:text-slate-700 dark:text-stone-500 dark:hover:text-stone-200 transition-colors cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>Akses Petugas</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1606,10 +1805,10 @@ export function PublicMapDashboard({
             {/* Brand Title Lockup */}
             <div className="leading-tight pr-1 shrink-0">
               <div className="text-[9px] font-bold uppercase tracking-wider text-[#EA580C] whitespace-nowrap">
-                POSKOLALIN BANTEN
+                {isAuthenticated ? 'POSKOLALIN BANTEN' : 'INFO LALIN BANTEN'}
               </div>
               <div className="text-xs font-bold text-slate-900 dark:text-stone-100 whitespace-nowrap flex items-center gap-1.5">
-                <span>Dashboard Maps</span>
+                <span>{isAuthenticated ? 'Dashboard Maps' : 'Peta Lalin Publik'}</span>
                 <span className="hidden 2xl:inline text-[10px] font-mono tabular-nums font-medium text-slate-400 dark:text-stone-500">
                   {clockText}
                 </span>
@@ -1631,47 +1830,57 @@ export function PublicMapDashboard({
                 </button>
               )}
 
-            {/* Quick Link: Struktur Organisasi Dishub Banten */}
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  isAuthenticated &&
-                  onNavigateTab &&
-                  visibleMenuNav.some((item) => item.id === 'struktur' || item.id === 'manajemen_posko')
-                ) {
-                  onNavigateTab('struktur');
-                } else {
-                  setOrgModalOpen(true);
-                }
-              }}
-              className="hidden md:inline-flex h-8 px-2.5 rounded-full bg-white/55 dark:bg-stone-900/55 hover:bg-white/80 dark:hover:bg-stone-800/80 text-slate-900 dark:text-stone-100 border border-white/65 dark:border-stone-700/60 backdrop-blur-sm items-center gap-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <Network className="w-3.5 h-3.5 text-[#C23B26] dark:text-[#FF8A75] shrink-0" />
-              <span>Struktur</span>
-              <span className="hidden 2xl:inline">Dinas</span>
-            </button>
+            {/* Quick Link: Struktur Organisasi Dishub Banten (Kedinasan only) */}
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    onNavigateTab &&
+                    visibleMenuNav.some((item) => item.id === 'struktur' || item.id === 'manajemen_posko')
+                  ) {
+                    onNavigateTab('struktur');
+                  } else {
+                    setOrgModalOpen(true);
+                  }
+                }}
+                className="hidden md:inline-flex h-8 px-2.5 rounded-full bg-white/55 dark:bg-stone-900/55 hover:bg-white/80 dark:hover:bg-stone-800/80 text-slate-900 dark:text-stone-100 border border-white/65 dark:border-stone-700/60 backdrop-blur-sm items-center gap-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <Network className="w-3.5 h-3.5 text-[#C23B26] dark:text-[#FF8A75] shrink-0" />
+                <span>Struktur</span>
+                <span className="hidden 2xl:inline">Dinas</span>
+              </button>
+            )}
 
             {/* Dropdown 1: Jenis Titik */}
-            <div className="relative flex items-center min-w-0 max-w-[132px] xl:max-w-[160px]">
+            <div className="relative flex items-center min-w-0 max-w-[138px] xl:max-w-[168px]">
               <select
                 aria-label="Filter jenis titik peta"
                 value={selectedCategory}
                 onChange={(e) => {
-                  setSelectedCategory(e.target.value);
+                  const nextCat = e.target.value;
+                  setSelectedCategory(nextCat);
                   setSelectedPoskoId('ALL');
+                  if (nextCat === 'Pelabuhan') {
+                    setAsdpLayerEnabled(true);
+                    setShowHubGroup(true);
+                  }
                 }}
                 className="h-8 w-full appearance-none bg-white/55 dark:bg-stone-900/55 hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/65 dark:border-stone-700/60 backdrop-blur-sm rounded-full pl-2.5 pr-6 text-[11px] font-semibold text-slate-900 dark:text-stone-100 focus:outline-none truncate cursor-pointer"
               >
                 <option value="ALL" className="dark:bg-stone-900">
-                  Semua titik ({activePoskos.length})
+                  Semua titik ({activePoskos.length + BANTEN_PRIMARY_PORTS.length})
                 </option>
-                <option value="POS_PAM" className="dark:bg-stone-900">
-                  Pos Pam / Yan / PJL ({posPamPoints.length})
-                </option>
-                <option value="POS PJL" className="dark:bg-stone-900">
-                  POS PJL ({posPjlPoints.length})
-                </option>
+                {isAuthenticated && (
+                  <>
+                    <option value="POS_PAM" className="dark:bg-stone-900">
+                      Pos Pam / Yan / PJL ({posPamPoints.length})
+                    </option>
+                    <option value="POS PJL" className="dark:bg-stone-900">
+                      POS PJL ({posPjlPoints.length})
+                    </option>
+                  </>
+                )}
                 <option value="Terminal" className="dark:bg-stone-900">
                   Terminal
                 </option>
@@ -1679,7 +1888,7 @@ export function PublicMapDashboard({
                   Bandara
                 </option>
                 <option value="Pelabuhan" className="dark:bg-stone-900">
-                  Pelabuhan
+                  Pelabuhan ({pelabuhanPoskoCount + BANTEN_PRIMARY_PORTS.length})
                 </option>
                 <option value="Toll" className="dark:bg-stone-900">
                   Toll
@@ -1691,14 +1900,34 @@ export function PublicMapDashboard({
               <ChevronDown className="w-3 h-3 text-slate-600 dark:text-stone-300 pointer-events-none absolute right-2" />
             </div>
 
-            {/* Dropdown 2: Jump to Specific Ruas / Posko */}
-            <div className="relative hidden lg:flex items-center min-w-0 max-w-[132px] xl:max-w-[168px]">
+            {/* Dropdown 2: Jump to Specific Ruas / Posko / Pelabuhan Utama */}
+            <div className="relative hidden md:flex items-center min-w-0 max-w-[146px] lg:max-w-[176px]">
               <select
-                aria-label="Pilih ruas atau titik posko"
+                aria-label="Pilih ruas, simpul, atau pelabuhan"
                 value={selectedPoskoId}
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setSelectedPoskoId(nextId);
+                  if (nextId.startsWith('port:')) {
+                    const portId = nextId.slice(5);
+                    const port = BANTEN_MAJOR_PORTS.find((pt) => pt.id === portId);
+                    if (port) {
+                      setAsdpLayerEnabled(true);
+                      setShowHubGroup(true);
+                      if (port.layerGroup === 'TUKS_JETTY') setTuksLayerEnabled(true);
+                      if (port.layerGroup === 'TPI_KECIL') setTpiLayerEnabled(true);
+                      setFocusTarget({
+                        lat: port.lat,
+                        lng: port.lng,
+                        zoom: 15,
+                        label: `${port.name} (${port.categoryLabel})`,
+                        targetKind: 'banten_port',
+                        targetId: port.id,
+                        focusNonce: Date.now(),
+                      });
+                    }
+                    return;
+                  }
                   if (nextId !== 'ALL') {
                     const target = activePoskos.find((p) => p.id === nextId);
                     if (target) {
@@ -1717,13 +1946,34 @@ export function PublicMapDashboard({
                 className="h-8 w-full appearance-none bg-white/55 dark:bg-stone-900/55 hover:bg-white/80 dark:hover:bg-stone-800/80 border border-white/65 dark:border-stone-700/60 backdrop-blur-sm rounded-full pl-2.5 pr-6 text-[11px] font-semibold text-slate-900 dark:text-stone-100 focus:outline-none truncate cursor-pointer"
               >
                 <option value="ALL" className="dark:bg-stone-900">
-                  Seluruh ruas &amp; posko
+                  {selectedCategory === 'Pelabuhan'
+                    ? 'Semua Pelabuhan Utama'
+                    : isAuthenticated
+                      ? 'Seluruh ruas & posko'
+                      : 'Seluruh simpul transportasi'}
                 </option>
-                {activePoskos.map((p) => (
+                {dropdownPoskos.map((p) => (
                   <option key={p.id} value={p.id} className="dark:bg-stone-900">
                     {p.code} · {p.name}
                   </option>
                 ))}
+                {(selectedCategory === 'ALL' || selectedCategory === 'Pelabuhan') && (
+                  <optgroup
+                    label={`Pelabuhan Umum, Perikanan & Pulau Banten (${BANTEN_PRIMARY_PORTS.length})`}
+                    className="dark:bg-stone-900"
+                  >
+                    {BANTEN_PRIMARY_PORTS.map((port) => (
+                      <option
+                        key={`port-${port.id}`}
+                        value={`port:${port.id}`}
+                        className="dark:bg-stone-900"
+                      >
+                        {port.category === 'PELABUHAN_PERIKANAN' ? 'PPN/PPP' : 'PEL'} ·{' '}
+                        {port.shortLabel} — {port.regionLabel}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <ChevronDown className="w-3 h-3 text-slate-600 dark:text-stone-300 pointer-events-none absolute right-2" />
             </div>
@@ -1818,20 +2068,9 @@ export function PublicMapDashboard({
               </button>
             )}
 
-            <SimastenBkdLink variant="header" />
+            {isAuthenticated && <SimastenBkdLink variant="header" />}
             <BantenRadioTriggerButton variant="desktop" />
             <ThemeToggleButton variant="pill" />
-
-            {!isAuthenticated && (
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="h-8 px-2.5 rounded-full bg-[#1C1917] hover:bg-stone-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5 text-[#FB923C]" />
-                <span>Masuk</span>
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -1841,7 +2080,7 @@ export function PublicMapDashboard({
           <EmergencyDisasterBanner
             tsunamiSnapshot={tsunamiSnapshot}
             fireSnapshot={fireSnapshot}
-            officerFireReports={officerFireReports}
+            officerFireReports={safeOfficerFireReports}
             dismissedKeys={dismissedDisasterKeys}
             onDismissKey={(k) =>
               setDismissedDisasterKeys((prev) => new Set(prev).add(k))
@@ -1877,7 +2116,7 @@ export function PublicMapDashboard({
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2.5 px-2.5 py-2 pointer-events-none">
           {/* Open Interactive Map Window — Transparent so fixed base Leaflet Map captures clicks & pans */}
           <div className="h-[360px] sm:h-[420px] lg:h-auto lg:flex-1 lg:min-h-0 relative pointer-events-none">
-            {isEffectiveAdmin && adminDragMode && !mapPickForPosko && (
+            {safeIsEffectiveAdmin && safeAdminDragMode && !safeMapPickForPosko && (
               <div className="pointer-events-auto absolute top-1 left-1/2 -translate-x-1/2 z-[26] max-w-[92%] flex items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-700/95 text-white border border-sky-300 shadow-lg text-[11px] font-semibold backdrop-blur-md">
                 <Move className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
@@ -1893,64 +2132,69 @@ export function PublicMapDashboard({
               </div>
             )}
 
-            {/* Collapsible Translucent WhatsApp-Style Chat Box Directly Below Menu */}
-            <div className="relative z-[25] pointer-events-none">
-              <PoskoChatBoxWidget
-                isOpen={chatBoxOpen}
-                onToggleOpen={() => setChatBoxOpen((v) => !v)}
-                poskos={activePoskos}
-                assignments={assignments}
-                messages={poskoChats}
-                sessionContacts={sessionContacts}
-                activeOperationId={selectedOperationId || operations[0]?.id || ''}
-                isAuthenticated={isAuthenticated}
-                currentUserUid={currentUserUid}
-                userBadge={userBadge}
-                userDisplayName={userDisplayName}
-                isAdmin={isEffectiveAdmin}
-                effectiveDutyCategory={dutyCategory}
-                activeRoles={activeRoles}
-                driveConnected={driveConnected}
-                onConnectDrive={onConnectDrive}
-                onSendMessage={onSendPoskoChat}
-                onDeleteMessage={onDeletePoskoChat}
-                onBackupChatToDrive={onBackupChatToDrive}
-                backingUpChatId={backingUpChatId}
-                onFocusPosko={(p) =>
-                  setFocusTarget({
-                    lat: p.lat,
-                    lng: p.lng,
-                    zoom: 14,
-                    label: p.name,
-                    targetKind: 'posko',
-                    targetId: p.id,
-                    focusNonce: Date.now(),
-                  })
-                }
-                onFocusCoords={(lat, lng, label) =>
-                  setFocusTarget({lat, lng, zoom: 16, label, focusNonce: Date.now()})
-                }
-                onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
-                onOpenQuickFreightReport={
-                  canReportFreight ? (prefill) => openQuickFreightReport({posko: prefill}) : undefined
-                }
-              />
-            </div>
+            {/* Collapsible Translucent WhatsApp-Style Chat Box Directly Below Menu (Authenticated only) */}
+            {isAuthenticated && (
+              <div className="relative z-[25] pointer-events-none">
+                <Suspense fallback={null}>
+                  <PoskoChatBoxWidget
+                    isOpen={chatBoxOpen}
+                    onToggleOpen={() => setChatBoxOpen((v) => !v)}
+                    poskos={activePoskos}
+                    assignments={safeAssignments}
+                    messages={safePoskoChats}
+                    sessionContacts={safeSessionContacts}
+                    activeOperationId={selectedOperationId || safeOperations[0]?.id || ''}
+                    isAuthenticated={isAuthenticated}
+                    currentUserUid={currentUserUid}
+                    userBadge={userBadge}
+                    userDisplayName={userDisplayName}
+                    isAdmin={safeIsEffectiveAdmin}
+                    effectiveDutyCategory={dutyCategory}
+                    activeRoles={activeRoles}
+                    driveConnected={driveConnected}
+                    onConnectDrive={onConnectDrive}
+                    onSendMessage={onSendPoskoChat}
+                    onDeleteMessage={onDeletePoskoChat}
+                    onBackupChatToDrive={onBackupChatToDrive}
+                    backingUpChatId={backingUpChatId}
+                    onFocusPosko={(p) =>
+                      setFocusTarget({
+                        lat: p.lat,
+                        lng: p.lng,
+                        zoom: 14,
+                        label: p.name,
+                        targetKind: 'posko',
+                        targetId: p.id,
+                        focusNonce: Date.now(),
+                      })
+                    }
+                    onFocusCoords={(lat, lng, label) =>
+                      setFocusTarget({lat, lng, zoom: 16, label, focusNonce: Date.now()})
+                    }
+                    onOpenQuickFireReport={canReportFire ? openQuickFireReport : undefined}
+                    onOpenQuickFreightReport={
+                      canReportFreight ? (prefill) => openQuickFreightReport({posko: prefill}) : undefined
+                    }
+                  />
+                </Suspense>
+              </div>
+            )}
 
             {/* Dock Kontrol Peta Terstruktur (7 Kategori Scroll Horizontal) + Bar Legenda Bawah */}
             <div data-map-obstruction="bottom" className="pointer-events-none absolute bottom-1.5 inset-x-0 z-10 flex flex-col gap-1.5">
               <MapControlToolbar
                 variant="floating"
+                isPublicReadOnly={!isAuthenticated}
                 mapEngine={mapEngine}
                 onSelectMapEngine={handleSelectMapEngine}
                 showPosGroup={showPosGroup}
                 onTogglePosGroup={() => setShowPosGroup((v) => !v)}
-                posPamCount={posPamPoints.length}
+                posPamCount={isAuthenticated ? posPamPoints.length : 0}
                 showHubGroup={showHubGroup}
                 onToggleHubGroup={() => setShowHubGroup((v) => !v)}
                 dataHubCount={dataHubPoints.length}
-                isAdmin={isEffectiveAdmin}
-                adminDragMode={adminDragMode}
+                isAdmin={safeIsEffectiveAdmin}
+                adminDragMode={safeAdminDragMode}
                 onToggleAdminDragMode={() => setAdminDragMode((v) => !v)}
                 asdpLayerEnabled={asdpLayerEnabled}
                 onToggleAsdpLayer={() => setAsdpLayerEnabled((v) => !v)}
@@ -1959,6 +2203,18 @@ export function PublicMapDashboard({
                 onChangeVesselFilter={setVesselFilter}
                 alkiLayerEnabled={alkiLayerEnabled}
                 onToggleAlkiLayer={() => setAlkiLayerEnabled((v) => !v)}
+                tuksLayerEnabled={tuksLayerEnabled}
+                onToggleTuksLayer={() => {
+                  setAsdpLayerEnabled(true);
+                  setTuksLayerEnabled((v) => !v);
+                }}
+                tuksCount={BANTEN_TUKS_JETTY_PORTS.length}
+                tpiLayerEnabled={tpiLayerEnabled}
+                onToggleTpiLayer={() => {
+                  setAsdpLayerEnabled(true);
+                  setTpiLayerEnabled((v) => !v);
+                }}
+                tpiCount={BANTEN_TPI_PORTS.length}
                 flightLayerEnabled={flightLayerEnabled}
                 onToggleFlightLayer={() => setFlightLayerEnabled((v) => !v)}
                 flightCount={flightSnapshot?.activeFlights.length ?? 0}
@@ -1969,8 +2225,10 @@ export function PublicMapDashboard({
                 hasRailwayAlert={railwaySnapshot.activeAlerts.length > 0}
                 freightLayerEnabled={freightLayerEnabled}
                 onToggleFreightLayer={() => setFreightLayerEnabled((v) => !v)}
-                freightSimEnabled={freightSimEnabled}
-                onToggleFreightSim={() => setFreightSimEnabled((v) => !v)}
+                freightSimEnabled={effectiveFreightSimEnabled}
+                onToggleFreightSim={() => {
+                  if (isAuthenticated) setFreightSimEnabled((v) => !v);
+                }}
                 freightCount={freightTrainCount}
                 canReportFreight={canReportFreight}
                 onOpenQuickFreightReport={() => openQuickFreightReport(null)}
@@ -1995,6 +2253,9 @@ export function PublicMapDashboard({
                 asdpAisLive={asdpSnapshot?.aisMode === 'LIVE_AIS'}
                 onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
                 onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+                transportSyncing={transportSyncSummary.isSyncingAny}
+                transportSyncTooltip={transportSyncSummary.tooltipText}
+                onSyncAllTransport={() => void refreshAllTransportSchedules()}
               />
 
               <MapBottomLegendBar
@@ -2021,44 +2282,66 @@ export function PublicMapDashboard({
             </div>
           </div>
 
-          {/* Right Translucent Floating Data Nataru Panel */}
-          <div data-map-obstruction="right" className="pointer-events-auto lg:h-full lg:min-h-0 flex">
-            <NataruSidebarWidget
-              poskos={activePoskos}
-              passengerLogs={activeLogs}
-              attendances={attendances}
-              poskoChats={poskoChats}
-              activeOperation={activeOperation}
-              posPamCount={posPamPoints.length}
-              presentPoskoCount={presentPoskoCount}
-              dataHubCount={dataHubPoints.length}
-              reportedHubCount={reportedHubCount}
-              totalPassengers2026={totalPassengers}
-              totalArrivals2026={totalArrivals}
-              totalDepartures2026={totalDepartures}
-              totalTollVehicles2026={opRecap.tollVehiclesTotal}
-              assignmentsCount={assignments.length}
-              bantenTraffic={bantenTraffic}
-              lalinRecap={lalinRecap}
-              canViewPassengerData={!isAuthenticated || canViewPassengerData}
-              canAttend={canAttend}
-              canInputPassenger={canInputPassenger}
-              isAuthenticated={isAuthenticated}
-              onOpenNataruTab={onNavigateTab ? () => onNavigateTab('nataru') : undefined}
-              onOpenCheckIn={onOpenCheckIn}
-              onOpenAddPassenger={onOpenAddPassenger}
-              onOpenInputGuide={() => setInputGuideOpen(true)}
-              onFocusTrafficPoint={(lat, lng, label) =>
-                setFocusTarget({lat, lng, zoom: 13, label, focusNonce: Date.now()})
-              }
-              weatherSnapshot={weatherSnapshot}
-              weatherLoading={weatherLoading}
-              onRefreshWeather={() => void refreshWeather(true)}
-              onOpenWeatherModal={() => setWeatherModalOpen(true)}
-              flightSnapshot={flightSnapshot}
-              onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
-            />
-          </div>
+          {/* Right Translucent Floating Data Nataru Panel (Collapsible) */}
+          {rightSidebarOpen ? (
+            <div data-map-obstruction="right" className="pointer-events-auto lg:h-full lg:min-h-0 flex">
+              <NataruSidebarWidget
+                poskos={activePoskos}
+                passengerLogs={activeLogs}
+                attendances={safeAttendances}
+                poskoChats={safePoskoChats}
+                activeOperation={isAuthenticated ? activeOperation : null}
+                posPamCount={isAuthenticated ? posPamPoints.length : 0}
+                presentPoskoCount={isAuthenticated ? presentPoskoCount : 0}
+                dataHubCount={dataHubPoints.length}
+                reportedHubCount={isAuthenticated ? reportedHubCount : 0}
+                totalPassengers2026={isAuthenticated ? totalPassengers : 0}
+                totalArrivals2026={isAuthenticated ? totalArrivals : 0}
+                totalDepartures2026={isAuthenticated ? totalDepartures : 0}
+                totalTollVehicles2026={isAuthenticated ? opRecap.tollVehiclesTotal : 0}
+                assignmentsCount={isAuthenticated ? safeAssignments.length : 0}
+                bantenTraffic={bantenTraffic}
+                lalinRecap={lalinRecap}
+                canViewPassengerData={safeCanViewPassengerData}
+                canAttend={safeCanAttend}
+                canInputPassenger={safeCanInputPassenger}
+                isAuthenticated={isAuthenticated}
+                onOpenNataruTab={
+                  isAuthenticated && onNavigateTab ? () => onNavigateTab('nataru') : undefined
+                }
+                onOpenCheckIn={isAuthenticated ? onOpenCheckIn : undefined}
+                onOpenAddPassenger={isAuthenticated ? onOpenAddPassenger : undefined}
+                onOpenInputGuide={isAuthenticated ? () => setInputGuideOpen(true) : undefined}
+                onFocusTrafficPoint={(lat, lng, label) =>
+                  setFocusTarget({lat, lng, zoom: 13, label, focusNonce: Date.now()})
+                }
+                weatherSnapshot={weatherSnapshot}
+                weatherLoading={weatherLoading}
+                onRefreshWeather={() => void refreshWeather(true)}
+                onOpenWeatherModal={() => setWeatherModalOpen(true)}
+                flightSnapshot={flightSnapshot}
+                onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+                onClose={() => setRightSidebarOpen(false)}
+              />
+            </div>
+          ) : (
+            <div className="pointer-events-auto self-end lg:self-start shrink-0">
+              <button
+                type="button"
+                onClick={() => setRightSidebarOpen(true)}
+                aria-label={
+                  isAuthenticated ? 'Buka panel Pantauan Posko Live' : 'Buka panel Info Lalin'
+                }
+                title={
+                  isAuthenticated ? 'Buka panel Pantauan Posko Live' : 'Buka panel Info Lalin'
+                }
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-white/75 dark:bg-stone-950/75 hover:bg-white/95 dark:hover:bg-stone-900/95 backdrop-blur-md border border-white/70 dark:border-stone-700/70 shadow-lg text-xs font-bold text-slate-900 dark:text-stone-100 transition-colors cursor-pointer"
+              >
+                <PanelRightOpen className="w-4 h-4 text-[#EA580C] shrink-0" />
+                <span>{isAuthenticated ? 'Pantauan Live' : 'Info Lalin'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Centered Compact Copyright Pill (keeps Google Maps logo & attribution 100% unobstructed in bottom corners) */}
@@ -2069,8 +2352,8 @@ export function PublicMapDashboard({
         </footer>
       </div>
 
-      {/* Read-Only Public Organization Structure Modal (strictly hides NIPs) */}
-      {orgModalOpen && (
+      {/* Organization Structure Modal (Authenticated only) */}
+      {isAuthenticated && orgModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
           <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
@@ -2090,224 +2373,414 @@ export function PublicMapDashboard({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-              <OrgStructurePanel officials={orgOfficials} isAdmin={false} />
+              <Suspense fallback={null}>
+                <OrgStructurePanel officials={safeOrgOfficials} isAdmin={false} />
+              </Suspense>
             </div>
           </div>
         </div>
       )}
 
-      <OfficialRailwayScheduleModal
-        open={scheduleModalOpen}
-        onClose={() => setScheduleModalOpen(false)}
-        snapshot={railwaySnapshot}
-        syncStatus={syncStatus}
-        onRefreshSync={() => refreshOfficialSchedules(true)}
-        freightSimEnabled={freightSimEnabled}
-        onToggleFreightSim={(next) => {
-          setFreightSimEnabled(next);
-          if (next) {
-            setRailwayLayerEnabled(true);
-            setFreightLayerEnabled(true);
-          }
-        }}
-        freightSimScenario={freightSimScenario}
-        onChangeFreightScenario={setFreightSimScenario}
-        onOpenQuickFreightReport={
-          canReportFreight ? () => openQuickFreightReport(null) : undefined
-        }
-        onFocusTrain={(tr) => {
-          setRailwayLayerEnabled(true);
-          if (tr.isFreight) setFreightLayerEnabled(true);
-          setFocusTarget({
-            lat: tr.lat,
-            lng: tr.lng,
-            zoom: 14,
-            label: `${tr.trainNumber} · ${tr.routeLabel}`,
-            targetKind: 'train',
-            targetId: tr.tripId,
-            focusNonce: Date.now(),
-          });
-        }}
-      />
-
-      <AsdpScheduleModal
-        open={asdpScheduleModalOpen}
-        onClose={() => setAsdpScheduleModalOpen(false)}
-        snapshot={asdpSnapshot}
-        scheduleOverrides={asdpScheduleOverrides}
-        isAdmin={isEffectiveAdmin}
-        vesselFilter={vesselFilter}
-        onVesselFilterChange={setVesselFilter}
-        onSaveOverride={onSaveAsdpScheduleOverride}
-        onResetOverride={onResetAsdpScheduleOverride}
-        onFocusVessel={(vessel) => {
-          setFocusTarget({
-            lat: vessel.lat,
-            lng: vessel.lng,
-            zoom: 13,
-            label: `${vessel.vesselName} · ${vessel.directionLabel}`,
-            targetKind: 'asdp_vessel',
-            targetId: vessel.tripId,
-            focusNonce: Date.now(),
-          });
-        }}
-        onFocusBantenVessel={(vessel) => {
-          setFocusTarget({
-            lat: vessel.lat,
-            lng: vessel.lng,
-            zoom: 12,
-            label: `${vessel.vesselName} · ${vessel.corridorName}`,
-            targetKind: 'banten_vessel',
-            targetId: vessel.id,
-            focusNonce: Date.now(),
-          });
-        }}
-        onFocusPort={(port) => {
-          setAsdpLayerEnabled(true);
-          setFocusTarget({
-            lat: port.lat,
-            lng: port.lng,
-            zoom: 13,
-            label: `${port.name} (${port.categoryLabel})`,
-            targetKind: 'banten_port',
-            targetId: port.id,
-            focusNonce: Date.now(),
-          });
-        }}
-      />
-
-      <BantenWeatherModal
-        open={weatherModalOpen}
-        onClose={() => setWeatherModalOpen(false)}
-        snapshot={weatherSnapshot}
-        loading={weatherLoading}
-        onRefresh={() => void refreshWeather(true)}
-        onFocusLocation={(lat, lng, label) =>
-          setFocusTarget({lat, lng, zoom: 12, label, focusNonce: Date.now()})
-        }
-      />
-
-      <FlightScheduleModal
-        open={flightScheduleModalOpen}
-        onClose={() => setFlightScheduleModalOpen(false)}
-        snapshot={flightSnapshot}
-        loading={flightSyncLoading}
-        onRefresh={() => void refreshFlights(true)}
-        onFocusFlight={(flight) => {
-          setFocusTarget({
-            lat: flight.lat,
-            lng: flight.lng,
-            zoom: 12,
-            label: `${flight.flightNumber} · ${flight.airline}`,
-            targetKind: 'flight',
-            targetId: flight.id,
-            focusNonce: Date.now(),
-          });
-        }}
-        onFocusAirport={(airportId) => {
-          const ap = BANTEN_AIRPORT_TERMINALS.find((a) => a.airportId === airportId);
-          setFocusTarget({
-            lat: ap?.lat ?? CGK_RUNWAY_CENTER.lat,
-            lng: ap?.lng ?? CGK_RUNWAY_CENTER.lng,
-            zoom: 13,
-            label: ap?.name ?? 'Bandara Soekarno-Hatta (CGK)',
-            targetKind: 'airport',
-            targetId: airportId,
-            focusNonce: Date.now(),
-          });
-        }}
-      />
-
-      <InputGuidelinesModal
-        isOpen={inputGuideOpen}
-        onClose={() => setInputGuideOpen(false)}
-        activeOperationName={activeOperation?.name}
-      />
-
-      <TsunamiEarlyWarningModal
-        open={tsunamiModalOpen}
-        onClose={() => setTsunamiModalOpen(false)}
-        snapshot={tsunamiSnapshot}
-        loading={tsunamiLoading}
-        simulationActive={tsunamiSimulationActive}
-        onToggleSimulation={(next) => {
-          setTsunamiSimulationActive(next);
-          if (next) setTsunamiLayerEnabled(true);
-        }}
-        onRefresh={() => void refreshTsunami(true)}
-        onFocusMap={(target) => {
-          setTsunamiLayerEnabled(true);
-          setFocusTarget(target);
-        }}
-      />
-
-      <FireHotspotModal
-        open={fireModalOpen}
-        onClose={() => setFireModalOpen(false)}
-        snapshot={fireSnapshot}
-        officerReports={officerFireReports}
-        loading={fireLoading}
-        simulationActive={fireSimulationActive}
-        onToggleSimulation={(next) => {
-          setFireSimulationActive(next);
-          if (next) setFireLayerEnabled(true);
-        }}
-        onRefresh={() => void refreshFire(true)}
-        onFocusMap={(target) => {
-          setFireLayerEnabled(true);
-          setFocusTarget(target);
-        }}
-        canReportFire={canReportFire}
-        onOpenQuickReport={() => openQuickFireReport(null)}
-      />
-
-      {canReportFire && onSendPoskoChat && (
-        <FireReportQuickModal
-          open={quickFireModalOpen}
-          onClose={() => setQuickFireModalOpen(false)}
-          poskos={activePoskos}
-          assignments={assignments}
-          userBadge={userBadge}
-          isAdmin={isEffectiveAdmin}
-          initialPosko={quickFirePrefillPosko}
-          onSendMessage={onSendPoskoChat}
-          onSubmitted={(lat, lng, label) => {
-            setFireLayerEnabled(true);
-            setFocusTarget({
-              lat,
-              lng,
-              zoom: 15,
-              label,
-              focusNonce: Date.now(),
-            });
-          }}
-        />
+      {scheduleModalOpen && (
+        <Suspense fallback={null}>
+          <OfficialRailwayScheduleModal
+            open={scheduleModalOpen}
+            onClose={() => setScheduleModalOpen(false)}
+            snapshot={railwaySnapshot}
+            syncStatus={syncStatus}
+            isPublicReadOnly={!isAuthenticated}
+            onRefreshSync={() => refreshOfficialSchedules(true)}
+            freightSimEnabled={effectiveFreightSimEnabled}
+            onToggleFreightSim={
+              isAuthenticated
+                ? (next) => {
+                    setFreightSimEnabled(next);
+                    if (next) {
+                      setRailwayLayerEnabled(true);
+                      setFreightLayerEnabled(true);
+                    }
+                  }
+                : undefined
+            }
+            freightSimScenario={freightSimScenario}
+            onChangeFreightScenario={isAuthenticated ? setFreightSimScenario : undefined}
+            onOpenQuickFreightReport={
+              canReportFreight ? () => openQuickFreightReport(null) : undefined
+            }
+            onFocusTrain={(tr) => {
+              setRailwayLayerEnabled(true);
+              if (tr.isFreight) setFreightLayerEnabled(true);
+              setFocusTarget({
+                lat: tr.lat,
+                lng: tr.lng,
+                zoom: 14,
+                label: `${tr.trainNumber} · ${tr.routeLabel}`,
+                targetKind: 'train',
+                targetId: tr.tripId,
+                focusNonce: Date.now(),
+              });
+            }}
+          />
+        </Suspense>
       )}
 
-      {canReportFreight && onSendPoskoChat && (
-        <FreightReportQuickModal
-          open={quickFreightModalOpen}
-          onClose={() => setQuickFreightModalOpen(false)}
-          poskos={activePoskos}
-          assignments={assignments}
-          userBadge={userBadge}
-          isAdmin={isEffectiveAdmin}
-          prefill={quickFreightPrefill}
-          onSendMessage={onSendPoskoChat}
-          onSubmitted={(lat, lng, label, pjlId) => {
-            setRailwayLayerEnabled(true);
-            setFreightLayerEnabled(true);
-            setFocusTarget({
-              lat,
-              lng,
-              zoom: 15,
-              label,
-              targetKind: pjlId ? 'pjl' : 'freight_report',
-              targetId: pjlId ?? undefined,
-              focusNonce: Date.now(),
-            });
-          }}
-        />
+      {asdpScheduleModalOpen && (
+        <Suspense fallback={null}>
+          <AsdpScheduleModal
+            open={asdpScheduleModalOpen}
+            onClose={() => setAsdpScheduleModalOpen(false)}
+            snapshot={asdpSnapshot}
+            scheduleOverrides={asdpScheduleOverrides}
+            isAdmin={safeIsEffectiveAdmin}
+            isPublicReadOnly={!isAuthenticated}
+            syncLoading={asdpSyncLoading}
+            onRefreshSync={() => void refreshAsdp(true)}
+            vesselFilter={vesselFilter}
+            onVesselFilterChange={setVesselFilter}
+            tuksLayerEnabled={tuksLayerEnabled}
+            onToggleTuksLayer={() => {
+              setAsdpLayerEnabled(true);
+              setTuksLayerEnabled((v) => !v);
+            }}
+            tpiLayerEnabled={tpiLayerEnabled}
+            onToggleTpiLayer={() => {
+              setAsdpLayerEnabled(true);
+              setTpiLayerEnabled((v) => !v);
+            }}
+            onSaveOverride={safeIsEffectiveAdmin ? onSaveAsdpScheduleOverride : undefined}
+            onResetOverride={safeIsEffectiveAdmin ? onResetAsdpScheduleOverride : undefined}
+            onFocusVessel={(vessel) => {
+              setFocusTarget({
+                lat: vessel.lat,
+                lng: vessel.lng,
+                zoom: 13,
+                label: `${vessel.vesselName} · ${vessel.directionLabel}`,
+                targetKind: 'asdp_vessel',
+                targetId: vessel.tripId,
+                focusNonce: Date.now(),
+              });
+            }}
+            onFocusBantenVessel={(vessel) => {
+              setFocusTarget({
+                lat: vessel.lat,
+                lng: vessel.lng,
+                zoom: 12,
+                label: `${vessel.vesselName} · ${vessel.corridorName}`,
+                targetKind: 'banten_vessel',
+                targetId: vessel.id,
+                focusNonce: Date.now(),
+              });
+            }}
+            onFocusPort={(port) => {
+              setAsdpLayerEnabled(true);
+              if (selectedPoskoId.startsWith('port:')) setSelectedPoskoId('ALL');
+              if (port.layerGroup === 'TUKS_JETTY') setTuksLayerEnabled(true);
+              if (port.layerGroup === 'TPI_KECIL') setTpiLayerEnabled(true);
+              setFocusTarget({
+                lat: port.lat,
+                lng: port.lng,
+                zoom: port.layerGroup === 'TPI_KECIL' ? 14 : 13,
+                label: `${port.name} (${port.categoryLabel})`,
+                targetKind: 'banten_port',
+                targetId: port.id,
+                focusNonce: Date.now(),
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {weatherModalOpen && (
+        <Suspense fallback={null}>
+          <BantenWeatherModal
+            open={weatherModalOpen}
+            onClose={() => setWeatherModalOpen(false)}
+            snapshot={weatherSnapshot}
+            loading={weatherLoading}
+            onRefresh={() => void refreshWeather(true)}
+            onFocusLocation={(lat, lng, label) =>
+              setFocusTarget({lat, lng, zoom: 12, label, focusNonce: Date.now()})
+            }
+          />
+        </Suspense>
+      )}
+
+      {flightScheduleModalOpen && (
+        <Suspense fallback={null}>
+          <FlightScheduleModal
+            open={flightScheduleModalOpen}
+            onClose={() => setFlightScheduleModalOpen(false)}
+            snapshot={flightSnapshot}
+            loading={flightSyncLoading}
+            isPublicReadOnly={!isAuthenticated}
+            onRefresh={() => void refreshFlights(true)}
+            onFocusFlight={(flight) => {
+              setFocusTarget({
+                lat: flight.lat,
+                lng: flight.lng,
+                zoom: 12,
+                label: `${flight.flightNumber} · ${flight.airline}`,
+                targetKind: 'flight',
+                targetId: flight.id,
+                focusNonce: Date.now(),
+              });
+            }}
+            onFocusAirport={(airportId) => {
+              const ap = BANTEN_AIRPORT_TERMINALS.find((a) => a.airportId === airportId);
+              setFocusTarget({
+                lat: ap?.lat ?? CGK_RUNWAY_CENTER.lat,
+                lng: ap?.lng ?? CGK_RUNWAY_CENTER.lng,
+                zoom: 13,
+                label: ap?.name ?? 'Bandara Soekarno-Hatta (CGK)',
+                targetKind: 'airport',
+                targetId: airportId,
+                focusNonce: Date.now(),
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {isAuthenticated && inputGuideOpen && (
+        <Suspense fallback={null}>
+          <InputGuidelinesModal
+            isOpen={inputGuideOpen}
+            onClose={() => setInputGuideOpen(false)}
+            activeOperationName={activeOperation?.name}
+          />
+        </Suspense>
+      )}
+
+      {tsunamiModalOpen && (
+        <Suspense fallback={null}>
+          <TsunamiEarlyWarningModal
+            open={tsunamiModalOpen}
+            onClose={() => setTsunamiModalOpen(false)}
+            snapshot={tsunamiSnapshot}
+            loading={tsunamiLoading}
+            isPublicReadOnly={!isAuthenticated}
+            simulationActive={isAuthenticated ? tsunamiSimulationActive : false}
+            onToggleSimulation={(next) => {
+              if (!isAuthenticated) return;
+              setTsunamiSimulationActive(next);
+              if (next) setTsunamiLayerEnabled(true);
+            }}
+            onRefresh={() => void refreshTsunami(true)}
+            onFocusMap={(target) => {
+              setTsunamiLayerEnabled(true);
+              setFocusTarget(target);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {fireModalOpen && (
+        <Suspense fallback={null}>
+          <FireHotspotModal
+            open={fireModalOpen}
+            onClose={() => setFireModalOpen(false)}
+            snapshot={fireSnapshot}
+            officerReports={safeOfficerFireReports}
+            loading={fireLoading}
+            isPublicReadOnly={!isAuthenticated}
+            simulationActive={isAuthenticated ? fireSimulationActive : false}
+            onToggleSimulation={(next) => {
+              if (!isAuthenticated) return;
+              setFireSimulationActive(next);
+              if (next) setFireLayerEnabled(true);
+            }}
+            onRefresh={() => void refreshFire(true)}
+            onFocusMap={(target) => {
+              setFireLayerEnabled(true);
+              setFocusTarget(target);
+            }}
+            canReportFire={canReportFire}
+            onOpenQuickReport={() => openQuickFireReport(null)}
+          />
+        </Suspense>
+      )}
+
+      {canReportFire && onSendPoskoChat && quickFireModalOpen && (
+        <Suspense fallback={null}>
+          <FireReportQuickModal
+            open={quickFireModalOpen}
+            onClose={() => setQuickFireModalOpen(false)}
+            poskos={activePoskos}
+            assignments={safeAssignments}
+            userBadge={userBadge}
+            isAdmin={safeIsEffectiveAdmin}
+            initialPosko={quickFirePrefillPosko}
+            onSendMessage={onSendPoskoChat}
+            onSubmitted={(lat, lng, label) => {
+              setFireLayerEnabled(true);
+              setFocusTarget({
+                lat,
+                lng,
+                zoom: 15,
+                label,
+                focusNonce: Date.now(),
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {canReportFreight && onSendPoskoChat && quickFreightModalOpen && (
+        <Suspense fallback={null}>
+          <FreightReportQuickModal
+            open={quickFreightModalOpen}
+            onClose={() => setQuickFreightModalOpen(false)}
+            poskos={activePoskos}
+            assignments={safeAssignments}
+            userBadge={userBadge}
+            isAdmin={safeIsEffectiveAdmin}
+            prefill={quickFreightPrefill}
+            onSendMessage={onSendPoskoChat}
+            onSubmitted={(lat, lng, label, pjlId) => {
+              setRailwayLayerEnabled(true);
+              setFreightLayerEnabled(true);
+              setFocusTarget({
+                lat,
+                lng,
+                zoom: 15,
+                label,
+                targetKind: pjlId ? 'pjl' : 'freight_report',
+                targetId: pjlId ?? undefined,
+                focusNonce: Date.now(),
+              });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Discreet Officer Login Modal (opened from caution-sign menu -> Akses Petugas) */}
+      {!isAuthenticated && officerLoginModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Akses Petugas"
+        >
+          <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-stone-700 rounded-3xl shadow-2xl w-full max-w-md p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="bg-white rounded-xl p-1.5 border border-slate-200 shrink-0">
+                  {logo}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 dark:text-stone-100">
+                    Akses Petugas
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-stone-400">
+                    Khusus pegawai &amp; petugas terdaftar
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOfficerLoginModalOpen(false)}
+                aria-label="Tutup dialog akses petugas"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {authError && (
+              <AuthErrorBanner
+                error={authError}
+                onTryRedirect={onSignInRedirect}
+                onClear={onClearAuthError}
+              />
+            )}
+
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={async () => {
+                setSigningIn(true);
+                try {
+                  await onSignIn();
+                } finally {
+                  setSigningIn(false);
+                }
+              }}
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
+            >
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>{signingIn ? 'Menghubungkan Akun...' : 'Masuk dengan Akun Google'}</span>
+            </button>
+
+            {onQuickVerificationLogin && (
+              <div className="pt-2 border-t border-slate-100 dark:border-stone-800 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickOpen((v) => !v);
+                    setQuickError(null);
+                  }}
+                  className="w-full py-2 px-3 rounded-xl bg-slate-50 dark:bg-stone-900 hover:bg-slate-100 dark:hover:bg-stone-800 border border-slate-200 dark:border-stone-700 text-slate-800 dark:text-stone-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-[#C23B26] dark:text-[#FF8A75]" />
+                  <span>Verifikasi Data Petugas</span>
+                </button>
+
+                {quickOpen && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setQuickError(null);
+                      setQuickLoading(true);
+                      try {
+                        const ok = await onQuickVerificationLogin(quickUsername, quickPassword);
+                        if (!ok) {
+                          setQuickError('Username atau kata sandi verifikasi tidak sesuai.');
+                        } else {
+                          setOfficerLoginModalOpen(false);
+                        }
+                      } finally {
+                        setQuickLoading(false);
+                      }
+                    }}
+                    className="rounded-2xl bg-slate-50 dark:bg-stone-900 border border-slate-200 dark:border-stone-700 p-3.5 space-y-2.5"
+                  >
+                    {quickError && (
+                      <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 px-3 py-2 text-[11px] font-semibold text-red-800 dark:text-red-200">
+                        {quickError}
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={quickUsername}
+                      onChange={(e) => setQuickUsername(e.target.value)}
+                      placeholder="Username"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-800 text-slate-900 dark:text-stone-100 border border-slate-300 dark:border-stone-700 rounded-xl"
+                    />
+                    <input
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      value={quickPassword}
+                      onChange={(e) => setQuickPassword(e.target.value)}
+                      placeholder="Kata sandi"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-800 text-slate-900 dark:text-stone-100 border border-slate-300 dark:border-stone-700 rounded-xl"
+                    />
+                    <button
+                      type="submit"
+                      disabled={quickLoading}
+                      className="w-full py-2 px-3 rounded-xl bg-[#1C1917] dark:bg-[#C23B26] hover:bg-stone-800 dark:hover:bg-[#A9311E] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{quickLoading ? 'Memeriksa...' : 'Lanjut Verifikasi'}</span>
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       <OfflineIndicator />

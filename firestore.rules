@@ -1068,10 +1068,10 @@ service cloud.firestore {
       }
     }
 
-    // Operations Collection (Major Holiday Events - Admin Only Write, Active Event Public Read)
+    // Operations Collection (Major Holiday Events - Admin Only Write, Verified Officer Read)
     match /operations/{operationId} {
-      allow get: if isValidId(operationId) && (isAdmin() || existing().status == 'active' || (isSignedIn() && existing().ownerUid == request.auth.uid));
-      allow list: if isBootstrappedAdmin() || resource.data.status == 'active' || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(operationId) && isVerifiedUser() && (isAdmin() || existing().status == 'active' || existing().ownerUid == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && (resource.data.status == 'active' || resource.data.ownerUid == request.auth.uid));
 
       allow create: if isValidId(operationId)
         && isVerifiedUser()
@@ -1098,10 +1098,10 @@ service cloud.firestore {
       allow delete: if isValidId(operationId) && isAdmin();
     }
 
-    // Posko / Pos Pam Collection (Admin Only Write, Active Posko/Simpul Public Map Read)
+    // Posko / Pos Pam Collection (Admin Only Write, Verified Officer Read)
     match /poskos/{poskoId} {
-      allow get: if isValidId(poskoId) && (isAdmin() || existing().isActive == true || (isSignedIn() && existing().ownerUid == request.auth.uid));
-      allow list: if isBootstrappedAdmin() || resource.data.isActive == true || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(poskoId) && isVerifiedUser() && (isAdmin() || existing().isActive == true || existing().ownerUid == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && (resource.data.isActive == true || resource.data.ownerUid == request.auth.uid));
 
       allow create: if isValidId(poskoId)
         && isVerifiedUser()
@@ -1133,10 +1133,10 @@ service cloud.firestore {
       allow delete: if isValidId(poskoId) && isAdmin();
     }
 
-    // Posko Officer Assignments (Admin Only Write, Signed-in Posko Dashboard Read)
+    // Posko Officer Assignments (Admin Only Write, Verified Officer Read)
     match /poskoAssignments/{assignmentId} {
-      allow get: if isValidId(assignmentId) && (isAdmin() || (isSignedIn() && (existing().isActive == true || existing().ownerUid == request.auth.uid)));
-      allow list: if isBootstrappedAdmin() || (isSignedIn() && (resource.data.isActive == true || resource.data.ownerUid == request.auth.uid));
+      allow get: if isValidId(assignmentId) && isVerifiedUser() && (isAdmin() || existing().isActive == true || existing().ownerUid == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && (resource.data.isActive == true || resource.data.ownerUid == request.auth.uid));
 
       allow create: if isValidId(assignmentId)
         && isVerifiedUser()
@@ -1175,17 +1175,20 @@ service cloud.firestore {
       allow delete: if isValidId(assignmentId) && isAdmin();
     }
 
-    // Daily Passenger Logs (Stasiun, Terminal, Pelabuhan, Bandara — Published Summary Public Read)
+    // Daily Passenger Logs (Stasiun, Terminal, Pelabuhan, Bandara — Verified Officers Only, Blocked for Public)
     match /passengerLogs/{logId} {
-      allow get: if isValidId(logId) && (
+      allow get: if isValidId(logId) && isVerifiedUser() && (
         isAdmin() ||
         existing().isPublished == true ||
-        (isSignedIn() && existing().recordedByUid == request.auth.uid)
+        existing().recordedByUid == request.auth.uid
       );
 
-      allow list: if isBootstrappedAdmin() ||
-        resource.data.isPublished == true ||
-        (isSignedIn() && resource.data.recordedByUid == request.auth.uid);
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedUser() && (
+          resource.data.isPublished == true ||
+          resource.data.recordedByUid == request.auth.uid
+        )
+      );
 
       allow create: if isValidId(logId)
         && isVerifiedUser()
@@ -1325,10 +1328,10 @@ service cloud.firestore {
       );
     }
 
-    // Shift Schedule Config (2 Shifts: 09:00-21:00 & 21:00-09:00, Admin editable, real-time sync)
+    // Shift Schedule Config (2 Shifts: 09:00-21:00 & 21:00-09:00, Admin editable, Verified Officer Read)
     match /shiftConfigs/{configId} {
-      allow get: if isValidId(configId) && configId == 'global';
-      allow list: if resource.data.id == 'global';
+      allow get: if isValidId(configId) && configId == 'global' && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.id == 'global';
 
       allow create: if isValidId(configId)
         && configId == 'global'
@@ -1621,10 +1624,10 @@ service cloud.firestore {
       allow delete: if isValidId(employeeId) && isVerifiedUser() && isAdmin();
     }
 
-    // Dishub Provinsi Banten Structural Officials (Public-safe hierarchy without NIP)
+    // Dishub Provinsi Banten Structural Officials (Verified Officer Read without NIP; Admin manages NIPs privately)
     match /orgOfficials/{officialId} {
-      allow get: if isValidId(officialId) && (isAdmin() || existing().isActive == true);
-      allow list: if isBootstrappedAdmin() || resource.data.isActive == true;
+      allow get: if isValidId(officialId) && isVerifiedUser() && (isAdmin() || existing().isActive == true);
+      allow list: if isBootstrappedAdmin() || (isVerifiedUser() && resource.data.isActive == true);
 
       allow create: if isValidId(officialId)
         && isVerifiedUser()

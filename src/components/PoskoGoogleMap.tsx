@@ -53,8 +53,9 @@ import {
 } from '../lib/validation';
 import type {LatLngPoint} from '../lib/bantenTraffic';
 import {
-  BANTEN_MASTER_RAILWAY_POLYLINE,
   BANTEN_RAILWAY_STATIONS,
+  KA_LOKAL_MERAK_POLYLINE,
+  KRL_RANGKASBITUNG_POLYLINE,
   findMatchingPjlStateForCoords,
   getPjlOverrideDocId,
   getStationOverrideDocId,
@@ -64,6 +65,8 @@ import {
 import {
   BANDARA_SOETTA_RAIL_POLYLINE,
   BANTEN_INDUSTRI_RAIL_POLYLINE,
+  DURI_TANAH_ABANG_RAIL_POLYLINE,
+  NONAKTIF_BANTEN_RAIL_CORRIDORS,
   TANGERANG_MAIN_RAIL_POLYLINE,
 } from '../lib/bantenFreightRail';
 import {
@@ -100,7 +103,7 @@ import {
   type MaritimeCorridorFeatureKind,
 } from '../lib/bantenMaritimeCorridors';
 import {
-  BANTEN_MAJOR_PORTS,
+  filterVisibleBantenPorts,
   getBantenPortById,
   matchVesselsForBantenPort,
 } from '../lib/bantenPorts';
@@ -365,6 +368,9 @@ interface PoskoGoogleMapProps {
   asdpLayerEnabled?: boolean;
   alkiLayerEnabled?: boolean;
   vesselFilter?: VesselLayerFilter;
+  tuksLayerEnabled?: boolean;
+  tpiLayerEnabled?: boolean;
+  selectedPortId?: string | null;
   onOpenAsdpSchedule?: () => void;
   weatherSnapshot?: BantenWeatherSnapshot | null;
   weatherLayerEnabled?: boolean;
@@ -578,7 +584,7 @@ function GoogleMapImperativeLayers({
     };
   }, [map, mapsLib, poskos]);
 
-  // Render Classic Curved OSM Railway Corridor Polylines (Tanah Abang–Rangkasbitung–Merak + Tangerang + SHIA + Industri)
+  // Render Curved OSM Railway Polylines: KRL (THB↔RK double track), KA Lokal Merak (RK↔MER single track), Tangerang, SHIA, Industri
   useEffect(() => {
     for (const line of railPolylinesRef.current) {
       line.setMap(null);
@@ -647,8 +653,11 @@ function GoogleMapImperativeLayers({
       );
     };
 
-    // Banten Main Line (Tanah Abang – Rangkasbitung – Serang – Cilegon – Krenceng – Merak)
-    pushStyledRailLine(BANTEN_MASTER_RAILWAY_POLYLINE, '#334155', '#F8FAFC');
+    // KRL Commuter Line (Tanah Abang ↔ Rangkasbitung · Double Track)
+    pushStyledRailLine(KRL_RANGKASBITUNG_POLYLINE, '#334155', '#F8FAFC');
+
+    // KA Lokal Merak (Rangkasbitung ↔ Merak · Single Track, transit di St. Rangkasbitung)
+    pushStyledRailLine(KA_LOKAL_MERAK_POLYLINE, '#0369A1', '#E0F2FE');
 
     // Tangerang Main Corridor (Poris – Batu Ceper – Tanah Tinggi – Tangerang)
     pushStyledRailLine(TANGERANG_MAIN_RAIL_POLYLINE, '#0F766E', '#F0FDFA');
@@ -656,14 +665,95 @@ function GoogleMapImperativeLayers({
     // Bandara Soekarno-Hatta Branch (Batu Ceper – Perimeter Selatan – Bandara SHIA)
     pushStyledRailLine(BANDARA_SOETTA_RAIL_POLYLINE, '#0891B2', '#ECFEFF', -0.25);
 
+    // Kalideres – Rawa Buaya – Pesing – Grogol – Duri – Tanah Abang Connector
+    pushStyledRailLine(DURI_TANAH_ABANG_RAIL_POLYLINE, '#0891B2', '#ECFEFF', -0.25);
+
     // Banten Industrial Freight Spur (Krenceng – Cigading) when freightLayerEnabled
     if (freightLayerEnabled) {
       pushStyledRailLine(BANTEN_INDUSTRI_RAIL_POLYLINE, '#92400E', '#FEF08A', -0.2);
     }
 
+    // Jalur Non-Aktif (Jalur Mati) wilayah Banten: garis putus-putus abu-abu tanpa kereta bergerak
+    const nonAktifInfoWindow = new mapsLib.InfoWindow();
+    let pinnedNonAktif = false;
+    const closeListener = nonAktifInfoWindow.addListener('closeclick', () => {
+      pinnedNonAktif = false;
+    });
+    const showNonAktifTooltip = (
+      corridorLabel: string,
+      latLng: google.maps.LatLng | null,
+      pin: boolean
+    ) => {
+      const content = document.createElement('div');
+      content.style.fontSize = '12px';
+      content.style.lineHeight = '1.35';
+      const titleEl = document.createElement('div');
+      titleEl.style.fontWeight = '700';
+      titleEl.style.color = '#334155';
+      titleEl.textContent = 'Non-Aktif';
+      const labelEl = document.createElement('div');
+      labelEl.style.color = '#475569';
+      labelEl.style.marginTop = '2px';
+      labelEl.textContent = corridorLabel;
+      content.appendChild(titleEl);
+      content.appendChild(labelEl);
+      nonAktifInfoWindow.setContent(content);
+      if (latLng) {
+        nonAktifInfoWindow.setPosition(latLng);
+      }
+      pinnedNonAktif = pin;
+      nonAktifInfoWindow.open({map});
+    };
+    const listeners: google.maps.MapsEventListener[] = [closeListener];
+    for (const corridor of NONAKTIF_BANTEN_RAIL_CORRIDORS) {
+      const deadLine = new mapsLib.Polyline({
+        map,
+        path: [...corridor.coords],
+        geodesic: false,
+        strokeColor: '#64748B',
+        strokeOpacity: 0,
+        strokeWeight: 6,
+        clickable: true,
+        zIndex: 18,
+        icons: [
+          {
+            icon: {
+              path: 'M 0,-1 0,1',
+              strokeOpacity: 0.72,
+              strokeWeight: 2.6,
+              scale: 2.6,
+              strokeColor: '#64748B',
+            },
+            offset: '0',
+            repeat: '12px',
+          },
+        ],
+      });
+      listeners.push(
+        deadLine.addListener('mouseover', (evt: google.maps.MapMouseEvent) => {
+          if (!pinnedNonAktif) {
+            showNonAktifTooltip(corridor.label, evt.latLng ?? null, false);
+          }
+        }),
+        deadLine.addListener('mouseout', () => {
+          if (!pinnedNonAktif) {
+            nonAktifInfoWindow.close();
+          }
+        }),
+        deadLine.addListener('click', (evt: google.maps.MapMouseEvent) => {
+          showNonAktifTooltip(corridor.label, evt.latLng ?? null, true);
+        })
+      );
+      created.push(deadLine);
+    }
+
     railPolylinesRef.current = created;
 
     return () => {
+      nonAktifInfoWindow.close();
+      for (const listener of listeners) {
+        listener.remove();
+      }
       for (const line of created) {
         line.setMap(null);
       }
@@ -1144,7 +1234,7 @@ function GoogleMapImperativeLayers({
   return null;
 }
 
-export function PoskoGoogleMap({
+function PoskoGoogleMapInner({
   poskos,
   attendances,
   assignments = [],
@@ -1177,6 +1267,9 @@ export function PoskoGoogleMap({
   asdpLayerEnabled = true,
   alkiLayerEnabled = true,
   vesselFilter = 'ALL',
+  tuksLayerEnabled = true,
+  tpiLayerEnabled = false,
+  selectedPortId = null,
   onOpenAsdpSchedule,
   weatherSnapshot = null,
   weatherLayerEnabled = true,
@@ -1946,7 +2039,7 @@ export function PoskoGoogleMap({
                         style={{borderColor: beaconColor}}
                       />
                       <div
-                        className={`relative z-10 px-2.5 py-1.5 rounded-xl border-2 shadow-sm bg-white/38 backdrop-blur-xs flex items-center gap-2 whitespace-nowrap transition-transform duration-150 ${
+                        className={`relative z-10 px-2.5 py-1.5 rounded-xl border-2 shadow-sm bg-white/92 flex items-center gap-2 whitespace-nowrap transition-transform duration-150 ${
                           isPjlBlinking
                             ? 'dishub-pjl-danger-blink'
                             : canAdminDrag
@@ -2050,7 +2143,7 @@ export function PoskoGoogleMap({
                         </div>
                       </div>
                       <div
-                        className="relative z-10 w-3 h-3 rotate-45 -mt-1.5 border-r-2 border-b-2 bg-white/40 backdrop-blur-xs"
+                        className="relative z-10 w-3 h-3 rotate-45 -mt-1.5 border-r-2 border-b-2 bg-white/92"
                         style={{borderColor: borderStroke}}
                       />
                       <span
@@ -2094,7 +2187,7 @@ export function PoskoGoogleMap({
                     />
                   ) : (
                     <div
-                      className={`translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-full border-2 text-[11px] font-bold shadow-sm backdrop-blur-[2px] transition-transform cursor-pointer select-none ${
+                      className={`translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-full border-2 text-[11px] font-bold shadow-sm transition-transform cursor-pointer select-none ${
                         isSelected ? 'scale-125 ring-2 ring-slate-900/30' : 'hover:scale-110'
                       }`}
                       style={{
@@ -2145,7 +2238,7 @@ export function PoskoGoogleMap({
                       }`}
                     >
                       <div
-                        className="px-2 py-0.5 rounded-full border-2 border-white/75 shadow-sm backdrop-blur-[2px] text-[10px] font-bold text-white whitespace-nowrap"
+                        className="px-2 py-0.5 rounded-full border-2 border-white/85 shadow-sm text-[10px] font-bold text-white whitespace-nowrap"
                         style={{backgroundColor: `${dotColor}80`}}
                       >
                         Patroli · {msg.condition}
@@ -2168,7 +2261,7 @@ export function PoskoGoogleMap({
                 title="Titik Pos Pam Baru"
               >
                 <div className="flex flex-col items-center pointer-events-none">
-                  <div className="px-2 py-0.5 rounded bg-amber-600/65 backdrop-blur-xs text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
+                  <div className="px-2 py-0.5 rounded bg-amber-600/92 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap">
                     Titik Pos Pam Baru
                   </div>
                   <div className="w-3.5 h-3.5 rounded-full bg-amber-500/75 border-2 border-white/80 shadow mt-0.5" />
@@ -2296,7 +2389,23 @@ export function PoskoGoogleMap({
                       key={train.tripId}
                       position={{lat: train.lat, lng: train.lng}}
                       zIndex={isFocusHighlighted ? 3100 : isSelected ? 2900 : train.isFreight ? 2050 : 1950}
-                      title={`${train.trainNumber} (${train.trainName}) · ${train.routeLabel}`}
+                      title={`${train.trainNumber} (${train.trainName}) · ${train.routeLabel}${
+                        train.waitingForCrossing && train.crossingStatusText
+                          ? ` · ${train.crossingStatusText}${
+                              train.crossingOpponentNumber
+                                ? ` · ${train.trainNumber} vs ${train.crossingOpponentNumber}${
+                                    train.crossingOpponentDirectionLabel
+                                      ? ` (${train.crossingOpponentDirectionLabel})`
+                                      : ''
+                                  }`
+                                : ''
+                            }${
+                              train.holdStationId || train.blockingTrainId
+                                ? ` [${train.holdStationId || '-'} ← ${train.blockingTrainId || '-'}]`
+                                : ''
+                            }`
+                          : ''
+                      }`}
                       onClick={() => {
                         if (onMapPick) {
                           onMapPick({
@@ -2352,15 +2461,33 @@ export function PoskoGoogleMap({
                   );
                 })}
 
-            {/* Pelabuhan Penyeberangan/Umum (Merak, BBJ, Ciwandan, KBS) & 7 TUKS Kapasitas Besar */}
+            {/* Pelabuhan Utama, Perikanan, TUKS & Jetty Prioritas, serta Sub-Layer Opsional TPI */}
             {asdpLayerEnabled &&
-              BANTEN_MAJOR_PORTS.map((port) => {
+              filterVisibleBantenPorts({
+                selectedPortId,
+                tuksLayerEnabled,
+                tpiLayerEnabled,
+              }).map((port) => {
                 const isSelected =
                   selectedItem?.kind === 'banten_port' && selectedItem.portId === port.id;
                 const isFocusHighlighted =
                   activeFocusHighlight?.targetKind === 'banten_port' &&
                   activeFocusHighlight.targetId === port.id;
+                if (
+                  port.layerGroup === 'TPI_KECIL' &&
+                  mapZoom < 10 &&
+                  !isSelected &&
+                  !isFocusHighlighted
+                ) {
+                  return null;
+                }
                 const sync = matchVesselsForBantenPort(port, asdpSnapshot);
+                const basePortZ =
+                  (port.layerGroup === 'TPI_KECIL'
+                    ? 1815
+                    : port.layerGroup === 'TUKS_JETTY'
+                      ? 1855
+                      : 1890) + (sync.dockedCount > 0 ? 25 : 0);
                 return (
                   <AdvancedMarker
                     key={`port-${port.id}`}
@@ -2369,10 +2496,8 @@ export function PoskoGoogleMap({
                       isFocusHighlighted
                         ? 3100
                         : isSelected
-                          ? 2948
-                          : port.category === 'TUKS_BESAR'
-                            ? 1660
-                            : 1690
+                          ? 2960
+                          : basePortZ
                     }
                     title={`${port.name} (${port.categoryLabel}) · ${port.operator}`}
                     onClick={() => {
@@ -2389,6 +2514,7 @@ export function PoskoGoogleMap({
                     <BantenPortMarkerBadge
                       port={port}
                       activeVesselsCount={sync.matches.length}
+                      dockedCount={sync.dockedCount}
                       selected={isSelected || isFocusHighlighted}
                       compact={mapZoom <= 11 && !isSelected && !isFocusHighlighted}
                     />
@@ -2427,10 +2553,10 @@ export function PoskoGoogleMap({
                       isFocusHighlighted
                         ? 3100
                         : isSelected
-                          ? 2950
+                          ? 2970
                           : vessel.status === 'BERLAYAR'
                             ? 1980
-                            : 1780
+                            : 1620
                     }
                     title={`${vessel.vesselName} (${vessel.dermagaLabel}) · ${vessel.statusLabel}`}
                     onClick={() => {
@@ -2462,11 +2588,22 @@ export function PoskoGoogleMap({
                 const isFocusHighlighted =
                   activeFocusHighlight?.targetKind === 'banten_vessel' &&
                   activeFocusHighlight.targetId === vessel.id;
+                const isDockedVessel =
+                  vessel.speedKnots < 1.5 ||
+                  /SANDAR|TAMBAT|BONGKAR/i.test(vessel.navStatusLabel);
                 return (
                   <AdvancedMarker
                     key={vessel.id}
                     position={{lat: vessel.lat, lng: vessel.lng}}
-                    zIndex={isFocusHighlighted ? 3100 : isSelected ? 2945 : 1740}
+                    zIndex={
+                      isFocusHighlighted
+                        ? 3100
+                        : isSelected
+                          ? 2965
+                          : isDockedVessel
+                            ? 1610
+                            : 1740
+                    }
                     title={`${vessel.vesselName} (${vessel.categoryLabel}) · ${vessel.speedKnots.toFixed(1)} kt`}
                     onClick={() => {
                       if (onMapPick) {
@@ -3137,158 +3274,169 @@ export function PoskoGoogleMap({
 
                     <PoskoWeatherBadge posko={selectedItem.data} weather={weatherSnapshot} />
 
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => setPoskoPopupTab('chat')}
-                        className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                          poskoPopupTab === 'chat'
-                            ? 'bg-white text-[#C23B26] shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                        <span>Chat Lalin ({selectedPoskoChats.length})</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPoskoPopupTab('info')}
-                        className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                          poskoPopupTab === 'info'
-                            ? 'bg-white text-sky-800 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Users className="w-3.5 h-3.5 shrink-0" />
-                        <span>Petugas ({selectedPoskoAssignments.length})</span>
-                      </button>
-                    </div>
-
-                    {poskoPopupTab === 'chat' ? (
-                      <PoskoChatPopupPanel
-                        posko={selectedItem.data}
-                        poskos={poskos}
-                        assignments={assignments}
-                        userBadge={userBadge}
-                        messages={selectedPoskoChats}
-                        isAuthenticated={isAuthenticated}
-                        currentUserUid={currentUserUid}
-                        isAdmin={isAdmin}
-                        effectiveDutyCategory={effectiveDutyCategory}
-                        onSendMessage={onSendPoskoChat}
-                        onDeleteMessage={onDeletePoskoChat}
-                        onBackupChatToDrive={onBackupChatToDrive}
-                        backingUpChatId={backingUpChatId}
-                        onOpenQuickFireReport={onOpenQuickFireReport}
-                        onOpenQuickFreightReport={
-                          onOpenQuickFreightReport
-                            ? (posko) => onOpenQuickFreightReport({posko})
-                            : undefined
-                        }
-                      />
-                    ) : (
-                      <div className="space-y-2">
-                        <div className="text-xs text-slate-700">
-                          Koordinator:{' '}
-                          <span className="font-semibold text-slate-900">
-                            {selectedItem.data.commanderName}
-                          </span>
+                    {isAuthenticated ? (
+                      <>
+                        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => setPoskoPopupTab('chat')}
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                              poskoPopupTab === 'chat'
+                                ? 'bg-white text-[#C23B26] shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                            <span>Chat Lalin ({selectedPoskoChats.length})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPoskoPopupTab('info')}
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                              poskoPopupTab === 'info'
+                                ? 'bg-white text-sky-800 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <Users className="w-3.5 h-3.5 shrink-0" />
+                            <span>Petugas ({selectedPoskoAssignments.length})</span>
+                          </button>
                         </div>
 
-                        <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                          <div className="text-[11px] font-semibold text-slate-800 flex items-center justify-between gap-1.5">
-                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                              <Users className="w-3.5 h-3.5 text-sky-700 shrink-0" />
-                              <span className="truncate">
-                                {isPassengerLocationType(selectedItem.data.type)
-                                  ? `Petugas Pengisian Data (${selectedPoskoAssignments.length})`
-                                  : `Nama Petugas Pos Pam (${selectedPoskoAssignments.length})`}
+                        {poskoPopupTab === 'chat' ? (
+                          <PoskoChatPopupPanel
+                            posko={selectedItem.data}
+                            poskos={poskos}
+                            assignments={assignments}
+                            userBadge={userBadge}
+                            messages={selectedPoskoChats}
+                            isAuthenticated={isAuthenticated}
+                            currentUserUid={currentUserUid}
+                            isAdmin={isAdmin}
+                            effectiveDutyCategory={effectiveDutyCategory}
+                            onSendMessage={onSendPoskoChat}
+                            onDeleteMessage={onDeletePoskoChat}
+                            onBackupChatToDrive={onBackupChatToDrive}
+                            backingUpChatId={backingUpChatId}
+                            onOpenQuickFireReport={onOpenQuickFireReport}
+                            onOpenQuickFreightReport={
+                              onOpenQuickFreightReport
+                                ? (posko) => onOpenQuickFreightReport({posko})
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="text-xs text-slate-700">
+                              Koordinator:{' '}
+                              <span className="font-semibold text-slate-900">
+                                {selectedItem.data.commanderName}
                               </span>
-                            </span>
-                            <span className="text-[10px] font-medium text-sky-700 shrink-0">
-                              {activeScheduleInfo.activeShift.shortName} (
-                              {activeScheduleInfo.activeShift.windowLabel})
-                            </span>
-                          </div>
-                          {selectedPoskoAssignments.length > 0 ? (
-                            <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                              {selectedPoskoAssignments.map((asg, idx) => {
-                                const officerAtt = getOfficerAttendanceForActiveShift({
-                                  poskoId: selectedItem.data.id,
-                                  officerName: asg.officerName,
-                                  officerNip: asg.nip,
-                                  attendances,
-                                  operation: activeOperation,
-                                  shiftConfig,
-                                  now: scheduleClockNow,
-                                });
-                                const isOfficerPresent = Boolean(officerAtt);
-                                return (
-                                  <div
-                                    key={asg.id}
-                                    className="text-xs flex items-baseline justify-between gap-2"
-                                  >
-                                    <span
-                                      className={`truncate ${
-                                        isOfficerPresent
-                                          ? 'font-semibold text-blue-700'
-                                          : 'font-medium text-slate-500'
-                                      }`}
-                                    >
-                                      {idx + 1}. {asg.officerName}
-                                    </span>
-                                    <span
-                                      className={`text-[10px] shrink-0 font-semibold ${
-                                        isOfficerPresent ? 'text-blue-700' : 'text-slate-400'
-                                      }`}
-                                    >
-                                      {isOfficerPresent ? 'Hadir' : 'Belum Hadir'} ·{' '}
-                                      {formatShortShiftLabel(asg.shift)}
-                                    </span>
-                                  </div>
-                                );
-                              })}
                             </div>
-                          ) : (
-                            <div className="text-[11px] text-slate-500">
-                              Belum ada petugas terjadwal pada{' '}
-                              {activeScheduleInfo.activeShift.shortName} (
-                              {activeScheduleInfo.activeShift.windowLabel}) di{' '}
-                              {isPassengerLocationType(selectedItem.data.type)
-                                ? 'lokasi'
-                                : 'Pos Pam'}{' '}
-                              ini.
-                            </div>
-                          )}
-                        </div>
 
-                        {selectedPoskoAttendances.length > 0 && (
-                          <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                            <div className="text-[11px] font-semibold text-blue-700">
-                              Absensi Geotag Shift Ini ({selectedPoskoAttendances.length}):
-                            </div>
-                            <div className="max-h-24 overflow-y-auto space-y-0.5 pr-1">
-                              {selectedPoskoAttendances.map((att) => (
-                                <div
-                                  key={att.id}
-                                  className="text-[11px] flex items-center justify-between gap-2"
-                                >
-                                  <span className="truncate font-semibold text-blue-700">
-                                    • {att.officerName}
+                            <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                              <div className="text-[11px] font-semibold text-slate-800 flex items-center justify-between gap-1.5">
+                                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                                  <Users className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                                  <span className="truncate">
+                                    {isPassengerLocationType(selectedItem.data.type)
+                                      ? `Petugas Pengisian Data (${selectedPoskoAssignments.length})`
+                                      : `Nama Petugas Pos Pam (${selectedPoskoAssignments.length})`}
                                   </span>
-                                  <span className="text-[10px] text-blue-600 font-medium shrink-0">
-                                    {att.dutyStatus} ·{' '}
-                                    {formatRelativeTimeId(att.createdAt || att.capturedAtIso)}
-                                  </span>
+                                </span>
+                                <span className="text-[10px] font-medium text-sky-700 shrink-0">
+                                  {activeScheduleInfo.activeShift.shortName} (
+                                  {activeScheduleInfo.activeShift.windowLabel})
+                                </span>
+                              </div>
+                              {selectedPoskoAssignments.length > 0 ? (
+                                <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                                  {selectedPoskoAssignments.map((asg, idx) => {
+                                    const officerAtt = getOfficerAttendanceForActiveShift({
+                                      poskoId: selectedItem.data.id,
+                                      officerName: asg.officerName,
+                                      officerNip: asg.nip,
+                                      attendances,
+                                      operation: activeOperation,
+                                      shiftConfig,
+                                      now: scheduleClockNow,
+                                    });
+                                    const isOfficerPresent = Boolean(officerAtt);
+                                    return (
+                                      <div
+                                        key={asg.id}
+                                        className="text-xs flex items-baseline justify-between gap-2"
+                                      >
+                                        <span
+                                          className={`truncate ${
+                                            isOfficerPresent
+                                              ? 'font-semibold text-blue-700'
+                                              : 'font-medium text-slate-500'
+                                          }`}
+                                        >
+                                          {idx + 1}. {asg.officerName}
+                                        </span>
+                                        <span
+                                          className={`text-[10px] shrink-0 font-semibold ${
+                                            isOfficerPresent ? 'text-blue-700' : 'text-slate-400'
+                                          }`}
+                                        >
+                                          {isOfficerPresent ? 'Hadir' : 'Belum Hadir'} ·{' '}
+                                          {formatShortShiftLabel(asg.shift)}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
-                              ))}
+                              ) : (
+                                <div className="text-[11px] text-slate-500">
+                                  Belum ada petugas terjadwal pada{' '}
+                                  {activeScheduleInfo.activeShift.shortName} (
+                                  {activeScheduleInfo.activeShift.windowLabel}) di{' '}
+                                  {isPassengerLocationType(selectedItem.data.type)
+                                    ? 'lokasi'
+                                    : 'Pos Pam'}{' '}
+                                  ini.
+                                </div>
+                              )}
+                            </div>
+
+                            {selectedPoskoAttendances.length > 0 && (
+                              <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                                <div className="text-[11px] font-semibold text-blue-700">
+                                  Absensi Geotag Shift Ini ({selectedPoskoAttendances.length}):
+                                </div>
+                                <div className="max-h-24 overflow-y-auto space-y-0.5 pr-1">
+                                  {selectedPoskoAttendances.map((att) => (
+                                    <div
+                                      key={att.id}
+                                      className="text-[11px] flex items-center justify-between gap-2"
+                                    >
+                                      <span className="truncate font-semibold text-blue-700">
+                                        • {att.officerName}
+                                      </span>
+                                      <span className="text-[10px] text-blue-600 font-medium shrink-0">
+                                        {att.dutyStatus} ·{' '}
+                                        {formatRelativeTimeId(att.createdAt || att.capturedAtIso)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="text-[11px] font-mono tabular-nums text-slate-500 pt-1.5 border-t border-slate-200">
+                              {selectedItem.data.lat.toFixed(6)}, {selectedItem.data.lng.toFixed(6)} · R{' '}
+                              {selectedItem.data.radiusMeters}m
                             </div>
                           </div>
                         )}
-
-                        <div className="text-[11px] font-mono tabular-nums text-slate-500 pt-1.5 border-t border-slate-200">
-                          {selectedItem.data.lat.toFixed(6)}, {selectedItem.data.lng.toFixed(6)} · R{' '}
-                          {selectedItem.data.radiusMeters}m
+                      </>
+                    ) : (
+                      <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200 space-y-1">
+                        <div>Titik simpul transportasi umum wilayah Banten (informasi publik).</div>
+                        <div className="font-mono tabular-nums text-[10.5px] text-slate-500">
+                          {selectedItem.data.lat.toFixed(5)}, {selectedItem.data.lng.toFixed(5)}
                         </div>
                       </div>
                     )}
@@ -3483,3 +3631,5 @@ export function PoskoGoogleMap({
     </div>
   );
 }
+
+export const PoskoGoogleMap = React.memo(PoskoGoogleMapInner);

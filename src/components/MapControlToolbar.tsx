@@ -3,6 +3,8 @@ import {
   Clock,
   CloudSun,
   Compass,
+  Factory,
+  Fish,
   Flame,
   Move,
   Package,
@@ -18,6 +20,7 @@ import {type VesselLayerFilter} from '../lib/bantenAis';
 
 export interface MapControlToolbarProps {
   variant?: 'floating' | 'sheet';
+  isPublicReadOnly?: boolean;
   mapEngine: MapEngineOption;
   onSelectMapEngine: (engine: MapEngineOption) => void;
   showPosGroup: boolean;
@@ -36,6 +39,12 @@ export interface MapControlToolbarProps {
   onChangeVesselFilter: (filter: VesselLayerFilter) => void;
   alkiLayerEnabled: boolean;
   onToggleAlkiLayer: () => void;
+  tuksLayerEnabled?: boolean;
+  onToggleTuksLayer?: () => void;
+  tuksCount?: number;
+  tpiLayerEnabled?: boolean;
+  onToggleTpiLayer?: () => void;
+  tpiCount?: number;
   flightLayerEnabled: boolean;
   onToggleFlightLayer: () => void;
   flightCount: number;
@@ -72,10 +81,14 @@ export interface MapControlToolbarProps {
   asdpAisLive: boolean;
   onOpenAsdpSchedule: () => void;
   onOpenFlightSchedule: () => void;
+  transportSyncing?: boolean;
+  transportSyncTooltip?: string;
+  onSyncAllTransport?: () => void;
 }
 
 export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
   variant = 'floating',
+  isPublicReadOnly = false,
   mapEngine,
   onSelectMapEngine,
   showPosGroup,
@@ -94,6 +107,12 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
   onChangeVesselFilter,
   alkiLayerEnabled,
   onToggleAlkiLayer,
+  tuksLayerEnabled = true,
+  onToggleTuksLayer,
+  tuksCount = 13,
+  tpiLayerEnabled = false,
+  onToggleTpiLayer,
+  tpiCount = 9,
   flightLayerEnabled,
   onToggleFlightLayer,
   flightCount,
@@ -130,6 +149,9 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
   asdpAisLive,
   onOpenAsdpSchedule,
   onOpenFlightSchedule,
+  transportSyncing = false,
+  transportSyncTooltip,
+  onSyncAllTransport,
 }) => {
   const isSheet = variant === 'sheet';
 
@@ -198,28 +220,32 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
         </div>
       </div>
 
-      {/* 2. Pos Pam & Simpul */}
+      {/* 2. Pos Pam & Simpul / Simpul Umum */}
       <div className={groupBoxClass}>
-        <span className={groupTitleClass}>2. Pos Pam &amp; Simpul</span>
+        <span className={groupTitleClass}>
+          {isPublicReadOnly ? '2. Simpul Umum' : '2. Pos Pam & Simpul'}
+        </span>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onTogglePosGroup}
-            className={`${btnBase} ${
-              showPosGroup
-                ? isSheet
-                  ? 'bg-orange-50 dark:bg-orange-950/50 text-slate-900 dark:text-stone-100 border-orange-300 dark:border-orange-700'
-                  : 'bg-white/90 dark:bg-stone-900/90 text-slate-900 dark:text-stone-100 border-orange-300/80 dark:border-orange-700/70'
-                : `${inactiveBtnClass} line-through opacity-75`
-            }`}
-          >
-            <img
-              src="/assets/aistudio/Perhubungan_Shield_Emblem_f9b09dd0.png"
-              alt="Pos Pam"
-              className="w-3.5 h-3.5 object-contain shrink-0"
-            />
-            <span>Pos Pam ({posPamCount})</span>
-          </button>
+          {!isPublicReadOnly && (
+            <button
+              type="button"
+              onClick={onTogglePosGroup}
+              className={`${btnBase} ${
+                showPosGroup
+                  ? isSheet
+                    ? 'bg-orange-50 dark:bg-orange-950/50 text-slate-900 dark:text-stone-100 border-orange-300 dark:border-orange-700'
+                    : 'bg-white/90 dark:bg-stone-900/90 text-slate-900 dark:text-stone-100 border-orange-300/80 dark:border-orange-700/70'
+                  : `${inactiveBtnClass} line-through opacity-75`
+              }`}
+            >
+              <img
+                src="/assets/aistudio/Perhubungan_Shield_Emblem_f9b09dd0.png"
+                alt="Pos Pam"
+                className="w-3.5 h-3.5 object-contain shrink-0"
+              />
+              <span>Pos Pam ({posPamCount})</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -240,7 +266,7 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             <span>Simpul ({dataHubCount})</span>
           </button>
 
-          {isAdmin && (
+          {!isPublicReadOnly && isAdmin && (
             <button
               type="button"
               onClick={onToggleAdminDragMode}
@@ -322,6 +348,38 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             <Compass className="w-3 h-3 shrink-0" />
             <span>ALKI 1 &amp; TSS</span>
           </button>
+
+          {onToggleTuksLayer && (
+            <button
+              type="button"
+              onClick={onToggleTuksLayer}
+              title="Tampilkan/sembunyikan sub-layer TUKS & Jetty Industri prioritas (Bojonegara, Cilegon, Lontar, Bayah)"
+              className={`${btnBase} ${
+                tuksLayerEnabled
+                  ? 'bg-amber-700 hover:bg-amber-800 text-white border-amber-400/80'
+                  : `${inactiveBtnClass} line-through opacity-75`
+              }`}
+            >
+              <Factory className="w-3 h-3 shrink-0" />
+              <span className="font-mono tabular-nums">TUKS &amp; Jetty ({tuksCount})</span>
+            </button>
+          )}
+
+          {onToggleTpiLayer && (
+            <button
+              type="button"
+              onClick={onToggleTpiLayer}
+              title="Sub-layer opsional TPI / Pangkalan Kecil (default nonaktif di zoom jauh)"
+              className={`${btnBase} ${
+                tpiLayerEnabled
+                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-400/80'
+                  : `${inactiveBtnClass} opacity-85`
+              }`}
+            >
+              <Fish className="w-3 h-3 shrink-0" />
+              <span className="font-mono tabular-nums">TPI Kecil ({tpiCount})</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -383,7 +441,7 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             </button>
           )}
 
-          {railwayLayerEnabled && freightLayerEnabled && onToggleFreightSim && (
+          {!isPublicReadOnly && railwayLayerEnabled && freightLayerEnabled && onToggleFreightSim && (
             <button
               type="button"
               onClick={onToggleFreightSim}
@@ -399,7 +457,7 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             </button>
           )}
 
-          {canReportFreight && onOpenQuickFreightReport && (
+          {!isPublicReadOnly && canReportFreight && onOpenQuickFreightReport && (
             <button
               type="button"
               onClick={onOpenQuickFreightReport}
@@ -508,7 +566,7 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             </button>
           )}
 
-          {canReportFire && onOpenQuickFireReport && (
+          {!isPublicReadOnly && canReportFire && onOpenQuickFireReport && (
             <button
               type="button"
               onClick={onOpenQuickFireReport}
@@ -556,7 +614,7 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
                   : 'bg-sky-100 dark:bg-sky-900/60 text-sky-800 dark:text-sky-200'
               }`}
             >
-              {asdpAisLive ? 'LIVE' : 'SIM'}
+              {asdpAisLive ? 'LIVE' : isPublicReadOnly ? 'JADWAL' : 'SIM'}
             </span>
           </button>
 
@@ -569,6 +627,26 @@ export const MapControlToolbar: React.FC<MapControlToolbarProps> = ({
             <Plane className="w-3 h-3 text-teal-600 shrink-0" />
             <span>Jadwal Bandara</span>
           </button>
+
+          {onSyncAllTransport && (
+            <button
+              type="button"
+              disabled={transportSyncing}
+              onClick={onSyncAllTransport}
+              title={
+                transportSyncTooltip ||
+                'Sinkronkan jadwal Kereta (KAI), Laut (ASDP/AIS), & Udara (CGK/PCB/BTO) secara bersamaan'
+              }
+              className={`${btnBase} bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800 disabled:opacity-60`}
+            >
+              <RefreshCw
+                className={`w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0 ${
+                  transportSyncing ? 'animate-spin' : ''
+                }`}
+              />
+              <span>Sinkron 3 Moda</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

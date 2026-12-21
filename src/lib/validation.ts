@@ -2557,7 +2557,6 @@ export function isPoskoActiveForSptSchedule(params: {
 }): boolean {
   const {posko} = params;
   if (posko.isActive === false) return false;
-  if (posko.id.startsWith('preview_pos_')) return true;
 
   const op =
     (params.operation && params.operation.id === posko.operationId
@@ -2567,20 +2566,19 @@ export function isPoskoActiveForSptSchedule(params: {
     params.operation ||
     null;
 
+  if (!op || op.status !== 'active') return false;
+
   const schedule = getActiveScheduleDateAndShift({
     operation: op,
     shiftConfig: params.shiftConfig,
     now: params.now,
   });
 
-  if (op) {
-    if (op.status !== 'active') return false;
-    if (
-      schedule.operationEffectiveDates.length > 0 &&
-      !schedule.operationEffectiveDates.includes(schedule.operationalDate)
-    ) {
-      return false;
-    }
+  if (
+    schedule.operationEffectiveDates.length === 0 ||
+    !schedule.operationEffectiveDates.includes(schedule.operationalDate)
+  ) {
+    return false;
   }
 
   const poskoAssignments = (params.assignments || []).filter(

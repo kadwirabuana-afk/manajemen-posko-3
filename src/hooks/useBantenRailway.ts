@@ -10,7 +10,10 @@ import {
   type TrainScheduleTrip,
 } from '../lib/bantenRailway';
 import {enrichRailwaySnapshotWithTangerangAndFreight} from '../lib/bantenFreightRail';
-import {subscribeBackgroundInterval} from '../lib/backgroundTicker';
+import {
+  subscribeBackgroundInterval,
+  subscribeSyncedClockTick,
+} from '../lib/backgroundTicker';
 import type {Posko, PoskoChatMessage} from '../types/posko';
 
 const DEFAULT_TICK_MS = 4000;
@@ -18,7 +21,7 @@ const SCHEDULE_SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
 const DEFAULT_SYNC_STATUS: RailwayScheduleSyncStatus = {
   sourceMode: 'gapeka_verified',
-  scheduleVersion: 'Gapeka 2025/2026 (THB–RK–MER + TNG–SHIA)',
+  scheduleVersion: 'Gapeka 2025/2026 (KRL THB–RK & KA Lokal RK–MER + TNG–SHIA)',
   lastCheckedAt: 'Gapeka Aktif',
   lastCheckedIso: '',
   nextSyncSec: 900,
@@ -74,9 +77,9 @@ export function useBantenRailway(options?: {
   const poskosRef = useRef(poskos);
   poskosRef.current = poskos;
 
-  const buildFullSnapshot = useCallback(() => {
+  const buildFullSnapshot = useCallback((nowDate: Date = new Date()) => {
     const base = computeBantenRailwaySnapshot(
-      new Date(),
+      nowDate,
       offsetRef.current,
       overridesRef.current,
       syncedTripsRef.current
@@ -148,24 +151,34 @@ export function useBantenRailway(options?: {
     poskos,
   ]);
 
-  // 4-second live train position interpolation & PJL proximity detection (runs in background tabs too)
+  // Aligned live train position interpolation & PJL proximity detection (runs in background tabs too)
   useEffect(() => {
-    const recompute = () => {
-      setSnapshot(buildFullSnapshot());
+    const recomputeAt = (timestampMs: number) => {
+      setSnapshot(buildFullSnapshot(new Date(timestampMs)));
     };
-    recompute();
+    recomputeAt(Date.now());
     if (!enabled) return;
 
-    return subscribeBackgroundInterval(recompute, intervalMs);
+    return subscribeSyncedClockTick(recomputeAt, intervalMs);
   }, [enabled, intervalMs, simulationOffsetMinutes, buildFullSnapshot]);
 
-  // Periodic background check against official KAI Commuter schedule endpoint (15-min interval)
+  // Periodic background check against official KAI Commuter schedule endpoint (15-min interval + online recovery)
   useEffect(() => {
     if (!enabled) return;
     void refreshOfficialSchedules(false);
-    return subscribeBackgroundInterval(() => {
+    const unsubInterval = subscribeBackgroundInterval(() => {
       void refreshOfficialSchedules(false);
     }, SCHEDULE_SYNC_INTERVAL_MS);
+
+    const handleOnline = () => {
+      void refreshOfficialSchedules(false);
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      unsubInterval();
+      window.removeEventListener('online', handleOnline);
+    };
   }, [enabled, refreshOfficialSchedules]);
 
   return {

@@ -158,6 +158,8 @@ export interface TrainScheduleTrip {
   stops: TrainStopSchedule[];
 }
 
+export type MerakTrackDirection = 'RK_TO_MRK' | 'MRK_TO_RK';
+
 export interface ActiveTrainPrediction {
   tripId: string;
   trainNumber: string;
@@ -186,6 +188,16 @@ export interface ActiveTrainPrediction {
   cargoCategory?: FreightCargoCategory;
   simulationTag?: string;
   roadQueueEstimate?: RoadQueueImpactEstimate;
+  waitingForCrossing?: boolean;
+  merakDirection?: MerakTrackDirection;
+  holdStationId?: string;
+  blockingTrainId?: string;
+  crossingBlockId?: string;
+  crossingReleaseBufferSec?: number;
+  crossingStationName?: string;
+  crossingOpponentNumber?: string;
+  crossingOpponentDirectionLabel?: string;
+  crossingStatusText?: string;
 }
 
 export interface PjlApproachingAlert {
@@ -1063,6 +1075,446 @@ export function getJakartaWibTimeParts(now: Date = new Date()): {
 const PJL_WARNING_DISTANCE_METERS = 1500;
 const PJL_WARNING_ETA_SECONDS = 120;
 
+/**
+ * Stasiun berwesel / jalur belok aktif untuk persilangan KA Lokal Merak (single track RK ↔ MER).
+ * Perhentian kecil tanpa jalur persilangan utama (Jambu Baru, Catang, Karangantu, Tonjong Baru)
+ * tidak dipakai sebagai titik tunggu persilangan.
+ */
+export const MERAK_CROSSING_STATION_CODES = new Set<string>([
+  'RK',
+  'CKL',
+  'WLT',
+  'SG',
+  'CLG',
+  'KRC',
+  'MER',
+]);
+
+/** Buffer waktu aman (detik) setelah KA lawan melewati batas stasiun keluar sebelum kunci dilepas. */
+export const CROSSING_RELEASE_BUFFER_SEC = 25;
+const CROSSING_EXIT_CLEARANCE_METERS = 30;
+
+interface ActiveMerakCrossingHold {
+  tripId: string;
+  trainNumber: string;
+  heldDirection: MerakTrackDirection;
+  holdStationId: string;
+  holdStationName: string;
+  exitStationId: string;
+  exitStationName: string;
+  blockId: string;
+  blockingTrainId: string;
+  blockingTrainNumber: string;
+  blockingDirection: MerakTrackDirection;
+  blockingDirectionLabel: string;
+  clearedAtSec: number | null;
+}
+
+const merakCrossingHoldMap = new Map<string, ActiveMerakCrossingHold>();
+let lastMerakCrossingEvalSec: number | null = null;
+const loggedCrossingTransitions = new Set<string>();
+
+/** Reset status kunci persilangan (dipakai saat uji/simulasi melompat waktu). */
+export function resetMerakCrossingLocks(): void {
+  merakCrossingHoldMap.clear();
+  lastMerakCrossingEvalSec = null;
+  loggedCrossingTransitions.clear();
+}
+
+export function getCanonicalMerakRouteInfo(dir: MerakTrackDirection): {
+  direction: TrainDirection;
+  directionLabel: string;
+  originName: string;
+  destinationName: string;
+  routeLabel: string;
+} {
+  if (dir === 'RK_TO_MRK') {
+    return {
+      direction: 'TO_MERAK',
+      directionLabel: 'Ke Merak',
+      originName: 'Rangkasbitung',
+      destinationName: 'Merak',
+      routeLabel: 'Rangkasbitung → Merak',
+    };
+  }
+  return {
+    direction: 'TO_JAKARTA',
+    directionLabel: 'Ke Rangkasbitung',
+    originName: 'Merak',
+    destinationName: 'Rangkasbitung',
+    routeLabel: 'Merak → Rangkasbitung',
+  };
+}
+
+function resolveMerakDirection(tr: ActiveTrainPrediction): MerakTrackDirection {
+  if (tr.merakDirection === 'RK_TO_MRK' || tr.merakDirection === 'MRK_TO_RK') {
+    return tr.merakDirection;
+  }
+  return tr.direction === 'TO_MERAK' ? 'RK_TO_MRK' : 'MRK_TO_RK';
+}
+
+function logCrossingTransitionOnce(key: string, message: string): void {
+  if (typeof console === 'undefined' || typeof console.info !== 'function') return;
+  if (loggedCrossingTransitions.has(key)) return;
+  if (loggedCrossingTransitions.size > 120) {
+    loggedCrossingTransitions.clear();
+  }
+  loggedCrossingTransitions.add(key);
+  console.info(message);
+}
+
+/**
+ * Single-track crossing controller for KA Lokal Merak (Rangkasbitung ↔ Merak).
+ * - Single source of truth for direction: RK_TO_MRK | MRK_TO_RK
+ * - Hard-locks yielding train coordinates strictly at wesel stations (RK, CKL, WLT, SG, CLG, KRC, MER)
+ * - Releases held train ONLY after opposing train passes the exit wesel station + 25s safety buffer
+ * Double-track corridors (KRL Tanah Abang ↔ Rangkasbitung and KA Bandara) pass freely.
+ */
+export function applySingleTrackCrossingLogic(
+  trains: ActiveTrainPrediction[],
+  stations: RailwayStation[],
+  options?: {evalSecondsOfDay?: number; resetLocks?: boolean; enableLog?: boolean}
+): ActiveTrainPrediction[] {
+  const rkIdx = stations.findIndex((s) => s.code === 'RK');
+  const crossingStations = (rkIdx >= 0 ? stations.slice(rkIdx) : stations)
+    .filter((s) => MERAK_CROSSING_STATION_CODES.has(s.code))
+    .sort((a, b) => a.routeMeters - b.routeMeters);
+
+  if (crossingStations.length < 2) return trains;
+
+  const evalSec = options?.evalSecondsOfDay;
+  const shouldLog = options?.enableLog ?? true;
+  if (options?.resetLocks) {
+    resetMerakCrossingLocks();
+  } else if (typeof evalSec === 'number' && lastMerakCrossingEvalSec !== null) {
+    const delta = evalSec - lastMerakCrossingEvalSec;
+    // Reset locks cleanly if simulation slider jumps backward or skips > 120s forward
+    if (delta < -1 || delta > 120) {
+      merakCrossingHoldMap.clear();
+      loggedCrossingTransitions.clear();
+    }
+  }
+  if (typeof evalSec === 'number') {
+    lastMerakCrossingEvalSec = evalSec;
+  }
+
+  const stationByCode = new Map<string, RailwayStation>();
+  for (const st of crossingStations) {
+    stationByCode.set(st.code, st);
+  }
+
+  const findBlockIdx = (routeMeters: number): number => {
+    for (let i = 0; i < crossingStations.length - 1; i++) {
+      if (
+        routeMeters >= crossingStations[i].routeMeters &&
+        routeMeters <= crossingStations[i + 1].routeMeters
+      ) {
+        return i;
+      }
+    }
+    return routeMeters < crossingStations[0].routeMeters ? 0 : crossingStations.length - 2;
+  };
+
+  const getBlockId = (bIdx: number): string =>
+    `${crossingStations[bIdx].code}-${crossingStations[bIdx + 1].code}`;
+
+  const findNearestCrossingStationIdx = (routeMeters: number): {idx: number; dist: number} => {
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < crossingStations.length; i++) {
+      const diff = Math.abs(crossingStations[i].routeMeters - routeMeters);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return {idx: bestIdx, dist: bestDiff};
+  };
+
+  const hasBlockerClearedExit = (
+    blocker: ActiveTrainPrediction | undefined,
+    hold: ActiveMerakCrossingHold
+  ): boolean => {
+    if (!blocker) return true;
+    const exitSt = stationByCode.get(hold.exitStationId);
+    const holdSt = stationByCode.get(hold.holdStationId);
+    if (!exitSt || !holdSt) return true;
+    // Blocker's exit boundary relative to the held train is the held train's holdStation
+    if (hold.blockingDirection === 'RK_TO_MRK') {
+      return blocker.routeMeters >= holdSt.routeMeters + CROSSING_EXIT_CLEARANCE_METERS;
+    }
+    return blocker.routeMeters <= holdSt.routeMeters - CROSSING_EXIT_CLEARANCE_METERS;
+  };
+
+  // Normalize canonical direction, origin, destination, and routeLabel for every LOKAL_MERAK train
+  const result = trains.map((t) => {
+    if (t.serviceType !== 'LOKAL_MERAK') return {...t};
+    const mDir = resolveMerakDirection(t);
+    const info = getCanonicalMerakRouteInfo(mDir);
+    return {
+      ...t,
+      merakDirection: mDir,
+      direction: info.direction,
+      directionLabel: info.directionLabel,
+      originName: info.originName,
+      destinationName: info.destinationName,
+      routeLabel: info.routeLabel,
+    };
+  });
+
+  const lockTrainAtStation = (
+    tr: ActiveTrainPrediction,
+    hold: ActiveMerakCrossingHold,
+    bufferRemainingSec: number
+  ): ActiveTrainPrediction => {
+    const holdStation = stationByCode.get(hold.holdStationId);
+    const exitStation = stationByCode.get(hold.exitStationId);
+    const heldDirInfo = getCanonicalMerakRouteInfo(hold.heldDirection);
+    const pos = holdStation
+      ? {
+          lat: Number(holdStation.lat.toFixed(6)),
+          lng: Number(holdStation.lng.toFixed(6)),
+          bearingDeg: interpolatePointAtRouteMeters(holdStation.routeMeters, heldDirInfo.direction)
+            .bearingDeg,
+        }
+      : interpolatePointAtRouteMeters(tr.routeMeters, heldDirInfo.direction);
+    const bufferNote =
+      bufferRemainingSec > 0 ? ` · Lepas kunci ${bufferRemainingSec} dtk` : '';
+    return {
+      ...tr,
+      merakDirection: hold.heldDirection,
+      direction: heldDirInfo.direction,
+      directionLabel: heldDirInfo.directionLabel,
+      originName: heldDirInfo.originName,
+      destinationName: heldDirInfo.destinationName,
+      routeLabel: heldDirInfo.routeLabel,
+      status: 'AT_STATION',
+      lat: pos.lat,
+      lng: pos.lng,
+      routeMeters: holdStation ? holdStation.routeMeters : tr.routeMeters,
+      bearingDeg: pos.bearingDeg,
+      estimatedSpeedKmh: 0,
+      currentStationName: hold.holdStationName,
+      nextStationName: exitStation ? exitStation.name : tr.nextStationName,
+      nextStationEtaSec: Math.max(45 + bufferRemainingSec, tr.nextStationEtaSec),
+      waitingForCrossing: true,
+      holdStationId: hold.holdStationId,
+      blockingTrainId: hold.blockingTrainId,
+      crossingBlockId: hold.blockId,
+      crossingReleaseBufferSec: bufferRemainingSec,
+      crossingStationName: hold.holdStationName,
+      crossingOpponentNumber: hold.blockingTrainNumber,
+      crossingOpponentDirectionLabel: hold.blockingDirectionLabel,
+      crossingStatusText: `Menunggu Persilangan di St. ${hold.holdStationName}${bufferNote}`,
+    };
+  };
+
+  const lokalIndices: number[] = [];
+  const trainByTripId = new Map<string, ActiveTrainPrediction>();
+  for (let i = 0; i < result.length; i++) {
+    if (result[i].serviceType === 'LOKAL_MERAK') {
+      lokalIndices.push(i);
+      trainByTripId.set(result[i].tripId, result[i]);
+    }
+  }
+  if (lokalIndices.length < 2) {
+    merakCrossingHoldMap.clear();
+    return result;
+  }
+
+  // Step 1: Honor & event-check existing hard locks first (prevents drift & mid-block swap)
+  const lockedTripIds = new Set<string>();
+  for (const [tripId, hold] of [...merakCrossingHoldMap.entries()]) {
+    const heldIdx = lokalIndices.find((i) => result[i].tripId === tripId);
+    if (heldIdx === undefined) {
+      merakCrossingHoldMap.delete(tripId);
+      continue;
+    }
+    const heldTr = result[heldIdx];
+    if (heldTr.merakDirection !== hold.heldDirection) {
+      merakCrossingHoldMap.delete(tripId);
+      continue;
+    }
+    const blocker = trainByTripId.get(hold.blockingTrainId);
+    const cleared = hasBlockerClearedExit(blocker, hold);
+    if (cleared) {
+      if (typeof evalSec === 'number') {
+        if (hold.clearedAtSec === null) {
+          hold.clearedAtSec = evalSec;
+        }
+        const elapsed = evalSec - hold.clearedAtSec;
+        if (elapsed >= CROSSING_RELEASE_BUFFER_SEC) {
+          merakCrossingHoldMap.delete(tripId);
+          if (shouldLog) {
+            logCrossingTransitionOnce(
+              `release:${tripId}:${hold.blockingTrainId}:${hold.blockId}:${Math.floor(evalSec / 60)}`,
+              `[Persilangan KA] RELEASE ${hold.trainNumber} dari St. ${hold.holdStationId} (petak ${hold.blockId} bersih setelah ${hold.blockingTrainNumber} lewat + buffer ${CROSSING_RELEASE_BUFFER_SEC} dtk)`
+            );
+          }
+          continue;
+        }
+        const rem = Math.max(1, Math.ceil(CROSSING_RELEASE_BUFFER_SEC - elapsed));
+        result[heldIdx] = lockTrainAtStation(heldTr, hold, rem);
+        lockedTripIds.add(tripId);
+        continue;
+      }
+      merakCrossingHoldMap.delete(tripId);
+      continue;
+    }
+
+    hold.clearedAtSec = null;
+    result[heldIdx] = lockTrainAtStation(heldTr, hold, 0);
+    lockedTripIds.add(tripId);
+  }
+
+  const createHold = (
+    loser: ActiveTrainPrediction,
+    holdStation: RailwayStation,
+    exitStation: RailwayStation,
+    blockId: string,
+    blocker: ActiveTrainPrediction
+  ): ActiveMerakCrossingHold => {
+    const heldDir = resolveMerakDirection(loser);
+    const blockDir = resolveMerakDirection(blocker);
+    const blockDirInfo = getCanonicalMerakRouteInfo(blockDir);
+    const hold: ActiveMerakCrossingHold = {
+      tripId: loser.tripId,
+      trainNumber: loser.trainNumber,
+      heldDirection: heldDir,
+      holdStationId: holdStation.code,
+      holdStationName: holdStation.name,
+      exitStationId: exitStation.code,
+      exitStationName: exitStation.name,
+      blockId,
+      blockingTrainId: blocker.tripId,
+      blockingTrainNumber: blocker.trainNumber,
+      blockingDirection: blockDir,
+      blockingDirectionLabel: blockDirInfo.directionLabel,
+      clearedAtSec: null,
+    };
+    merakCrossingHoldMap.set(loser.tripId, hold);
+    lockedTripIds.add(loser.tripId);
+    if (shouldLog) {
+      const bucket = typeof evalSec === 'number' ? Math.floor(evalSec / 60) : 0;
+      logCrossingTransitionOnce(
+        `hold:${loser.tripId}:${blocker.tripId}:${blockId}:${holdStation.code}:${bucket}`,
+        `[Persilangan KA] HOLD ${loser.trainNumber} (${heldDir}) di St. ${holdStation.code} (${holdStation.name}) · petak ${blockId} · blockingTrainId=${blocker.tripId} (${blocker.trainNumber} ${blockDir})`
+      );
+    }
+    return hold;
+  };
+
+  // Step 2 (Pass 1): Prevent head-on collision inside the same crossing-station block
+  const blockOccupants = new Map<number, number[]>();
+  for (const idx of lokalIndices) {
+    const tr = result[idx];
+    if (lockedTripIds.has(tr.tripId) || tr.status !== 'IN_TRANSIT') continue;
+    const bIdx = findBlockIdx(tr.routeMeters);
+    const list = blockOccupants.get(bIdx) ?? [];
+    list.push(idx);
+    blockOccupants.set(bIdx, list);
+  }
+
+  for (const [bIdx, idxs] of blockOccupants.entries()) {
+    if (idxs.length < 2) continue;
+    const hasRkToMrk = idxs.some((i) => result[i].merakDirection === 'RK_TO_MRK');
+    const hasMrkToRk = idxs.some((i) => result[i].merakDirection === 'MRK_TO_RK');
+    if (!hasRkToMrk || !hasMrkToRk) continue;
+
+    const stLow = crossingStations[bIdx];
+    const stHigh = crossingStations[bIdx + 1];
+    const blockId = getBlockId(bIdx);
+    const span = Math.max(1, stHigh.routeMeters - stLow.routeMeters);
+
+    let winnerIdx = idxs[0];
+    let bestProgress = -1;
+    for (const i of idxs) {
+      const tr = result[i];
+      const prog =
+        tr.merakDirection === 'RK_TO_MRK'
+          ? (tr.routeMeters - stLow.routeMeters) / span
+          : (stHigh.routeMeters - tr.routeMeters) / span;
+      if (
+        prog > bestProgress ||
+        (Math.abs(prog - bestProgress) < 0.001 && tr.tripId < result[winnerIdx].tripId)
+      ) {
+        bestProgress = prog;
+        winnerIdx = i;
+      }
+    }
+
+    const winner = result[winnerIdx];
+    for (const i of idxs) {
+      if (i === winnerIdx) continue;
+      const loser = result[i];
+      if (loser.merakDirection === winner.merakDirection) continue;
+      const holdStation = loser.merakDirection === 'RK_TO_MRK' ? stLow : stHigh;
+      const exitStation = loser.merakDirection === 'RK_TO_MRK' ? stHigh : stLow;
+      const hold = createHold(loser, holdStation, exitStation, blockId, winner);
+      result[i] = lockTrainAtStation(loser, hold, 0);
+    }
+  }
+
+  // Step 3 (Pass 2): Hold AT_STATION trains strictly at wesel stations when outgoing block is occupied
+  for (const idx of lokalIndices) {
+    const tr = result[idx];
+    if (lockedTripIds.has(tr.tripId) || tr.status !== 'AT_STATION' || tr.waitingForCrossing) {
+      continue;
+    }
+    const nearest = findNearestCrossingStationIdx(tr.routeMeters);
+    const isAtCrossingStation = nearest.dist <= 350;
+
+    if (isAtCrossingStation) {
+      const stIdx = nearest.idx;
+      const outBlockIdx = tr.merakDirection === 'RK_TO_MRK' ? stIdx : stIdx - 1;
+      if (outBlockIdx < 0 || outBlockIdx >= crossingStations.length - 1) continue;
+      const st = crossingStations[stIdx];
+      const exitStation =
+        tr.merakDirection === 'RK_TO_MRK'
+          ? crossingStations[stIdx + 1]
+          : crossingStations[stIdx - 1];
+      const oppIdx = lokalIndices.find((otherIdx) => {
+        if (otherIdx === idx) return false;
+        const opp = result[otherIdx];
+        return (
+          !lockedTripIds.has(opp.tripId) &&
+          opp.status === 'IN_TRANSIT' &&
+          opp.merakDirection !== tr.merakDirection &&
+          findBlockIdx(opp.routeMeters) === outBlockIdx
+        );
+      });
+      if (oppIdx !== undefined) {
+        const hold = createHold(tr, st, exitStation, getBlockId(outBlockIdx), result[oppIdx]);
+        result[idx] = lockTrainAtStation(tr, hold, 0);
+      }
+    } else {
+      // Train paused at a small non-wesel halt: if opposing train occupies the same crossing block,
+      // lock it back at the block's entry wesel station.
+      const bIdx = findBlockIdx(tr.routeMeters);
+      const oppIdx = lokalIndices.find((otherIdx) => {
+        if (otherIdx === idx) return false;
+        const opp = result[otherIdx];
+        return (
+          !lockedTripIds.has(opp.tripId) &&
+          opp.status === 'IN_TRANSIT' &&
+          opp.merakDirection !== tr.merakDirection &&
+          findBlockIdx(opp.routeMeters) === bIdx
+        );
+      });
+      if (oppIdx !== undefined) {
+        const stLow = crossingStations[bIdx];
+        const stHigh = crossingStations[bIdx + 1];
+        const holdStation = tr.merakDirection === 'RK_TO_MRK' ? stLow : stHigh;
+        const exitStation = tr.merakDirection === 'RK_TO_MRK' ? stHigh : stLow;
+        const hold = createHold(tr, holdStation, exitStation, getBlockId(bIdx), result[oppIdx]);
+        result[idx] = lockTrainAtStation(tr, hold, 0);
+      }
+    }
+  }
+
+  return result;
+}
+
 export function computeBantenRailwaySnapshot(
   now: Date = new Date(),
   simulationOffsetMinutes = 0,
@@ -1101,7 +1553,17 @@ export function computeBantenRailwaySnapshot(
   for (const trip of tripsToEvaluate) {
     const firstStop = trip.stops[0];
     const lastStop = trip.stops[trip.stops.length - 1];
-    const directionLabel = trip.direction === 'TO_MERAK' ? 'Ke Merak' : 'Ke Tanah Abang';
+    const merakDirection: MerakTrackDirection | undefined =
+      trip.serviceType === 'LOKAL_MERAK'
+        ? trip.direction === 'TO_MERAK'
+          ? 'RK_TO_MRK'
+          : 'MRK_TO_RK'
+        : undefined;
+    const canonicalMerak = merakDirection ? getCanonicalMerakRouteInfo(merakDirection) : null;
+    const directionLabel = canonicalMerak ? canonicalMerak.directionLabel : `Ke ${trip.destinationName}`;
+    const resolvedOriginName = canonicalMerak ? canonicalMerak.originName : trip.originName;
+    const resolvedDestinationName = canonicalMerak ? canonicalMerak.destinationName : trip.destinationName;
+    const resolvedRouteLabel = canonicalMerak ? canonicalMerak.routeLabel : trip.routeLabel;
     const depText = formatSecToHhMm(firstStop.departureSec);
     const arrText = formatSecToHhMm(lastStop.arrivalSec);
 
@@ -1126,10 +1588,11 @@ export function computeBantenRailwaySnapshot(
           trainName: trip.trainName,
           serviceType: trip.serviceType,
           direction: trip.direction,
+          merakDirection,
           directionLabel,
-          originName: trip.originName,
-          destinationName: trip.destinationName,
-          routeLabel: trip.routeLabel,
+          originName: resolvedOriginName,
+          destinationName: resolvedDestinationName,
+          routeLabel: resolvedRouteLabel,
           status: 'SCHEDULED',
           lat: pos.lat,
           lng: pos.lng,
@@ -1165,17 +1628,17 @@ export function computeBantenRailwaySnapshot(
       if (normalizedNow >= stop.arrivalSec && normalizedNow <= stop.departureSec) {
         const nextStop = trip.stops[Math.min(i + 1, trip.stops.length - 1)];
         const pos = interpolatePointAtRouteMeters(stop.routeMeters, trip.direction);
-        secondsUntilStationDeparture = Math.max(0, stop.departureSec - normalizedNow);
         activePred = {
           tripId: trip.id,
           trainNumber: trip.trainNumber,
           trainName: trip.trainName,
           serviceType: trip.serviceType,
           direction: trip.direction,
+          merakDirection,
           directionLabel,
-          originName: trip.originName,
-          destinationName: trip.destinationName,
-          routeLabel: trip.routeLabel,
+          originName: resolvedOriginName,
+          destinationName: resolvedDestinationName,
+          routeLabel: resolvedRouteLabel,
           status: 'AT_STATION',
           lat: pos.lat,
           lng: pos.lng,
@@ -1215,10 +1678,11 @@ export function computeBantenRailwaySnapshot(
             trainName: trip.trainName,
             serviceType: trip.serviceType,
             direction: trip.direction,
+            merakDirection,
             directionLabel,
-            originName: trip.originName,
-            destinationName: trip.destinationName,
-            routeLabel: trip.routeLabel,
+            originName: resolvedOriginName,
+            destinationName: resolvedDestinationName,
+            routeLabel: resolvedRouteLabel,
             status: 'IN_TRANSIT',
             lat: pos.lat,
             lng: pos.lng,
@@ -1239,13 +1703,24 @@ export function computeBantenRailwaySnapshot(
 
     if (!activePred) continue;
     activeTrains.push(activePred);
+  }
 
-    const canApproachPjl =
-      activePred.status === 'IN_TRANSIT' ||
-      (activePred.status === 'AT_STATION' && secondsUntilStationDeparture <= 90);
+  // Enforce single-track block crossing exclusivity for KA Lokal Merak (RK <-> MER)
+  // Double-track KRL & KA Bandara pass freely.
+  const resolvedActiveTrains = applySingleTrackCrossingLogic(activeTrains, resolvedStations, {
+    evalSecondsOfDay: wibSecondsOfDay,
+  });
 
+  // Compute PJL approaching alerts AFTER crossing holds so held trains don't falsely trigger ahead PJLs
+  for (const activePred of resolvedActiveTrains) {
+    if (activePred.waitingForCrossing) continue;
+    const canApproachPjl = activePred.status === 'IN_TRANSIT';
     if (!canApproachPjl) continue;
 
+    const trip = tripsToEvaluate.find((t) => t.id === activePred.tripId);
+    if (!trip) continue;
+    const firstStop = trip.stops[0];
+    const lastStop = trip.stops[trip.stops.length - 1];
     const minTripMeters = Math.min(firstStop.routeMeters, lastStop.routeMeters);
     const maxTripMeters = Math.max(firstStop.routeMeters, lastStop.routeMeters);
     const speedMetersPerSec = Math.max(12, ((activePred.estimatedSpeedKmh || 60) * 1000) / 3600);
@@ -1256,7 +1731,7 @@ export function computeBantenRailwaySnapshot(
       }
 
       const signedAheadMeters =
-        trip.direction === 'TO_MERAK'
+        activePred.direction === 'TO_MERAK'
           ? pjl.routeMeters - activePred.routeMeters
           : activePred.routeMeters - pjl.routeMeters;
 
@@ -1265,13 +1740,7 @@ export function computeBantenRailwaySnapshot(
       }
 
       const distanceMeters = Math.max(0, Math.round(signedAheadMeters));
-      const etaSeconds = Math.max(
-        1,
-        Math.round(
-          distanceMeters / speedMetersPerSec +
-            (activePred.status === 'AT_STATION' ? secondsUntilStationDeparture : 0)
-        )
-      );
+      const etaSeconds = Math.max(1, Math.round(distanceMeters / speedMetersPerSec));
 
       if (
         distanceMeters <= PJL_WARNING_DISTANCE_METERS ||
@@ -1280,23 +1749,23 @@ export function computeBantenRailwaySnapshot(
         const distLabel = formatDistanceKmOrMeters(distanceMeters);
         const etaLabel = formatEtaText(etaSeconds);
         const alert: PjlApproachingAlert = {
-          id: `${trip.id}::${pjl.id}`,
+          id: `${activePred.tripId}::${pjl.id}`,
           pjlId: pjl.id,
           pjlName: pjl.name,
           pjlRegion: pjl.region,
           pjlLat: pjl.lat,
           pjlLng: pjl.lng,
-          tripId: trip.id,
-          trainNumber: trip.trainNumber,
-          trainName: trip.trainName,
-          serviceType: trip.serviceType,
-          direction: trip.direction,
-          directionLabel,
+          tripId: activePred.tripId,
+          trainNumber: activePred.trainNumber,
+          trainName: activePred.trainName,
+          serviceType: activePred.serviceType,
+          direction: activePred.direction,
+          directionLabel: activePred.directionLabel,
           trainLat: activePred.lat,
           trainLng: activePred.lng,
           distanceMeters,
           etaSeconds,
-          bannerText: `⚠️ PERINGATAN: ${trip.trainNumber} (${trip.trainName}) mendekati ${pjl.name} (Jarak: ${distLabel} | ETA: ${etaLabel})`,
+          bannerText: `⚠️ PERINGATAN: ${activePred.trainNumber} (${activePred.trainName}) mendekati ${pjl.name} (Jarak: ${distLabel} | ETA: ${etaLabel})`,
         };
         pjlAlertMap.get(pjl.id)?.push(alert);
       }
@@ -1323,7 +1792,7 @@ export function computeBantenRailwaySnapshot(
     wibTimeText,
     wibSecondsOfDay,
     stations: resolvedStations,
-    activeTrains,
+    activeTrains: resolvedActiveTrains,
     scheduledTrains,
     pjlStates,
     activeAlerts,

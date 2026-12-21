@@ -211,7 +211,7 @@ async function syncOfficialRailwaySchedules(force = false): Promise<CachedSchedu
     liveTrips: null,
     status: {
       sourceMode,
-      scheduleVersion: 'Gapeka 2025/2026 (THB–RK–MER)',
+      scheduleVersion: 'Gapeka 2025/2026 (KRL THB–RK & KA Lokal RK–MER)',
       lastCheckedAt: formatWibClock(now),
       lastCheckedIso: now.toISOString(),
       nextSyncSec: Math.round(SCHEDULE_SYNC_TTL_MS / 1000),
@@ -240,7 +240,7 @@ app.get('/healthz', (_req: Request, res: Response) => {
 
 app.get('/api/railway-track', (_req: Request, res: Response) => {
   res.status(200).json({
-    source: 'OpenStreetMap railway=rail (Tanah Abang – Rangkasbitung – Merak)',
+    source: 'OpenStreetMap railway=rail (KRL THB–RK double track & KA Lokal RK–MER single track)',
     pointCount: BANTEN_MASTER_RAILWAY_POLYLINE.length,
     stationCount: BANTEN_RAILWAY_STATIONS.length,
     polyline: BANTEN_MASTER_RAILWAY_POLYLINE,
@@ -260,7 +260,7 @@ app.get('/api/railway-schedule-sync', async (req: Request, res: Response) => {
     console.warn('Error /api/railway-schedule-sync:', err);
     res.status(200).json({
       sourceMode: 'gapeka_verified',
-      scheduleVersion: 'Gapeka 2025/2026 (THB–RK–MER)',
+      scheduleVersion: 'Gapeka 2025/2026 (KRL THB–RK & KA Lokal RK–MER)',
       lastCheckedAt: formatWibClock(),
       lastCheckedIso: new Date().toISOString(),
       nextSyncSec: Math.round(SCHEDULE_SYNC_TTL_MS / 1000),

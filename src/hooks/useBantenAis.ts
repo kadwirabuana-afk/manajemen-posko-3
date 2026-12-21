@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {
   OPENWATERS_BANTEN_BBOX_ARRAY,
   OPENWATERS_WS_URL,
@@ -20,11 +20,14 @@ export interface BantenAisFeedState {
   errorNote: string | null;
   recordsByMmsi: Map<string, AisLiveVesselRecord>;
   revision: number;
+  isRefreshing: boolean;
+  refreshAis: (force?: boolean) => Promise<void>;
 }
 
 const AIS_STALE_TTL_MS = 12 * 60 * 1000;
-const REST_POLL_INTERVAL_MS = 30 * 1000;
-const FLUSH_THROTTLE_MS = 1200;
+const REST_POLL_INTERVAL_MS = 45 * 1000;
+const FLUSH_THROTTLE_MS = 5000;
+const MAX_AIS_RECORDS = 220;
 
 /**
  * Modular Hybrid Open Waters AIS Hook:
@@ -38,7 +41,9 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
   const apiKeyConfigured = apiKey.length > 0;
 
   const recordsRef = useRef<Map<string, AisLiveVesselRecord>>(new Map());
+  const manualRefreshRef = useRef<((force?: boolean) => Promise<void>) | null>(null);
   const [revision, setRevision] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [connectionState, setConnectionState] = useState<AisConnectionState>(() =>
     enabled ? 'connecting' : 'fallback'
   );
@@ -47,8 +52,10 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') {
+      manualRefreshRef.current = null;
       setConnectionState('fallback');
       setErrorNote(null);
+      setIsRefreshing(false);
       return;
     }
 
@@ -58,18 +65,43 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
     let flushTimer: number | null = null;
     let restFailed = false;
     let attempt = 0;
+    let pendingFlush = false;
+    let latestWsIso: string | null = null;
+    let hasWsConnected = false;
+
+    const commitFlush = () => {
+      if (disposed || !pendingFlush) return;
+      pendingFlush = false;
+      if (hasWsConnected) {
+        setConnectionState((prev) => (prev === 'connected' ? prev : 'connected'));
+        setErrorNote((prev) => (prev === null ? prev : null));
+      }
+      if (latestWsIso) {
+        setLastMessageIso(latestWsIso);
+      }
+      setRevision((r) => r + 1);
+    };
 
     const scheduleFlush = () => {
+      pendingFlush = true;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       if (flushTimer !== null) return;
       flushTimer = window.setTimeout(() => {
         flushTimer = null;
-        if (!disposed) {
-          setRevision((r) => r + 1);
-        }
+        commitFlush();
       }, FLUSH_THROTTLE_MS);
     };
 
-    const fetchRestSnapshot = async () => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && pendingFlush) {
+        commitFlush();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const fetchRestSnapshot = async (force = false) => {
       if (disposed) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setConnectionState('fallback');
@@ -77,8 +109,9 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
         return;
       }
 
+      if (force) setIsRefreshing(true);
       try {
-        const resp = await fetch('/api/banten-ais', {
+        const resp = await fetch(force ? '/api/banten-ais?force=1' : '/api/banten-ais', {
           cache: 'no-store',
           headers: {Accept: 'application/json'},
         });
@@ -116,6 +149,8 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
             'Endpoint Open Waters AIS belum dapat dijangkau — berjalan dalam mode Simulasi Jadwal & Perairan Banten.'
           );
         }
+      } finally {
+        if (force && !disposed) setIsRefreshing(false);
       }
     };
 
@@ -129,11 +164,20 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
             removed = true;
           }
         }
+        if (recordsRef.current.size > MAX_AIS_RECORDS) {
+          const sorted = Array.from(recordsRef.current.entries()).sort(
+            (a, b) => b[1].lastUpdatedMs - a[1].lastUpdatedMs
+          );
+          for (let i = MAX_AIS_RECORDS; i < sorted.length; i++) {
+            recordsRef.current.delete(sorted[i][0]);
+          }
+          removed = true;
+        }
         if (removed && !disposed) {
           if (recordsRef.current.size === 0 && restFailed) {
             setConnectionState('fallback');
           }
-          setRevision((r) => r + 1);
+          scheduleFlush();
         }
       },
       30_000,
@@ -206,9 +250,8 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
               return;
             }
             if (updatedRecords.length > 0) {
-              setConnectionState('connected');
-              setLastMessageIso(updatedRecords[0].lastUpdatedIso);
-              setErrorNote(null);
+              hasWsConnected = true;
+              latestWsIso = updatedRecords[0].lastUpdatedIso;
               scheduleFlush();
             }
           } catch {
@@ -254,11 +297,19 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
-    void fetchRestSnapshot();
+    manualRefreshRef.current = async (force = true) => {
+      if (disposed) return;
+      await fetchRestSnapshot(force);
+      if (!ws || ws.readyState === WebSocket.CLOSED) {
+        connectWebSocket();
+      }
+    };
+    void fetchRestSnapshot(false);
     connectWebSocket();
 
     return () => {
       disposed = true;
+      manualRefreshRef.current = null;
       clearReconnect();
       if (flushTimer !== null) {
         window.clearTimeout(flushTimer);
@@ -267,6 +318,7 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
       unsubRestPoll();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (ws) {
         try {
           ws.onopen = null;
@@ -280,6 +332,12 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
       }
     };
   }, [enabled, apiKeyConfigured, apiKey]);
+
+  const refreshAis = useCallback(async (force = true) => {
+    if (manualRefreshRef.current) {
+      await manualRefreshRef.current(force);
+    }
+  }, []);
 
   const hasLiveVessels = recordsRef.current.size > 0;
   const isLiveConnected = enabled && connectionState === 'connected' && hasLiveVessels;
@@ -299,5 +357,7 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
     errorNote,
     recordsByMmsi: recordsRef.current,
     revision,
+    isRefreshing,
+    refreshAis,
   };
 }

@@ -61,8 +61,9 @@ import {
   type TomTomTrafficIncident,
 } from '../lib/bantenTraffic';
 import {
-  BANTEN_MASTER_RAILWAY_POLYLINE,
   BANTEN_RAILWAY_STATIONS,
+  KA_LOKAL_MERAK_POLYLINE,
+  KRL_RANGKASBITUNG_POLYLINE,
   findMatchingPjlStateForCoords,
   getPjlOverrideDocId,
   getStationOverrideDocId,
@@ -72,6 +73,8 @@ import {
 import {
   BANDARA_SOETTA_RAIL_POLYLINE,
   BANTEN_INDUSTRI_RAIL_POLYLINE,
+  DURI_TANAH_ABANG_RAIL_POLYLINE,
+  NONAKTIF_BANTEN_RAIL_CORRIDORS,
   TANGERANG_MAIN_RAIL_POLYLINE,
 } from '../lib/bantenFreightRail';
 import {
@@ -108,7 +111,7 @@ import {
   type MaritimeCorridorFeatureKind,
 } from '../lib/bantenMaritimeCorridors';
 import {
-  BANTEN_MAJOR_PORTS,
+  filterVisibleBantenPorts,
   getBantenPortById,
   matchVesselsForBantenPort,
 } from '../lib/bantenPorts';
@@ -258,6 +261,9 @@ interface PoskoMapProps {
   asdpLayerEnabled?: boolean;
   alkiLayerEnabled?: boolean;
   vesselFilter?: VesselLayerFilter;
+  tuksLayerEnabled?: boolean;
+  tpiLayerEnabled?: boolean;
+  selectedPortId?: string | null;
   onOpenAsdpSchedule?: () => void;
   weatherSnapshot?: BantenWeatherSnapshot | null;
   weatherLayerEnabled?: boolean;
@@ -973,7 +979,7 @@ function buildPoskoDetailedIconElement(opts: {
   col.appendChild(ring2);
 
   const card = document.createElement('div');
-  card.className = `relative z-10 px-2.5 py-1.5 rounded-xl border-2 shadow-sm bg-white/38 backdrop-blur-xs flex items-center gap-2 whitespace-nowrap transition-transform duration-150 ${
+  card.className = `relative z-10 px-2.5 py-1.5 rounded-xl border-2 shadow-sm bg-white/92 flex items-center gap-2 whitespace-nowrap transition-transform duration-150 ${
     isDraggable
       ? 'ring-2 ring-sky-400/75'
       : isFocusHighlighted
@@ -1069,7 +1075,7 @@ function buildPoskoDetailedIconElement(opts: {
 
   const pointer = document.createElement('div');
   pointer.className =
-    'relative z-10 w-3 h-3 rotate-45 -mt-1.5 border-r-2 border-b-2 bg-white/40 backdrop-blur-xs';
+    'relative z-10 w-3 h-3 rotate-45 -mt-1.5 border-r-2 border-b-2 bg-white/92';
   pointer.style.borderColor = borderStroke;
   col.appendChild(pointer);
 
@@ -1108,7 +1114,7 @@ function buildOfficerMarkerElement(
   }
 
   const circle = document.createElement('div');
-  circle.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-full border-2 text-[11px] font-bold shadow-sm backdrop-blur-[2px] transition-transform ${
+  circle.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-full border-2 text-[11px] font-bold shadow-sm transition-transform ${
     isSelected ? 'scale-125 ring-2 ring-slate-900/30' : 'hover:scale-110'
   }`;
   circle.style.backgroundColor = colors.bg;
@@ -1126,7 +1132,7 @@ function buildCorridorAlertElement(corridor: BantenCorridorTrafficReport): HTMLE
   root.className = 'relative w-0 h-0 pointer-events-auto cursor-pointer';
 
   const badge = document.createElement('div');
-  badge.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-full px-2 py-1 rounded-lg border-2 shadow-sm backdrop-blur-[2px] text-[10px] font-bold flex items-center gap-1 whitespace-nowrap ${
+  badge.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-full px-2 py-1 rounded-lg border-2 shadow-sm text-[10px] font-bold flex items-center gap-1 whitespace-nowrap ${
     isMacet
       ? 'bg-red-600/50 text-white border-white/75 ring-2 ring-red-400/45'
       : 'bg-amber-500/50 text-slate-950 border-white/75 ring-2 ring-amber-300/45'
@@ -1143,7 +1149,7 @@ function buildIncidentMarkerElement(incident: TomTomTrafficIncident): HTMLElemen
   root.className = 'relative w-0 h-0 pointer-events-auto cursor-pointer';
 
   const pill = document.createElement('div');
-  pill.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 border-white/75 shadow-sm backdrop-blur-[2px] flex items-center justify-center text-[11px] font-extrabold ${
+  pill.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full border-2 border-white/85 shadow-sm flex items-center justify-center text-[11px] font-extrabold ${
     isSevere ? 'bg-red-600/55 text-white' : 'bg-amber-500/55 text-slate-950'
   }`;
   pill.textContent = '!';
@@ -1194,7 +1200,7 @@ function buildPickedCoordsElement(): HTMLElement {
 
   const label = document.createElement('div');
   label.className =
-    'px-2 py-0.5 rounded bg-amber-600/65 backdrop-blur-xs text-white text-[11px] font-semibold shadow-sm whitespace-nowrap';
+    'px-2 py-0.5 rounded bg-amber-600/92 text-white text-[11px] font-semibold shadow-sm whitespace-nowrap';
   label.textContent = 'Titik Pos Pam Baru';
   wrap.appendChild(label);
 
@@ -1231,7 +1237,7 @@ function buildPatrolReportMarkerElement(
 
   const pill = document.createElement('div');
   pill.className =
-    'px-2 py-0.5 rounded-full border-2 border-white/75 shadow-sm backdrop-blur-[2px] text-[10px] font-bold text-white whitespace-nowrap flex items-center gap-1';
+    'px-2 py-0.5 rounded-full border-2 border-white/85 shadow-sm text-[10px] font-bold text-white whitespace-nowrap flex items-center gap-1';
   pill.style.backgroundColor = `${dotColor}80`;
   pill.textContent = `Patroli · ${msg.condition}`;
   wrap.appendChild(pill);
@@ -1319,7 +1325,118 @@ function getSelectedItemKey(item: SelectedItem | null): string {
   }
 }
 
-export function PoskoMap({
+type LiveMarkerEntry = {
+  marker: L.Marker;
+  sig: string;
+  lat: number;
+  lng: number;
+  z: number;
+  title: string;
+  draggable?: boolean;
+  onClick: () => void;
+};
+
+function upsertLiveMarker(
+  group: L.LayerGroup,
+  registry: Map<string, LiveMarkerEntry>,
+  nextKeys: Set<string>,
+  key: string,
+  params: {
+    lat: number;
+    lng: number;
+    z: number;
+    sig: string;
+    title: string;
+    draggable?: boolean;
+    buildElement: () => HTMLElement;
+    onClick: () => void;
+    onDragStart?: () => void;
+    onDragEnd?: (ll: L.LatLng) => void;
+  }
+) {
+  nextKeys.add(key);
+  const existing = registry.get(key);
+  if (existing && Boolean(existing.draggable) === Boolean(params.draggable)) {
+    existing.onClick = params.onClick;
+    if (existing.lat !== params.lat || existing.lng !== params.lng) {
+      existing.lat = params.lat;
+      existing.lng = params.lng;
+      existing.marker.setLatLng([params.lat, params.lng]);
+    }
+    if (existing.z !== params.z) {
+      existing.z = params.z;
+      existing.marker.setZIndexOffset(params.z);
+    }
+    if (existing.sig !== params.sig) {
+      existing.sig = params.sig;
+      existing.marker.setIcon(
+        L.divIcon({
+          html: params.buildElement(),
+          className: 'dishub-leaflet-divicon',
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        })
+      );
+    }
+    if (existing.title !== params.title) {
+      existing.title = params.title;
+      const el = existing.marker.getElement();
+      if (el) el.title = params.title;
+    }
+    return;
+  }
+  if (existing) {
+    group.removeLayer(existing.marker);
+    registry.delete(key);
+  }
+  const marker = L.marker([params.lat, params.lng], {
+    icon: L.divIcon({
+      html: params.buildElement(),
+      className: 'dishub-leaflet-divicon',
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+    }),
+    draggable: Boolean(params.draggable),
+    autoPan: Boolean(params.draggable),
+    zIndexOffset: params.z,
+    title: params.title,
+  });
+  const entry: LiveMarkerEntry = {
+    marker,
+    sig: params.sig,
+    lat: params.lat,
+    lng: params.lng,
+    z: params.z,
+    title: params.title,
+    draggable: params.draggable,
+    onClick: params.onClick,
+  };
+  marker.on('click', (e) => {
+    L.DomEvent.stopPropagation(e);
+    entry.onClick();
+  });
+  if (params.draggable) {
+    marker.on('dragstart', () => params.onDragStart?.());
+    marker.on('dragend', () => params.onDragEnd?.(marker.getLatLng()));
+  }
+  marker.addTo(group);
+  registry.set(key, entry);
+}
+
+function pruneLiveMarkers(
+  group: L.LayerGroup,
+  registry: Map<string, LiveMarkerEntry>,
+  nextKeys: Set<string>
+) {
+  for (const [key, entry] of registry.entries()) {
+    if (!nextKeys.has(key)) {
+      group.removeLayer(entry.marker);
+      registry.delete(key);
+    }
+  }
+}
+
+function PoskoMapInner({
   poskos,
   attendances,
   assignments = [],
@@ -1356,6 +1473,9 @@ export function PoskoMap({
   asdpLayerEnabled = true,
   alkiLayerEnabled = true,
   vesselFilter = 'ALL',
+  tuksLayerEnabled = true,
+  tpiLayerEnabled = false,
+  selectedPortId = null,
   onOpenAsdpSchedule,
   weatherSnapshot = null,
   weatherLayerEnabled = true,
@@ -1553,11 +1673,14 @@ export function PoskoMap({
   const corridorLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const railTrackLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const railLiveLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const railLiveMarkersRef = useRef<Map<string, LiveMarkerEntry>>(new Map());
   const alkiTssLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const asdpRouteLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const asdpLiveLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const asdpLiveMarkersRef = useRef<Map<string, LiveMarkerEntry>>(new Map());
   const flightCorridorLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const flightLiveLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const flightLiveMarkersRef = useRef<Map<string, LiveMarkerEntry>>(new Map());
   const weatherLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const tsunamiLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const fireLayerGroupRef = useRef<L.LayerGroup | null>(null);
@@ -1843,12 +1966,14 @@ export function PoskoMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || focusTarget || hasCenteredOnPoskosRef.current) return;
-    if (poskos.length > 0) {
+    if (scheduleVisiblePoskos.length > 0) {
       hasCenteredOnPoskosRef.current = true;
-      map.setView([poskos[0].lat, poskos[0].lng], 11, {animate: true});
+      map.setView([scheduleVisiblePoskos[0].lat, scheduleVisiblePoskos[0].lng], 11, {
+        animate: true,
+      });
       setMapZoom(11);
     }
-  }, [poskos, focusTarget]);
+  }, [scheduleVisiblePoskos, focusTarget]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -2250,14 +2375,26 @@ export function PoskoMap({
       }).addTo(group);
     };
 
-    const railLatLngs: L.LatLngExpression[] = BANTEN_MASTER_RAILWAY_POLYLINE.map((p) => [
+    // Koridor KRL Commuter Line (Tanah Abang ↔ Rangkasbitung · Double Track)
+    const krlLatLngs: L.LatLngExpression[] = KRL_RANGKASBITUNG_POLYLINE.map((p) => [
       p.lat,
       p.lng,
     ]);
-    addStyledRailTrack(railLatLngs, {
+    addStyledRailTrack(krlLatLngs, {
       bedColor: '#334155',
       dashColor: '#F8FAFC',
-      tooltip: 'Jalur Kereta Api Tanah Abang–Merak (141,6 km)',
+      tooltip: 'KRL Commuter Line (Tanah Abang – Rangkasbitung · Double Track)',
+    });
+
+    // Koridor KA Lokal Merak (Rangkasbitung ↔ Merak · Single Track, transit di St. Rangkasbitung)
+    const lokalMerakLatLngs: L.LatLngExpression[] = KA_LOKAL_MERAK_POLYLINE.map((p) => [
+      p.lat,
+      p.lng,
+    ]);
+    addStyledRailTrack(lokalMerakLatLngs, {
+      bedColor: '#0369A1',
+      dashColor: '#E0F2FE',
+      tooltip: 'KA Lokal Merak (Rangkasbitung – Merak · Single Track)',
     });
 
     // Tangerang Main Corridor (Poris – Batu Ceper – Tanah Tinggi – Tangerang)
@@ -2279,7 +2416,19 @@ export function PoskoMap({
     addStyledRailTrack(bandaraLatLngs, {
       bedColor: '#0891B2',
       dashColor: '#ECFEFF',
-      tooltip: 'Cabang Rel Bandara Soekarno-Hatta (Batu Ceper – SHIA)',
+      tooltip: 'Jalur KA Bandara Soekarno-Hatta (BST – Batu Ceper – Duri – Tanah Abang)',
+      weightDelta: -0.3,
+    });
+
+    // Kalideres – Rawa Buaya – Pesing – Grogol – Duri – Tanah Abang Connector
+    const duriThbLatLngs: L.LatLngExpression[] = DURI_TANAH_ABANG_RAIL_POLYLINE.map((p) => [
+      p.lat,
+      p.lng,
+    ]);
+    addStyledRailTrack(duriThbLatLngs, {
+      bedColor: '#0891B2',
+      dashColor: '#ECFEFF',
+      tooltip: 'Sambungan KA Bandara & KRL Tangerang (Batu Ceper – Duri – Tanah Abang)',
       weightDelta: -0.3,
     });
 
@@ -2295,6 +2444,37 @@ export function PoskoMap({
         tooltip: 'Jalur KA Barang / Industri (Krenceng – Cigading)',
         weightDelta: -0.2,
       });
+    }
+
+    // Jalur Non-Aktif (Jalur Mati) wilayah Banten: garis putus-putus abu-abu tanpa kereta bergerak
+    for (const corridor of NONAKTIF_BANTEN_RAIL_CORRIDORS) {
+      const latLngs: L.LatLngExpression[] = corridor.coords.map((p) => [p.lat, p.lng]);
+      const deadLine = L.polyline(latLngs, {
+        pane: 'dishubRailTrackPane',
+        color: '#64748B',
+        weight: 2.6,
+        opacity: 0.72,
+        dashArray: '6 7',
+        lineCap: 'round',
+        lineJoin: 'round',
+        smoothFactor: 0.5,
+        interactive: !pickModeActive,
+      });
+      if (!pickModeActive) {
+        deadLine.bindTooltip('Non-Aktif', {sticky: true});
+        const popupEl = document.createElement('div');
+        popupEl.className = 'text-xs leading-snug';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'font-bold text-slate-700';
+        titleEl.textContent = 'Non-Aktif';
+        const labelEl = document.createElement('div');
+        labelEl.className = 'text-slate-600 mt-0.5';
+        labelEl.textContent = corridor.label;
+        popupEl.appendChild(titleEl);
+        popupEl.appendChild(labelEl);
+        deadLine.bindPopup(popupEl);
+      }
+      deadLine.addTo(group);
     }
 
     for (const st of stationsRef.current) {
@@ -2356,14 +2536,18 @@ export function PoskoMap({
     isDark,
   ]);
 
-  // 8c. Render Real-Time Active Trains & Priority Pos PJL Markers (4s Live Tick)
+  // 8c. Render Real-Time Active Trains & Priority Pos PJL Markers (In-place updates)
   useEffect(() => {
     const group = railLiveLayerGroupRef.current;
     if (!group) return;
     if (activeMarkerDragRef.current) return;
-    group.clearLayers();
+    const registry = railLiveMarkersRef.current;
+    const nextKeys = new Set<string>();
 
-    if (!railwayLayerEnabled || !railwaySnapshot) return;
+    if (!railwayLayerEnabled || !railwaySnapshot) {
+      pruneLiveMarkers(group, registry, nextKeys);
+      return;
+    }
 
     const compactPjl = mapZoom <= 11;
 
@@ -2371,42 +2555,33 @@ export function PoskoMap({
       const isSelected = selectedItem?.kind === 'pjl' && selectedItem.pjlId === pjl.id;
       const isFocusHighlighted =
         activeFocusHighlight?.targetKind === 'pjl' && activeFocusHighlight.targetId === pjl.id;
-      const pjlEl = buildLeafletPosPjlElement(
-        pjl,
-        compactPjl,
-        isSelected,
-        canAdminDrag,
-        isFocusHighlighted
-      );
-      const pjlMarker = L.marker([pjl.lat, pjl.lng], {
-        icon: L.divIcon({
-          html: pjlEl,
-          className: 'dishub-leaflet-divicon',
-          iconSize: [0, 0],
-          iconAnchor: [0, 0],
-        }),
+      const alertKey = pjl.nearestAlert ? `${pjl.nearestAlert.id}:${Math.round(pjl.nearestAlert.distanceMeters / 50)}` : '';
+      const sig = `pjl|${compactPjl ? 1 : 0}|${isSelected ? 1 : 0}|${isFocusHighlighted ? 1 : 0}|${pjl.isBlinking ? 1 : 0}|${canAdminDrag ? 1 : 0}|${alertKey}`;
+      const z = isFocusHighlighted ? 3100 : pjl.isBlinking ? 2600 : isSelected ? 2200 : 820;
+      const title = `${pjl.name} (${pjl.region})${
+        pjl.isBlinking && pjl.nearestAlert ? ` — ${pjl.nearestAlert.bannerText}` : ''
+      }${canAdminDrag ? ' · Seret untuk geser geotag PJL' : ''}`;
+      upsertLiveMarker(group, registry, nextKeys, `pjl:${pjl.id}`, {
+        lat: pjl.lat,
+        lng: pjl.lng,
+        z,
+        sig,
+        title,
         draggable: canAdminDrag,
-        autoPan: true,
-        zIndexOffset: isFocusHighlighted ? 3100 : pjl.isBlinking ? 2600 : isSelected ? 2200 : 820,
-        title: `${pjl.name} (${pjl.region})${
-          pjl.isBlinking && pjl.nearestAlert ? ` — ${pjl.nearestAlert.bannerText}` : ''
-        }${canAdminDrag ? ' · Seret untuk geser geotag PJL' : ''}`,
-      });
-      pjlMarker.on('click', (e) => {
-        L.DomEvent.stopPropagation(e);
-        if (onMapPickRef.current) {
-          onMapPickRef.current({lat: Number(pjl.lat.toFixed(6)), lng: Number(pjl.lng.toFixed(6))});
-          return;
-        }
-        setSelectedItem({kind: 'pjl', pjlId: pjl.id});
-      });
-      if (canAdminDrag) {
-        pjlMarker.on('dragstart', () => {
+        buildElement: () =>
+          buildLeafletPosPjlElement(pjl, compactPjl, isSelected, canAdminDrag, isFocusHighlighted),
+        onClick: () => {
+          if (onMapPickRef.current) {
+            onMapPickRef.current({lat: Number(pjl.lat.toFixed(6)), lng: Number(pjl.lng.toFixed(6))});
+            return;
+          }
+          setSelectedItem({kind: 'pjl', pjlId: pjl.id});
+        },
+        onDragStart: () => {
           activeMarkerDragRef.current = true;
-        });
-        pjlMarker.on('dragend', () => {
+        },
+        onDragEnd: (ll) => {
           activeMarkerDragRef.current = false;
-          const ll = pjlMarker.getLatLng();
           void onMoveRailwayPointCoordsRef.current?.({
             pointId: getPjlOverrideDocId(pjl.id),
             pointKind: 'pjl',
@@ -2415,9 +2590,8 @@ export function PoskoMap({
             lat: Number(ll.lat.toFixed(6)),
             lng: Number(ll.lng.toFixed(6)),
           });
-        });
-      }
-      pjlMarker.addTo(group);
+        },
+      });
     }
 
     const activeAlertTripIds = new Set(railwaySnapshot.activeAlerts.map((a) => a.tripId));
@@ -2427,35 +2601,44 @@ export function PoskoMap({
       const isFocusHighlighted =
         activeFocusHighlight?.targetKind === 'train' && activeFocusHighlight.targetId === train.tripId;
       const hasTrainAlert = activeAlertTripIds.has(train.tripId);
-      const trainEl = buildLeafletTrainMarkerElement(
-        train,
-        isSelected,
-        false,
-        hasTrainAlert,
-        isFocusHighlighted
-      );
-      const trainMarker = L.marker([train.lat, train.lng], {
-        icon: L.divIcon({
-          html: trainEl,
-          className: 'dishub-leaflet-divicon',
-          iconSize: [0, 0],
-          iconAnchor: [0, 0],
-        }),
-        zIndexOffset: isFocusHighlighted ? 3100 : isSelected ? 2900 : train.isFreight ? 2050 : 1950,
-        title: `${train.trainNumber} (${train.trainName}) · ${train.routeLabel} · St. Berikutnya: ${train.nextStationName}`,
+      const headingBucket = Math.round((train.bearingDeg ?? 0) / 5);
+      const sig = `tr|${isSelected ? 1 : 0}|${isFocusHighlighted ? 1 : 0}|${hasTrainAlert ? 1 : 0}|${train.waitingForCrossing ? 1 : 0}|${train.holdStationId ?? ''}|${train.blockingTrainId ?? ''}|${train.merakDirection ?? ''}|${train.crossingReleaseBufferSec ?? 0}|${headingBucket}|${train.status}`;
+      const z = isFocusHighlighted ? 3100 : isSelected ? 2900 : train.isFreight ? 2050 : 1950;
+      const crossingOppInfo = train.crossingOpponentNumber
+        ? ` · ${train.trainNumber} vs ${train.crossingOpponentNumber}${
+            train.crossingOpponentDirectionLabel
+              ? ` (${train.crossingOpponentDirectionLabel})`
+              : ''
+          }`
+        : '';
+      const debugTag =
+        train.waitingForCrossing && (train.holdStationId || train.blockingTrainId)
+          ? ` [${train.holdStationId || '-'} ← ${train.blockingTrainId || '-'}]`
+          : '';
+      const crossingSuffix =
+        train.waitingForCrossing && train.crossingStatusText
+          ? ` · ${train.crossingStatusText}${crossingOppInfo}${debugTag}`
+          : '';
+      const title = `${train.trainNumber} (${train.trainName}) · ${train.routeLabel} · St. Berikutnya: ${train.nextStationName}${crossingSuffix}`;
+      upsertLiveMarker(group, registry, nextKeys, `train:${train.tripId}`, {
+        lat: train.lat,
+        lng: train.lng,
+        z,
+        sig,
+        title,
+        buildElement: () =>
+          buildLeafletTrainMarkerElement(train, isSelected, false, hasTrainAlert, isFocusHighlighted),
+        onClick: () => {
+          if (onMapPickRef.current) {
+            onMapPickRef.current({
+              lat: Number(train.lat.toFixed(6)),
+              lng: Number(train.lng.toFixed(6)),
+            });
+            return;
+          }
+          setSelectedItem({kind: 'train', tripId: train.tripId});
+        },
       });
-      trainMarker.on('click', (e) => {
-        L.DomEvent.stopPropagation(e);
-        if (onMapPickRef.current) {
-          onMapPickRef.current({
-            lat: Number(train.lat.toFixed(6)),
-            lng: Number(train.lng.toFixed(6)),
-          });
-          return;
-        }
-        setSelectedItem({kind: 'train', tripId: train.tripId});
-      });
-      trainMarker.addTo(group);
     }
 
     if (freightLayerEnabled && railwaySnapshot.freightFieldReports) {
@@ -2465,28 +2648,29 @@ export function PoskoMap({
         const isFocusHighlighted =
           activeFocusHighlight?.targetKind === 'freight_report' &&
           activeFocusHighlight.targetId === rep.id;
-        const repEl = buildLeafletFreightReportElement(rep, isSelected, isFocusHighlighted);
-        const repMarker = L.marker([rep.lat, rep.lng], {
-          icon: L.divIcon({
-            html: repEl,
-            className: 'dishub-leaflet-divicon',
-            iconSize: [0, 0],
-            iconAnchor: [0, 0],
-          }),
-          zIndexOffset: isFocusHighlighted ? 3120 : isSelected ? 2920 : 2550,
-          title: `${rep.trainCode} (${rep.cargoCategory}) · ${rep.pjlName}`,
+        const sig = `fr|${isSelected ? 1 : 0}|${isFocusHighlighted ? 1 : 0}|${rep.cargoCategory}`;
+        const z = isFocusHighlighted ? 3120 : isSelected ? 2920 : 2550;
+        const title = `${rep.trainCode} (${rep.cargoCategory}) · ${rep.pjlName}`;
+        upsertLiveMarker(group, registry, nextKeys, `freight:${rep.id}`, {
+          lat: rep.lat,
+          lng: rep.lng,
+          z,
+          sig,
+          title,
+          buildElement: () =>
+            buildLeafletFreightReportElement(rep, isSelected, isFocusHighlighted),
+          onClick: () => {
+            if (onMapPickRef.current) {
+              onMapPickRef.current({lat: rep.lat, lng: rep.lng});
+              return;
+            }
+            setSelectedItem({kind: 'freight_report', reportId: rep.id});
+          },
         });
-        repMarker.on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          if (onMapPickRef.current) {
-            onMapPickRef.current({lat: rep.lat, lng: rep.lng});
-            return;
-          }
-          setSelectedItem({kind: 'freight_report', reportId: rep.id});
-        });
-        repMarker.addTo(group);
       }
     }
+
+    pruneLiveMarkers(group, registry, nextKeys);
   }, [
     railwayLayerEnabled,
     freightLayerEnabled,
@@ -2800,140 +2984,163 @@ export function PoskoMap({
     crossingBadgeMarker.addTo(group);
   }, [alkiLayerEnabled, pickModeActive, selectedItem, mapZoom]);
 
-  // 8e. Render Pelabuhan Umum, TUKS Kapasitas Besar, ASDP KMP Ferries & Banten AIS Sea Vessels
+  // 8e. Render Pelabuhan Umum, TUKS Kapasitas Besar, ASDP KMP Ferries & Banten AIS Sea Vessels (In-place updates)
   useEffect(() => {
     const group = asdpLiveLayerGroupRef.current;
     if (!group) return;
-    group.clearLayers();
+    const registry = asdpLiveMarkersRef.current;
+    const nextKeys = new Set<string>();
 
-    if (!asdpLayerEnabled) return;
+    if (!asdpLayerEnabled) {
+      pruneLiveMarkers(group, registry, nextKeys);
+      return;
+    }
 
-    for (const port of BANTEN_MAJOR_PORTS) {
+    const portsToRender = filterVisibleBantenPorts({
+      selectedPortId,
+      tuksLayerEnabled,
+      tpiLayerEnabled,
+    });
+
+    for (const port of portsToRender) {
       const isSelected = selectedItem?.kind === 'banten_port' && selectedItem.portId === port.id;
       const isFocusHighlighted =
         activeFocusHighlight?.targetKind === 'banten_port' &&
         activeFocusHighlight.targetId === port.id;
+      if (
+        port.layerGroup === 'TPI_KECIL' &&
+        mapZoom < 10 &&
+        !isSelected &&
+        !isFocusHighlighted
+      ) {
+        continue;
+      }
       const sync = matchVesselsForBantenPort(port, asdpSnapshot);
-      const portEl = buildLeafletBantenPortElement(
-        port,
-        sync.matches.length,
-        isSelected || isFocusHighlighted,
-        mapZoom <= 11 && !isSelected && !isFocusHighlighted
-      );
-      const portMarker = L.marker([port.lat, port.lng], {
-        icon: L.divIcon({
-          html: portEl,
-          className: 'dishub-leaflet-divicon',
-          iconSize: [0, 0],
-          iconAnchor: [0, 0],
-        }),
-        zIndexOffset: isFocusHighlighted
-          ? 3100
-          : isSelected
-            ? 2948
-            : port.category === 'TUKS_BESAR'
-              ? 1660
-              : 1690,
+      const isCompactPort = mapZoom <= 11 && !isSelected && !isFocusHighlighted;
+      const basePortZ =
+        (port.layerGroup === 'TPI_KECIL'
+          ? 1815
+          : port.layerGroup === 'TUKS_JETTY'
+            ? 1855
+            : 1890) + (sync.dockedCount > 0 ? 25 : 0);
+      const sig = `port|${isCompactPort ? 1 : 0}|${isSelected || isFocusHighlighted ? 1 : 0}|${sync.matches.length}|${sync.dockedCount}`;
+      upsertLiveMarker(group, registry, nextKeys, `port:${port.id}`, {
+        lat: port.lat,
+        lng: port.lng,
+        z: isFocusHighlighted ? 3100 : isSelected ? 2960 : basePortZ,
+        sig,
         title: `${port.name} (${port.categoryLabel}) · ${port.operator}`,
+        buildElement: () =>
+          buildLeafletBantenPortElement(
+            port,
+            sync.matches.length,
+            isSelected || isFocusHighlighted,
+            isCompactPort,
+            sync.dockedCount
+          ),
+        onClick: () => {
+          if (onMapPickRef.current) {
+            onMapPickRef.current({
+              lat: Number(port.lat.toFixed(6)),
+              lng: Number(port.lng.toFixed(6)),
+            });
+            return;
+          }
+          setSelectedItem({kind: 'banten_port', portId: port.id});
+        },
       });
-      portMarker.on('click', (e) => {
-        L.DomEvent.stopPropagation(e);
-        if (onMapPickRef.current) {
-          onMapPickRef.current({
-            lat: Number(port.lat.toFixed(6)),
-            lng: Number(port.lng.toFixed(6)),
+    }
+
+    if (asdpSnapshot) {
+      if (vesselFilter !== 'NON_ASDP_ONLY') {
+        for (const vessel of asdpSnapshot.vessels) {
+          const isSelected =
+            selectedItem?.kind === 'asdp_vessel' && selectedItem.tripId === vessel.tripId;
+          const isFocusHighlighted =
+            activeFocusHighlight?.targetKind === 'asdp_vessel' &&
+            activeFocusHighlight.targetId === vessel.tripId;
+          const headingBucket = Math.round((vessel.bearingDeg ?? 0) / 8);
+          const sig = `asdp|${isSelected ? 1 : 0}|${isFocusHighlighted ? 1 : 0}|${vessel.status}|${headingBucket}`;
+          upsertLiveMarker(group, registry, nextKeys, `asdp:${vessel.tripId}`, {
+            lat: vessel.lat,
+            lng: vessel.lng,
+            z: isFocusHighlighted
+              ? 3100
+              : isSelected
+                ? 2970
+                : vessel.status === 'BERLAYAR'
+                  ? 1980
+                  : 1620,
+            sig,
+            title: `${vessel.vesselName} (${vessel.dermagaLabel}) · ${vessel.statusLabel} · ${vessel.directionLabel}`,
+            buildElement: () =>
+              buildLeafletAsdpVesselElement(vessel, isSelected, false, isFocusHighlighted),
+            onClick: () => {
+              if (onMapPickRef.current) {
+                onMapPickRef.current({
+                  lat: Number(vessel.lat.toFixed(6)),
+                  lng: Number(vessel.lng.toFixed(6)),
+                });
+                return;
+              }
+              setSelectedItem({kind: 'asdp_vessel', tripId: vessel.tripId});
+            },
           });
-          return;
         }
-        setSelectedItem({kind: 'banten_port', portId: port.id});
-      });
-      portMarker.addTo(group);
-    }
+      }
 
-    if (!asdpSnapshot) return;
-
-    if (vesselFilter !== 'NON_ASDP_ONLY') {
-      for (const vessel of asdpSnapshot.vessels) {
-        const isSelected =
-          selectedItem?.kind === 'asdp_vessel' && selectedItem.tripId === vessel.tripId;
-        const isFocusHighlighted =
-          activeFocusHighlight?.targetKind === 'asdp_vessel' &&
-          activeFocusHighlight.targetId === vessel.tripId;
-        const vesselEl = buildLeafletAsdpVesselElement(
-          vessel,
-          isSelected,
-          false,
-          isFocusHighlighted
-        );
-        const marker = L.marker([vessel.lat, vessel.lng], {
-          icon: L.divIcon({
-            html: vesselEl,
-            className: 'dishub-leaflet-divicon',
-            iconSize: [0, 0],
-            iconAnchor: [0, 0],
-          }),
-          zIndexOffset: isFocusHighlighted
-            ? 3100
-            : isSelected
-              ? 2950
-              : vessel.status === 'BERLAYAR'
-                ? 1980
-                : 1780,
-          title: `${vessel.vesselName} (${vessel.dermagaLabel}) · ${vessel.statusLabel} · ${vessel.directionLabel}`,
-        });
-        marker.on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          if (onMapPickRef.current) {
-            onMapPickRef.current({
-              lat: Number(vessel.lat.toFixed(6)),
-              lng: Number(vessel.lng.toFixed(6)),
-            });
-            return;
-          }
-          setSelectedItem({kind: 'asdp_vessel', tripId: vessel.tripId});
-        });
-        marker.addTo(group);
+      if (vesselFilter !== 'ASDP_ONLY') {
+        for (const vessel of asdpSnapshot.nonAsdpVessels) {
+          const isSelected =
+            selectedItem?.kind === 'banten_vessel' && selectedItem.vesselId === vessel.id;
+          const isFocusHighlighted =
+            activeFocusHighlight?.targetKind === 'banten_vessel' &&
+            activeFocusHighlight.targetId === vessel.id;
+          const isDockedVessel =
+            vessel.speedKnots < 1.5 || /SANDAR|TAMBAT|BONGKAR/i.test(vessel.navStatusLabel);
+          const headingBucket = Math.round((vessel.headingDeg ?? 0) / 10);
+          const sig = `ais|${isSelected ? 1 : 0}|${isFocusHighlighted ? 1 : 0}|${isDockedVessel ? 1 : 0}|${headingBucket}|${vessel.category}`;
+          upsertLiveMarker(group, registry, nextKeys, `ais:${vessel.id}`, {
+            lat: vessel.lat,
+            lng: vessel.lng,
+            z: isFocusHighlighted
+              ? 3100
+              : isSelected
+                ? 2965
+                : isDockedVessel
+                  ? 1610
+                  : 1740,
+            sig,
+            title: `${vessel.vesselName} (${vessel.categoryLabel}) · ${vessel.speedKnots.toFixed(1)} kt · Haluan ${Math.round(vessel.headingDeg)}°`,
+            buildElement: () =>
+              buildLeafletBantenVesselElement(vessel, isSelected, false, isFocusHighlighted),
+            onClick: () => {
+              if (onMapPickRef.current) {
+                onMapPickRef.current({
+                  lat: Number(vessel.lat.toFixed(6)),
+                  lng: Number(vessel.lng.toFixed(6)),
+                });
+                return;
+              }
+              setSelectedItem({kind: 'banten_vessel', vesselId: vessel.id});
+            },
+          });
+        }
       }
     }
 
-    if (vesselFilter !== 'ASDP_ONLY') {
-      for (const vessel of asdpSnapshot.nonAsdpVessels) {
-        const isSelected =
-          selectedItem?.kind === 'banten_vessel' && selectedItem.vesselId === vessel.id;
-        const isFocusHighlighted =
-          activeFocusHighlight?.targetKind === 'banten_vessel' &&
-          activeFocusHighlight.targetId === vessel.id;
-        const vesselEl = buildLeafletBantenVesselElement(
-          vessel,
-          isSelected,
-          false,
-          isFocusHighlighted
-        );
-        const marker = L.marker([vessel.lat, vessel.lng], {
-          icon: L.divIcon({
-            html: vesselEl,
-            className: 'dishub-leaflet-divicon',
-            iconSize: [0, 0],
-            iconAnchor: [0, 0],
-          }),
-          zIndexOffset: isFocusHighlighted ? 3100 : isSelected ? 2945 : 1740,
-          title: `${vessel.vesselName} (${vessel.categoryLabel}) · ${vessel.speedKnots.toFixed(1)} kt · Haluan ${Math.round(vessel.headingDeg)}°`,
-        });
-        marker.on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          if (onMapPickRef.current) {
-            onMapPickRef.current({
-              lat: Number(vessel.lat.toFixed(6)),
-              lng: Number(vessel.lng.toFixed(6)),
-            });
-            return;
-          }
-          setSelectedItem({kind: 'banten_vessel', vesselId: vessel.id});
-        });
-        marker.addTo(group);
-      }
-    }
-  }, [asdpLayerEnabled, asdpSnapshot, vesselFilter, selectedItem, activeFocusHighlight, mapZoom]);
+    pruneLiveMarkers(group, registry, nextKeys);
+  }, [
+    asdpLayerEnabled,
+    asdpSnapshot,
+    vesselFilter,
+    tuksLayerEnabled,
+    tpiLayerEnabled,
+    selectedPortId,
+    selectedItem,
+    activeFocusHighlight,
+    mapZoom,
+  ]);
 
   // 8f. Render Banten Land Weather (8 Regions) & Marine Wave Buoys (5 Sea Points)
   useEffect(() => {
@@ -3096,42 +3303,47 @@ export function PoskoMap({
     activeFocusHighlight,
   ]);
 
-  // 8h. Render Real-Time Transparent Rotated Aircraft in Banten Airspace
+  // 8h. Render Real-Time Transparent Rotated Aircraft in Banten Airspace (In-place updates)
   useEffect(() => {
     const group = flightLiveLayerGroupRef.current;
     if (!group) return;
-    group.clearLayers();
+    const registry = flightLiveMarkersRef.current;
+    const nextKeys = new Set<string>();
 
-    if (!flightLayerEnabled || !flightSnapshot) return;
+    if (!flightLayerEnabled || !flightSnapshot) {
+      pruneLiveMarkers(group, registry, nextKeys);
+      return;
+    }
 
     for (const flight of flightSnapshot.activeFlights) {
       const isSelected = selectedItem?.kind === 'flight' && selectedItem.flightId === flight.id;
       const isFocusHighlighted =
         activeFocusHighlight?.targetKind === 'flight' &&
         activeFocusHighlight.targetId === flight.id;
-      const marker = L.marker([flight.lat, flight.lng], {
-        icon: L.divIcon({
-          html: buildLeafletFlightElement(flight, isSelected, false, isFocusHighlighted),
-          className: 'dishub-leaflet-divicon',
-          iconSize: [0, 0],
-          iconAnchor: [0, 0],
-        }),
-        zIndexOffset: isFocusHighlighted ? 3100 : isSelected ? 2960 : 2020,
+      const headingBucket = Math.round((flight.headingDeg ?? 0) / 8);
+      const sig = `flt|${isSelected ? 1 : 0}|${isFocusHighlighted ? 1 : 0}|${flight.phase}|${headingBucket}`;
+      upsertLiveMarker(group, registry, nextKeys, `flight:${flight.id}`, {
+        lat: flight.lat,
+        lng: flight.lng,
+        z: isFocusHighlighted ? 3100 : isSelected ? 2960 : 2020,
+        sig,
         title: `${flight.flightNumber} (${flight.airline}) · ${flight.phaseLabel} · ${flight.altitudeFt} ft`,
+        buildElement: () =>
+          buildLeafletFlightElement(flight, isSelected, false, isFocusHighlighted),
+        onClick: () => {
+          if (onMapPickRef.current) {
+            onMapPickRef.current({
+              lat: Number(flight.lat.toFixed(6)),
+              lng: Number(flight.lng.toFixed(6)),
+            });
+            return;
+          }
+          setSelectedItem({kind: 'flight', flightId: flight.id});
+        },
       });
-      marker.on('click', (e) => {
-        L.DomEvent.stopPropagation(e);
-        if (onMapPickRef.current) {
-          onMapPickRef.current({
-            lat: Number(flight.lat.toFixed(6)),
-            lng: Number(flight.lng.toFixed(6)),
-          });
-          return;
-        }
-        setSelectedItem({kind: 'flight', flightId: flight.id});
-      });
-      marker.addTo(group);
     }
+
+    pruneLiveMarkers(group, registry, nextKeys);
   }, [flightLayerEnabled, flightSnapshot, selectedItem, activeFocusHighlight, mapZoom]);
 
   // 8i. Render BMKG Tsunami Hazard Zones, Evacuation Routes/TES, and Earthquakes
@@ -4064,152 +4276,163 @@ export function PoskoMap({
 
         <PoskoWeatherBadge posko={selectedItem.data} weather={weatherSnapshot} />
 
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
-          <button
-            type="button"
-            onClick={() => setPoskoPopupTab('chat')}
-            className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              poskoPopupTab === 'chat'
-                ? 'bg-white text-[#C23B26] shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-            <span>Chat Lalin ({selectedPoskoChats.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPoskoPopupTab('info')}
-            className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              poskoPopupTab === 'info'
-                ? 'bg-white text-sky-800 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" />
-            <span>Petugas ({selectedPoskoAssignments.length})</span>
-          </button>
-        </div>
-
-        {poskoPopupTab === 'chat' ? (
-          <PoskoChatPopupPanel
-            posko={selectedItem.data}
-            poskos={poskos}
-            assignments={assignments}
-            userBadge={userBadge}
-            messages={selectedPoskoChats}
-            isAuthenticated={isAuthenticated}
-            currentUserUid={currentUserUid}
-            isAdmin={isAdmin}
-            effectiveDutyCategory={effectiveDutyCategory}
-            onSendMessage={onSendPoskoChat}
-            onDeleteMessage={onDeletePoskoChat}
-            onBackupChatToDrive={onBackupChatToDrive}
-            backingUpChatId={backingUpChatId}
-            onOpenQuickFireReport={onOpenQuickFireReport}
-            onOpenQuickFreightReport={
-              onOpenQuickFreightReport
-                ? (posko) => onOpenQuickFreightReport({posko})
-                : undefined
-            }
-          />
-        ) : (
-          <div className="space-y-2">
-            <div className="text-xs text-slate-700">
-              Koordinator:{' '}
-              <span className="font-semibold text-slate-900">
-                {selectedItem.data.commanderName}
-              </span>
+        {isAuthenticated ? (
+          <>
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setPoskoPopupTab('chat')}
+                className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                  poskoPopupTab === 'chat'
+                    ? 'bg-white text-[#C23B26] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                <span>Chat Lalin ({selectedPoskoChats.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPoskoPopupTab('info')}
+                className={`py-1.5 px-2 rounded-md text-[11px] font-bold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                  poskoPopupTab === 'info'
+                    ? 'bg-white text-sky-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span>Petugas ({selectedPoskoAssignments.length})</span>
+              </button>
             </div>
 
-            <div className="pt-1.5 border-t border-slate-200 space-y-1">
-              <div className="text-[11px] font-semibold text-slate-800 flex items-center justify-between gap-1.5">
-                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                  <Users className="w-3.5 h-3.5 text-sky-700 shrink-0" />
-                  <span className="truncate">
-                    {isPassengerLocationType(selectedItem.data.type)
-                      ? `Petugas Pengisian Data (${selectedPoskoAssignments.length})`
-                      : `Nama Petugas Pos Pam (${selectedPoskoAssignments.length})`}
+            {poskoPopupTab === 'chat' ? (
+              <PoskoChatPopupPanel
+                posko={selectedItem.data}
+                poskos={poskos}
+                assignments={assignments}
+                userBadge={userBadge}
+                messages={selectedPoskoChats}
+                isAuthenticated={isAuthenticated}
+                currentUserUid={currentUserUid}
+                isAdmin={isAdmin}
+                effectiveDutyCategory={effectiveDutyCategory}
+                onSendMessage={onSendPoskoChat}
+                onDeleteMessage={onDeletePoskoChat}
+                onBackupChatToDrive={onBackupChatToDrive}
+                backingUpChatId={backingUpChatId}
+                onOpenQuickFireReport={onOpenQuickFireReport}
+                onOpenQuickFreightReport={
+                  onOpenQuickFreightReport
+                    ? (posko) => onOpenQuickFreightReport({posko})
+                    : undefined
+                }
+              />
+            ) : (
+              <div className="space-y-2">
+                <div className="text-xs text-slate-700">
+                  Koordinator:{' '}
+                  <span className="font-semibold text-slate-900">
+                    {selectedItem.data.commanderName}
                   </span>
-                </span>
-                <span className="text-[10px] font-medium text-sky-700 shrink-0">
-                  {activeScheduleInfo.activeShift.shortName} ({activeScheduleInfo.activeShift.windowLabel})
-                </span>
-              </div>
-              {selectedPoskoAssignments.length > 0 ? (
-                <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                  {selectedPoskoAssignments.map((asg, idx) => {
-                    const officerAtt = getOfficerAttendanceForActiveShift({
-                      poskoId: selectedItem.data.id,
-                      officerName: asg.officerName,
-                      officerNip: asg.nip,
-                      attendances,
-                      operation: activeOperation,
-                      shiftConfig,
-                      now: scheduleClockNow,
-                    });
-                    const isOfficerPresent = Boolean(officerAtt);
-                    return (
-                      <div
-                        key={asg.id}
-                        className="text-xs flex items-baseline justify-between gap-2"
-                      >
-                        <span
-                          className={`truncate ${
-                            isOfficerPresent
-                              ? 'font-semibold text-blue-700'
-                              : 'font-medium text-slate-500'
-                          }`}
-                        >
-                          {idx + 1}. {asg.officerName}
-                        </span>
-                        <span
-                          className={`text-[10px] shrink-0 font-semibold ${
-                            isOfficerPresent ? 'text-blue-700' : 'text-slate-400'
-                          }`}
-                        >
-                          {isOfficerPresent ? 'Hadir' : 'Belum Hadir'} ·{' '}
-                          {formatShortShiftLabel(asg.shift)}
-                        </span>
-                      </div>
-                    );
-                  })}
                 </div>
-              ) : (
-                <div className="text-[11px] text-slate-500">
-                  Belum ada petugas terjadwal pada {activeScheduleInfo.activeShift.shortName} (
-                  {activeScheduleInfo.activeShift.windowLabel}) di{' '}
-                  {isPassengerLocationType(selectedItem.data.type) ? 'lokasi' : 'Pos Pam'} ini.
-                </div>
-              )}
-            </div>
 
-            {selectedPoskoAttendances.length > 0 && (
-              <div className="pt-1.5 border-t border-slate-200 space-y-1">
-                <div className="text-[11px] font-semibold text-blue-700">
-                  Absensi Geotag Shift Ini ({selectedPoskoAttendances.length}):
-                </div>
-                <div className="max-h-24 overflow-y-auto space-y-0.5 pr-1">
-                  {selectedPoskoAttendances.map((att) => (
-                    <div
-                      key={att.id}
-                      className="text-[11px] flex items-center justify-between gap-2"
-                    >
-                      <span className="truncate font-semibold text-blue-700">
-                        • {att.officerName}
+                <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                  <div className="text-[11px] font-semibold text-slate-800 flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <Users className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                      <span className="truncate">
+                        {isPassengerLocationType(selectedItem.data.type)
+                          ? `Petugas Pengisian Data (${selectedPoskoAssignments.length})`
+                          : `Nama Petugas Pos Pam (${selectedPoskoAssignments.length})`}
                       </span>
-                      <span className="text-[10px] text-blue-600 font-medium shrink-0">
-                        {att.dutyStatus} · {formatRelativeTimeId(att.createdAt || att.capturedAtIso)}
-                      </span>
+                    </span>
+                    <span className="text-[10px] font-medium text-sky-700 shrink-0">
+                      {activeScheduleInfo.activeShift.shortName} ({activeScheduleInfo.activeShift.windowLabel})
+                    </span>
+                  </div>
+                  {selectedPoskoAssignments.length > 0 ? (
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {selectedPoskoAssignments.map((asg, idx) => {
+                        const officerAtt = getOfficerAttendanceForActiveShift({
+                          poskoId: selectedItem.data.id,
+                          officerName: asg.officerName,
+                          officerNip: asg.nip,
+                          attendances,
+                          operation: activeOperation,
+                          shiftConfig,
+                          now: scheduleClockNow,
+                        });
+                        const isOfficerPresent = Boolean(officerAtt);
+                        return (
+                          <div
+                            key={asg.id}
+                            className="text-xs flex items-baseline justify-between gap-2"
+                          >
+                            <span
+                              className={`truncate ${
+                                isOfficerPresent
+                                  ? 'font-semibold text-blue-700'
+                                  : 'font-medium text-slate-500'
+                              }`}
+                            >
+                              {idx + 1}. {asg.officerName}
+                            </span>
+                            <span
+                              className={`text-[10px] shrink-0 font-semibold ${
+                                isOfficerPresent ? 'text-blue-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {isOfficerPresent ? 'Hadir' : 'Belum Hadir'} ·{' '}
+                              {formatShortShiftLabel(asg.shift)}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
+                  ) : (
+                    <div className="text-[11px] text-slate-500">
+                      Belum ada petugas terjadwal pada {activeScheduleInfo.activeShift.shortName} (
+                      {activeScheduleInfo.activeShift.windowLabel}) di{' '}
+                      {isPassengerLocationType(selectedItem.data.type) ? 'lokasi' : 'Pos Pam'} ini.
+                    </div>
+                  )}
+                </div>
+
+                {selectedPoskoAttendances.length > 0 && (
+                  <div className="pt-1.5 border-t border-slate-200 space-y-1">
+                    <div className="text-[11px] font-semibold text-blue-700">
+                      Absensi Geotag Shift Ini ({selectedPoskoAttendances.length}):
+                    </div>
+                    <div className="max-h-24 overflow-y-auto space-y-0.5 pr-1">
+                      {selectedPoskoAttendances.map((att) => (
+                        <div
+                          key={att.id}
+                          className="text-[11px] flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate font-semibold text-blue-700">
+                            • {att.officerName}
+                          </span>
+                          <span className="text-[10px] text-blue-600 font-medium shrink-0">
+                            {att.dutyStatus} · {formatRelativeTimeId(att.createdAt || att.capturedAtIso)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="text-[11px] font-mono tabular-nums text-slate-500 pt-1.5 border-t border-slate-200">
+                  {selectedItem.data.lat.toFixed(6)}, {selectedItem.data.lng.toFixed(6)} · R{' '}
+                  {selectedItem.data.radiusMeters}m
                 </div>
               </div>
             )}
-
-            <div className="text-[11px] font-mono tabular-nums text-slate-500 pt-1.5 border-t border-slate-200">
-              {selectedItem.data.lat.toFixed(6)}, {selectedItem.data.lng.toFixed(6)} · R{' '}
-              {selectedItem.data.radiusMeters}m
+          </>
+        ) : (
+          <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200 space-y-1">
+            <div>Titik simpul transportasi umum wilayah Banten (informasi publik).</div>
+            <div className="font-mono tabular-nums text-[10.5px] text-slate-500">
+              {selectedItem.data.lat.toFixed(5)}, {selectedItem.data.lng.toFixed(5)}
             </div>
           </div>
         )}
@@ -4541,3 +4764,5 @@ export function PoskoMap({
     </div>
   );
 }
+
+export const PoskoMap = React.memo(PoskoMapInner);

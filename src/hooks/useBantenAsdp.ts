@@ -4,7 +4,7 @@ import {
   type AsdpPredictionSnapshot,
   type AsdpScheduleOverrideMap,
 } from '../lib/bantenAsdp';
-import {subscribeBackgroundInterval} from '../lib/backgroundTicker';
+import {subscribeSyncedClockTick} from '../lib/backgroundTicker';
 import {useBantenAis} from './useBantenAis';
 
 export interface UseBantenAsdpOptions {
@@ -14,12 +14,18 @@ export interface UseBantenAsdpOptions {
   scheduleOverrides?: AsdpScheduleOverrideMap;
 }
 
-export function useBantenAsdp(
+export interface BantenAsdpControllerState {
+  asdpSnapshot: AsdpPredictionSnapshot | null;
+  asdpSyncLoading: boolean;
+  refreshAsdp: (force?: boolean) => Promise<void>;
+}
+
+export function useBantenAsdpController(
   options: UseBantenAsdpOptions = {}
-): AsdpPredictionSnapshot | null {
+): BantenAsdpControllerState {
   const {
     enabled = true,
-    intervalMs = 5000,
+    intervalMs = 4000,
     simulationOffsetMinutes = 0,
     scheduleOverrides,
   } = options;
@@ -29,16 +35,15 @@ export function useBantenAsdp(
 
   useEffect(() => {
     if (!enabled) return;
-
-    const tickNow = () => {
-      setTick(Date.now());
-    };
-
-    tickNow();
-    return subscribeBackgroundInterval(tickNow, Math.max(3000, intervalMs));
+    return subscribeSyncedClockTick(
+      (timestampMs) => {
+        setTick(timestampMs);
+      },
+      Math.max(2000, intervalMs)
+    );
   }, [enabled, intervalMs]);
 
-  return useMemo(() => {
+  const asdpSnapshot = useMemo(() => {
     if (!enabled) return null;
     return computeBantenAsdpSnapshot(
       new Date(tick),
@@ -68,5 +73,16 @@ export function useBantenAsdp(
     aisFeed.recordsByMmsi,
     aisFeed.revision,
   ]);
+
+  return {
+    asdpSnapshot,
+    asdpSyncLoading: aisFeed.isRefreshing,
+    refreshAsdp: aisFeed.refreshAis,
+  };
 }
 
+export function useBantenAsdp(
+  options: UseBantenAsdpOptions = {}
+): AsdpPredictionSnapshot | null {
+  return useBantenAsdpController(options).asdpSnapshot;
+}

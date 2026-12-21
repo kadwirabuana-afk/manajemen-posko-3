@@ -227,7 +227,7 @@ export function TrainMarkerBadge({
         <div
           className={`relative z-10 ${
             train.isFreight ? 'w-7.5 h-7.5 rounded-lg' : 'w-7 h-7 rounded-xl'
-          } border-2 shadow-sm backdrop-blur-[2px] flex items-center justify-center`}
+          } border-2 shadow-sm flex items-center justify-center`}
           style={{
             backgroundColor: palette.cabBg,
             borderColor: focusHighlighted ? '#FACC15' : hasAlert ? '#FACC15' : borderCol,
@@ -269,6 +269,23 @@ export function TrainMarkerBadge({
             </svg>
           )}
         </div>
+        {train.waitingForCrossing && (
+          <span
+            aria-label="Menunggu Persilangan"
+            title={`${train.crossingStatusText || 'Menunggu Persilangan'}${
+              train.crossingOpponentNumber
+                ? ` · ${train.trainNumber} vs ${train.crossingOpponentNumber}${
+                    train.crossingOpponentDirectionLabel
+                      ? ` (${train.crossingOpponentDirectionLabel})`
+                      : ''
+                  }`
+                : ''
+            }`}
+            className="absolute -top-1.5 -right-1.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-amber-500 text-[9px] font-black leading-none text-white shadow-xs"
+          >
+            ⇄
+          </span>
+        )}
       </div>
     </div>
   );
@@ -338,7 +355,7 @@ export function PosPjlMarkerBadge({
 
       {blinking && pjl.nearestAlert && (
         <div
-          className={`relative z-20 mb-0.5 px-1 py-[1px] rounded-md backdrop-blur-[2px] text-white border border-yellow-300/80 shadow-sm text-[8px] font-extrabold whitespace-nowrap banten-alert-blink ${
+          className={`relative z-20 mb-0.5 px-1 py-[1px] rounded-md text-white border border-yellow-300/80 shadow-sm text-[8px] font-extrabold whitespace-nowrap banten-alert-blink ${
             isFreightAlert ? 'bg-amber-700/85' : 'bg-red-600/65'
           }`}
         >
@@ -368,7 +385,7 @@ export function PosPjlMarkerBadge({
       </div>
 
       <div
-        className={`relative z-10 mt-0.5 px-1 py-0.2 rounded text-[8.5px] font-bold whitespace-nowrap shadow-2xs border backdrop-blur-[2px] ${
+        className={`relative z-10 mt-0.5 px-1 py-0.2 rounded text-[8.5px] font-bold whitespace-nowrap shadow-2xs border ${
           blinking
             ? isFreightAlert
               ? 'bg-amber-800/80 text-yellow-100 border-yellow-300/80'
@@ -443,7 +460,7 @@ export function RailwayStationMarkerBadge({
         }`}
       />
       <span
-        className={`mt-0.5 px-1 rounded text-[8.5px] font-bold border backdrop-blur-[2px] whitespace-nowrap shadow-2xs ${
+        className={`mt-0.5 px-1 rounded text-[8.5px] font-bold border whitespace-nowrap shadow-2xs ${
           isDraggable
             ? 'bg-sky-700/60 text-white border-sky-300/75'
             : 'bg-white/70 text-slate-900 border-slate-400/65'
@@ -564,7 +581,7 @@ export function buildLeafletTrainMarkerElement(
   const cab = document.createElement('div');
   cab.className = `relative z-10 ${
     train.isFreight ? 'w-7.5 h-7.5 rounded-lg' : 'w-7 h-7 rounded-xl'
-  } border-2 shadow-sm backdrop-blur-[2px] flex items-center justify-center`;
+  } border-2 shadow-sm flex items-center justify-center`;
   cab.style.backgroundColor = palette.cabBg;
   cab.style.borderColor = isFocusHighlighted ? '#FACC15' : hasAlert ? '#FACC15' : borderCol;
   cab.style.boxShadow = isFocusHighlighted
@@ -655,6 +672,20 @@ export function buildLeafletTrainMarkerElement(
 
   cab.appendChild(svg);
   cabWrap.appendChild(cab);
+  if (train.waitingForCrossing) {
+    const crossBadge = document.createElement('span');
+    crossBadge.setAttribute('aria-label', 'Menunggu Persilangan');
+    const oppInfo = train.crossingOpponentNumber
+      ? ` · ${train.trainNumber} vs ${train.crossingOpponentNumber}${
+          train.crossingOpponentDirectionLabel ? ` (${train.crossingOpponentDirectionLabel})` : ''
+        }`
+      : '';
+    crossBadge.setAttribute('title', `${train.crossingStatusText || 'Menunggu Persilangan'}${oppInfo}`);
+    crossBadge.className =
+      'absolute -top-1.5 -right-1.5 z-20 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-amber-500 text-[9px] font-black leading-none text-white shadow-xs';
+    crossBadge.textContent = '⇄';
+    cabWrap.appendChild(crossBadge);
+  }
   wrap.appendChild(cabWrap);
   root.appendChild(wrap);
   return root;
@@ -716,7 +747,7 @@ export function buildLeafletPosPjlElement(
 
   if (blinking && pjl.nearestAlert) {
     const warn = document.createElement('div');
-    warn.className = `relative z-20 mb-0.5 px-1 py-[1px] rounded-md backdrop-blur-[2px] text-white border border-yellow-300/80 shadow-sm text-[8px] font-extrabold whitespace-nowrap banten-alert-blink ${
+    warn.className = `relative z-20 mb-0.5 px-1 py-[1px] rounded-md text-white border border-yellow-300/80 shadow-sm text-[8px] font-extrabold whitespace-nowrap banten-alert-blink ${
       isFreightAlert ? 'bg-amber-700/85' : 'bg-red-600/65'
     }`;
     warn.textContent = `${isFreightAlert ? '🚧' : '⚠️'} ${pjl.nearestAlert.trainNumber} · ${formatDistanceKmOrMeters(
@@ -740,7 +771,7 @@ export function buildLeafletPosPjlElement(
   wrap.appendChild(dot);
 
   const lbl = document.createElement('div');
-  lbl.className = `relative z-10 mt-0.5 px-1 rounded text-[8px] font-bold whitespace-nowrap shadow-2xs border backdrop-blur-[2px] ${
+  lbl.className = `relative z-10 mt-0.5 px-1 rounded text-[8px] font-bold whitespace-nowrap shadow-2xs border ${
     isFocusHighlighted
       ? 'bg-amber-700/85 text-yellow-100 border-yellow-300'
       : blinking
@@ -812,7 +843,7 @@ export function buildLeafletStationElement(
   wrap.appendChild(dot);
 
   const label = document.createElement('span');
-  label.className = `mt-0.5 px-1 rounded text-[8.5px] font-bold border backdrop-blur-[2px] whitespace-nowrap shadow-2xs ${
+  label.className = `mt-0.5 px-1 rounded text-[8.5px] font-bold border whitespace-nowrap shadow-2xs ${
     isDraggable
       ? 'bg-sky-700/60 text-white border-sky-300/75'
       : 'bg-white/70 text-slate-900 border-slate-400/65'
@@ -903,11 +934,13 @@ export function TrainPopupCard({train}: {train: ActiveTrainPrediction}) {
                 : 'bg-slate-100 text-slate-700 border-slate-200'
           }`}
         >
-          {train.status === 'IN_TRANSIT'
-            ? 'Berjalan'
-            : train.status === 'AT_STATION'
-              ? 'Berhenti / Langsir'
-              : 'Dijadwalkan'}
+          {train.waitingForCrossing
+            ? 'Menunggu Persilangan'
+            : train.status === 'IN_TRANSIT'
+              ? 'Berjalan'
+              : train.status === 'AT_STATION'
+                ? 'Berhenti / Langsir'
+                : 'Dijadwalkan'}
         </span>
       </div>
 
@@ -928,6 +961,13 @@ export function TrainPopupCard({train}: {train: ActiveTrainPrediction}) {
             {train.directionLabel}
           </span>
         </div>
+        {(train.serviceType === 'LOKAL_MERAK' || train.serviceType === 'KRL_COMMUTER') && (
+          <div className="text-[10px] text-slate-500 mt-0.5">
+            {train.serviceType === 'LOKAL_MERAK'
+              ? 'Jalur tunggal (single track) · Transit KRL di St. Rangkasbitung'
+              : 'Jalur ganda (double track) · Transit KA Lokal Merak di St. Rangkasbitung'}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-2 text-[11px]">
@@ -971,7 +1011,37 @@ export function TrainPopupCard({train}: {train: ActiveTrainPrediction}) {
         </div>
       )}
 
-      {train.currentStationName && (
+      {train.waitingForCrossing && train.crossingStatusText && (
+        <div className="rounded-lg bg-amber-50 border border-amber-300 px-2 py-1.5 text-[11px] text-amber-950 flex items-start gap-1.5">
+          <span
+            aria-hidden="true"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-500 text-[9.5px] font-black leading-none text-white mt-0.5"
+          >
+            ⇄
+          </span>
+          <div className="min-w-0">
+            <div className="font-bold">{train.crossingStatusText}</div>
+            {train.crossingOpponentNumber && (
+              <div className="text-[10.5px] text-amber-900">
+                {train.trainNumber} vs {train.crossingOpponentNumber}
+                {train.crossingOpponentDirectionLabel
+                  ? ` (${train.crossingOpponentDirectionLabel})`
+                  : ''}
+              </div>
+            )}
+            {(train.holdStationId || train.blockingTrainId || train.merakDirection) && (
+              <div className="mt-1 rounded bg-amber-100/80 border border-amber-200 px-1.5 py-0.5 font-mono text-[9.5px] text-amber-900 break-all">
+                holdStationId: {train.holdStationId || '-'} · blockingTrainId:{' '}
+                {train.blockingTrainId || '-'}
+                {train.crossingBlockId ? ` · petak: ${train.crossingBlockId}` : ''}
+                {train.merakDirection ? ` · ${train.merakDirection}` : ''}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {train.currentStationName && !train.waitingForCrossing && (
         <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
           Posisi saat ini: Berhenti di {train.currentStationName}
         </div>
@@ -1330,6 +1400,7 @@ export function OfficialRailwayScheduleModal({
   freightSimScenario = 'ALL_SIM',
   onChangeFreightScenario,
   onOpenQuickFreightReport,
+  isPublicReadOnly = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -1342,6 +1413,7 @@ export function OfficialRailwayScheduleModal({
   freightSimScenario?: FreightSimScenario;
   onChangeFreightScenario?: (scenario: FreightSimScenario) => void;
   onOpenQuickFreightReport?: () => void;
+  isPublicReadOnly?: boolean;
 }) {
   const [tab, setTab] = useState<'lokal' | 'krl' | 'barang' | 'tangerang'>('lokal');
 
@@ -1392,6 +1464,10 @@ export function OfficialRailwayScheduleModal({
               <span>Sinkronisasi: {syncStatus.lastCheckedAt}</span>
               <span>·</span>
               <span className="font-mono">{snapshot.wibTimeText}</span>
+              <span>·</span>
+              <span className="text-sky-700 dark:text-sky-300 font-semibold">
+                Sinkron WIB dgn Laut &amp; Udara
+              </span>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1495,7 +1571,7 @@ export function OfficialRailwayScheduleModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
-          {tab === 'barang' && (
+          {!isPublicReadOnly && tab === 'barang' && (
             <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50/75 dark:bg-amber-950/25 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1551,7 +1627,7 @@ export function OfficialRailwayScheduleModal({
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
             {tab === 'tangerang'
-              ? 'Visualisasi relasi aktif Koridor Tangerang (Poris – Batu Ceper – Tanah Tinggi – Tangerang) & cabang KA Bandara Soekarno-Hatta.'
+              ? 'Visualisasi relasi aktif Koridor Tangerang & KA Bandara Soekarno-Hatta (Bandara Soetta → Batu Ceper → Duri → Tanah Abang).'
               : tab === 'barang'
                 ? 'Pergerakan simulasi KA Barang, Langsiran Industri Cigading, serta laporan lapangan Pos PJL terbaru.'
                 : syncStatus.statusNote}

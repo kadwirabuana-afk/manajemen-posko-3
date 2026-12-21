@@ -155,8 +155,10 @@ import {
 } from './FreightReportQuickModal';
 import {AsdpScheduleModal, type SaveAsdpScheduleOverrideInput} from './AsdpMapVisuals';
 import {type VesselLayerFilter} from '../lib/bantenAis';
+import {BANTEN_TPI_PORTS, BANTEN_TUKS_JETTY_PORTS} from '../lib/bantenPorts';
 import {type AsdpScheduleOverrideMap, type AsdpVesselStatus} from '../lib/bantenAsdp';
-import {useBantenAsdp} from '../hooks/useBantenAsdp';
+import {useBantenAsdpController} from '../hooks/useBantenAsdp';
+import {buildUnifiedTransportSyncSummary} from '../lib/transportSync';
 import {useBantenWeather} from '../hooks/useBantenWeather';
 import {
   BantenWeatherModal,
@@ -655,6 +657,8 @@ export function MobileApkShell({
   }, [freightSimScenario]);
   const [mobileAsdpEnabled, setMobileAsdpEnabled] = useState(true);
   const [mobileAlkiEnabled, setMobileAlkiEnabled] = useState(true);
+  const [mobileTuksEnabled, setMobileTuksEnabled] = useState(true);
+  const [mobileTpiEnabled, setMobileTpiEnabled] = useState(false);
   const [vesselFilter, setVesselFilter] = useState<VesselLayerFilter>('ALL');
   const [mobileFlightEnabled, setMobileFlightEnabled] = useState(true);
   const [mobileWeatherEnabled, setMobileWeatherEnabled] = useState(true);
@@ -726,15 +730,33 @@ export function MobileApkShell({
     poskoChats,
     poskos,
   });
-  const asdpSnapshot = useBantenAsdp({
+  const {asdpSnapshot, asdpSyncLoading, refreshAsdp} = useBantenAsdpController({
     enabled: !isExternalOfficer && mobileAsdpEnabled,
-    intervalMs: 5000,
+    intervalMs: 4000,
     scheduleOverrides: asdpScheduleOverrides,
   });
   const {flightSnapshot, flightSyncLoading, refreshFlights} = useBantenFlights({
     enabled: !isExternalOfficer && mobileFlightEnabled,
-    intervalMs: 5000,
+    intervalMs: 4000,
   });
+  const refreshAllTransportSchedules = useCallback(async () => {
+    await Promise.allSettled([
+      refreshOfficialSchedules(true),
+      refreshAsdp(true),
+      refreshFlights(true),
+    ]);
+  }, [refreshOfficialSchedules, refreshAsdp, refreshFlights]);
+  const transportSyncSummary = useMemo(
+    () =>
+      buildUnifiedTransportSyncSummary({
+        syncStatus,
+        asdpSnapshot,
+        asdpSyncLoading,
+        flightSnapshot,
+        flightSyncLoading,
+      }),
+    [syncStatus, asdpSnapshot, asdpSyncLoading, flightSnapshot, flightSyncLoading]
+  );
   const {weatherSnapshot, weatherLoading, refreshWeather} = useBantenWeather(!isExternalOfficer);
   const {
     tsunamiSnapshot,
@@ -1753,7 +1775,7 @@ export function MobileApkShell({
       {!isExternalOfficer && (
         <RunningHighlightTicker
           compact
-          poskos={poskos}
+          poskos={scheduleActivePoskos}
           poskoChats={poskoChats}
           bantenTraffic={bantenTraffic}
           tomTomIncidents={tomTomIncidents}
@@ -4523,6 +4545,8 @@ export function MobileApkShell({
                 asdpLayerEnabled={mobileAsdpEnabled}
                 alkiLayerEnabled={mobileAlkiEnabled}
                 vesselFilter={vesselFilter}
+                tuksLayerEnabled={mobileTuksEnabled}
+                tpiLayerEnabled={mobileTpiEnabled}
                 onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
                 weatherSnapshot={weatherSnapshot}
                 weatherLayerEnabled={mobileWeatherEnabled}
@@ -4575,6 +4599,8 @@ export function MobileApkShell({
                 asdpLayerEnabled={mobileAsdpEnabled}
                 alkiLayerEnabled={mobileAlkiEnabled}
                 vesselFilter={vesselFilter}
+                tuksLayerEnabled={mobileTuksEnabled}
+                tpiLayerEnabled={mobileTpiEnabled}
                 onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
                 weatherSnapshot={weatherSnapshot}
                 weatherLayerEnabled={mobileWeatherEnabled}
@@ -4619,6 +4645,18 @@ export function MobileApkShell({
               onChangeVesselFilter={setVesselFilter}
               alkiLayerEnabled={mobileAlkiEnabled}
               onToggleAlkiLayer={() => setMobileAlkiEnabled((v) => !v)}
+              tuksLayerEnabled={mobileTuksEnabled}
+              onToggleTuksLayer={() => {
+                setMobileAsdpEnabled(true);
+                setMobileTuksEnabled((v) => !v);
+              }}
+              tuksCount={BANTEN_TUKS_JETTY_PORTS.length}
+              tpiLayerEnabled={mobileTpiEnabled}
+              onToggleTpiLayer={() => {
+                setMobileAsdpEnabled(true);
+                setMobileTpiEnabled((v) => !v);
+              }}
+              tpiCount={BANTEN_TPI_PORTS.length}
               flightLayerEnabled={mobileFlightEnabled}
               onToggleFlightLayer={() => setMobileFlightEnabled((v) => !v)}
               flightCount={flightSnapshot?.activeFlights.length ?? 0}
@@ -4655,6 +4693,9 @@ export function MobileApkShell({
               asdpAisLive={asdpSnapshot?.aisMode === 'LIVE_AIS'}
               onOpenAsdpSchedule={() => setAsdpScheduleModalOpen(true)}
               onOpenFlightSchedule={() => setFlightScheduleModalOpen(true)}
+              transportSyncing={transportSyncSummary.isSyncingAny}
+              transportSyncTooltip={transportSyncSummary.tooltipText}
+              onSyncAllTransport={() => void refreshAllTransportSchedules()}
             />
 
             <MapBottomLegendBar
@@ -4886,8 +4927,20 @@ export function MobileApkShell({
             snapshot={asdpSnapshot}
             scheduleOverrides={asdpScheduleOverrides}
             isAdmin={effectiveIsAdmin}
+            syncLoading={asdpSyncLoading}
+            onRefreshSync={() => void refreshAsdp(true)}
             vesselFilter={vesselFilter}
             onVesselFilterChange={setVesselFilter}
+            tuksLayerEnabled={mobileTuksEnabled}
+            onToggleTuksLayer={() => {
+              setMobileAsdpEnabled(true);
+              setMobileTuksEnabled((v) => !v);
+            }}
+            tpiLayerEnabled={mobileTpiEnabled}
+            onToggleTpiLayer={() => {
+              setMobileAsdpEnabled(true);
+              setMobileTpiEnabled((v) => !v);
+            }}
             onSaveOverride={onSaveAsdpScheduleOverride}
             onResetOverride={onResetAsdpScheduleOverride}
             onFocusVessel={(vessel) => {
@@ -4910,11 +4963,16 @@ export function MobileApkShell({
             }}
             onFocusPort={(port) => {
               setMobileAsdpEnabled(true);
+              if (port.layerGroup === 'TUKS_JETTY') setMobileTuksEnabled(true);
+              if (port.layerGroup === 'TPI_KECIL') setMobileTpiEnabled(true);
               setMapFocus({
                 lat: port.lat,
                 lng: port.lng,
-                zoom: 13,
+                zoom: port.layerGroup === 'TPI_KECIL' ? 14 : 13,
                 label: `${port.name} (${port.categoryLabel})`,
+                targetKind: 'banten_port',
+                targetId: port.id,
+                focusNonce: Date.now(),
               });
               setMapSheetOpen(true);
             }}

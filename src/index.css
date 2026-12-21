@@ -293,11 +293,36 @@ html {
   animation: videowall-pending-pulse 2.2s ease-in-out infinite;
 }
 
+@keyframes port-docked-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.84);
+    opacity: 0.9;
+  }
+  75% {
+    transform: translate(-50%, -50%) scale(2.15);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.15);
+    opacity: 0;
+  }
+}
+
+.port-docked-pulse-ring {
+  animation: port-docked-pulse 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.port-docked-pulse-ring-delay {
+  animation: port-docked-pulse 1.8s cubic-bezier(0.16, 1, 0.3, 1) 0.9s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .videowall-pending-pulse {
+  .videowall-pending-pulse,
+  .port-docked-pulse-ring,
+  .port-docked-pulse-ring-delay {
     animation: none !important;
   }
   *, *::before, *::after {

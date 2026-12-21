@@ -4,12 +4,16 @@ import {
   type BantenFlightSnapshot,
   type BantenFlightSyncPayload,
 } from '../lib/bantenFlights';
-import {subscribeBackgroundInterval} from '../lib/backgroundTicker';
+import {
+  subscribeBackgroundInterval,
+  subscribeSyncedClockTick,
+} from '../lib/backgroundTicker';
 
 export interface UseBantenFlightsOptions {
   enabled?: boolean;
   intervalMs?: number;
   pollIntervalMs?: number;
+  simulationOffsetMinutes?: number;
 }
 
 export function useBantenFlights(options: UseBantenFlightsOptions = {}): {
@@ -19,8 +23,9 @@ export function useBantenFlights(options: UseBantenFlightsOptions = {}): {
 } {
   const {
     enabled = true,
-    intervalMs = 5000,
+    intervalMs = 4000,
     pollIntervalMs = 30000,
+    simulationOffsetMinutes = 0,
   } = options;
 
   const [tick, setTick] = useState<number>(() => Date.now());
@@ -31,7 +36,7 @@ export function useBantenFlights(options: UseBantenFlightsOptions = {}): {
     setFlightSyncLoading(true);
     try {
       const url = force ? '/api/banten-flights?force=1' : '/api/banten-flights';
-      const resp = await fetch(url);
+      const resp = await fetch(url, {cache: 'no-store'});
       if (resp.ok) {
         const data = (await resp.json()) as BantenFlightSyncPayload;
         if (data && Array.isArray(data.liveAircraft)) {
@@ -47,28 +52,41 @@ export function useBantenFlights(options: UseBantenFlightsOptions = {}): {
 
   useEffect(() => {
     if (!enabled) return;
-
-    const tickNow = () => {
-      setTick(Date.now());
-    };
-
-    tickNow();
-    return subscribeBackgroundInterval(tickNow, Math.max(3000, intervalMs));
+    return subscribeSyncedClockTick(
+      (timestampMs) => {
+        setTick(timestampMs);
+      },
+      Math.max(2000, intervalMs)
+    );
   }, [enabled, intervalMs]);
 
   useEffect(() => {
     if (!enabled) return;
     void refreshFlights(false);
 
-    return subscribeBackgroundInterval(() => {
+    const unsubPoll = subscribeBackgroundInterval(() => {
       void refreshFlights(false);
     }, Math.max(20000, pollIntervalMs));
+
+    const handleOnline = () => {
+      void refreshFlights(false);
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      unsubPoll();
+      window.removeEventListener('online', handleOnline);
+    };
   }, [enabled, pollIntervalMs, refreshFlights]);
 
   const flightSnapshot = useMemo(() => {
     if (!enabled) return null;
-    return computeBantenFlightSnapshot(new Date(tick), syncPayload);
-  }, [enabled, tick, syncPayload]);
+    return computeBantenFlightSnapshot(
+      new Date(tick),
+      syncPayload,
+      simulationOffsetMinutes
+    );
+  }, [enabled, tick, syncPayload, simulationOffsetMinutes]);
 
   return {
     flightSnapshot,

@@ -6,10 +6,12 @@ import {
   Edit3,
   ExternalLink,
   Factory,
+  Fish,
   Info,
   MapPin,
   Navigation,
   Radio,
+  RefreshCw,
   RotateCcw,
   Save,
   Ship,
@@ -36,6 +38,9 @@ import type {
 } from '../lib/bantenAis';
 import {
   BANTEN_MAJOR_PORTS,
+  BANTEN_PRIMARY_PORTS,
+  BANTEN_TPI_PORTS,
+  BANTEN_TUKS_JETTY_PORTS,
   matchVesselsForBantenPort,
   type BantenPortMaster,
   type PortMatchedVessel,
@@ -46,6 +51,7 @@ import {
   type TssDirectionArrowPoint,
 } from '../lib/bantenMaritimeCorridors';
 import type {LandWeatherObservation, MarineWaveObservation} from '../lib/bantenWeather';
+import {getNextMerakIntermodalTrain} from '../lib/transportSync';
 import {playShipHornSfx} from '../lib/notificationSfx';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -206,7 +212,6 @@ export function buildLeafletAsdpVesselElement(
   badge.style.height = isSelected || isFocusHighlighted ? '32px' : '28px';
   badge.style.borderRadius = '9999px';
   badge.style.backgroundColor = colors.bg;
-  badge.style.backdropFilter = 'blur(3px)';
   badge.style.border = `${isSelected || isFocusHighlighted ? 2.5 : 1.5}px solid ${
     isFocusHighlighted ? '#FACC15' : colors.border
   }`;
@@ -239,7 +244,6 @@ export function buildLeafletAsdpPierElement(pier: AsdpPierMaster): HTMLElement {
   wrap.style.fontSize = '9px';
   wrap.style.fontWeight = '800';
   wrap.style.whiteSpace = 'nowrap';
-  wrap.style.backdropFilter = 'blur(2px)';
   wrap.style.boxShadow = '0 1px 3px rgba(0,0,0,0.22)';
   wrap.textContent = pier.code;
   return wrap;
@@ -318,7 +322,7 @@ export const AsdpVesselMarkerBadge: React.FC<{
           </div>
         )}
         <div
-          className={`relative z-10 rounded-full flex items-center justify-center shadow-sm backdrop-blur-[2px] transition-transform group-hover:scale-115 ${
+          className={`relative z-10 rounded-full flex items-center justify-center shadow-sm transition-transform group-hover:scale-115 ${
             focusHighlighted
               ? 'w-8 h-8 ring-4 ring-yellow-300/65 scale-110'
               : selected
@@ -343,7 +347,7 @@ export const AsdpPierMarkerBadge: React.FC<{pier: AsdpPierMaster}> = ({pier}) =>
   const isEks = pier.serviceType === 'EKSEKUTIF';
   return (
     <div
-      className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold whitespace-nowrap shadow-2xs backdrop-blur-[2px] border ${
+      className={`px-1.5 py-0.5 rounded-md text-[9px] font-extrabold whitespace-nowrap shadow-2xs border ${
         isEks
           ? 'bg-indigo-950/45 text-amber-200 border-amber-300/70'
           : 'bg-slate-900/42 text-sky-100 border-sky-400/60'
@@ -448,7 +452,11 @@ function createDirectionalShipSvg(
   return svg;
 }
 
-/** Safe DOM builder for Leaflet DivIcon of general Banten waters vessels (Cargo/Tanker/Tugboat/Pax) */
+function isPassengerBantenVessel(category: BantenVesselCategory): boolean {
+  return category === 'PENUMPANG' || category === 'FERI_RORO';
+}
+
+/** Safe DOM builder for Leaflet DivIcon of general Banten waters vessels (Passenger ships keep icon; Cargo/Tanker/Tugboat are dots only) */
 export function buildLeafletBantenVesselElement(
   vessel: BantenMaritimeVessel,
   isSelected: boolean,
@@ -456,6 +464,41 @@ export function buildLeafletBantenVesselElement(
   isFocusHighlighted = false
 ): HTMLElement {
   const palette = getBantenVesselPalette(vessel.category);
+
+  if (!isPassengerBantenVessel(vessel.category)) {
+    const dotRoot = document.createElement('div');
+    dotRoot.className = 'relative flex items-center justify-center select-none pointer-events-auto cursor-pointer group';
+    dotRoot.style.transform = 'translate(-50%, -50%)';
+
+    if (isFocusHighlighted) {
+      const fRing1 = document.createElement('span');
+      fRing1.setAttribute('aria-hidden', 'true');
+      fRing1.className =
+        'focus-target-ring pointer-events-none absolute top-1/2 left-1/2 w-8 h-8 rounded-full border-2';
+      fRing1.style.borderColor = '#FACC15';
+      fRing1.style.backgroundColor = 'rgba(250,204,21,0.26)';
+      dotRoot.appendChild(fRing1);
+    }
+
+    const dot = document.createElement('div');
+    dot.className = 'relative z-10 rounded-full transition-transform duration-150 group-hover:scale-125';
+    dot.style.width = isSelected || isFocusHighlighted ? '12px' : '9px';
+    dot.style.height = isSelected || isFocusHighlighted ? '12px' : '9px';
+    dot.style.backgroundColor = palette.fill;
+    dot.style.border = isFocusHighlighted
+      ? '2px solid #FACC15'
+      : isSelected
+        ? '2px solid #FFFFFF'
+        : '1.5px solid #FFFFFF';
+    dot.style.boxShadow = isFocusHighlighted
+      ? '0 0 0 3px rgba(250,204,21,0.5), 0 2px 6px rgba(0,0,0,0.35)'
+      : isSelected
+        ? '0 0 0 3px rgba(20,184,166,0.4), 0 2px 5px rgba(0,0,0,0.3)'
+        : '0 1px 3px rgba(15,23,42,0.45)';
+    dotRoot.appendChild(dot);
+    return dotRoot;
+  }
+
   const hasNotif = Boolean(vessel.alki1RouteStatus || vessel.syncedAsdpSummary);
   const pulseColor = vessel.alki1RouteStatus ? '#818CF8' : palette.fill;
   const isMoving = vessel.speedKnots >= 0.8;
@@ -508,7 +551,6 @@ export function buildLeafletBantenVesselElement(
   badge.style.height = isSelected || isFocusHighlighted ? '30px' : '26px';
   badge.style.borderRadius = '9999px';
   badge.style.backgroundColor = palette.bg;
-  badge.style.backdropFilter = 'blur(3px)';
   badge.style.border = `${isSelected || isFocusHighlighted ? 2.5 : 1.5}px solid ${
     isFocusHighlighted ? '#FACC15' : palette.border
   }`;
@@ -535,6 +577,30 @@ export const BantenVesselMarkerBadge: React.FC<{
   focusHighlighted?: boolean;
 }> = ({vessel, selected = false, focusHighlighted = false}) => {
   const palette = getBantenVesselPalette(vessel.category);
+
+  if (!isPassengerBantenVessel(vessel.category)) {
+    return (
+      <div className="relative flex items-center justify-center select-none pointer-events-auto cursor-pointer group translate-y-1/2">
+        {focusHighlighted && (
+          <span
+            aria-hidden="true"
+            className="focus-target-ring pointer-events-none absolute top-1/2 left-1/2 w-8 h-8 rounded-full border-2 border-yellow-300 bg-amber-400/25"
+          />
+        )}
+        <div
+          className={`relative z-10 rounded-full border-white transition-transform duration-150 group-hover:scale-125 ${
+            focusHighlighted
+              ? 'w-3 h-3 border-2 border-yellow-300 ring-3 ring-yellow-300/50 shadow-md'
+              : selected
+                ? 'w-3 h-3 border-2 ring-3 ring-teal-400/40 shadow-md'
+                : 'w-[9px] h-[9px] border-[1.5px] shadow-xs'
+          }`}
+          style={{backgroundColor: palette.fill}}
+        />
+      </div>
+    );
+  }
+
   const isMoving = vessel.speedKnots >= 0.8;
   const hasNotif = Boolean(vessel.alki1RouteStatus || vessel.syncedAsdpSummary);
   const pulseColor = vessel.alki1RouteStatus ? '#818CF8' : palette.fill;
@@ -591,7 +657,7 @@ export const BantenVesselMarkerBadge: React.FC<{
           </div>
         )}
         <div
-          className={`relative z-10 rounded-full flex items-center justify-center shadow-sm backdrop-blur-[2px] border transition-transform group-hover:scale-120 ${
+          className={`relative z-10 rounded-full flex items-center justify-center shadow-sm border transition-transform group-hover:scale-120 ${
             focusHighlighted
               ? 'w-7.5 h-7.5 ring-4 ring-yellow-300/65 scale-110 border-yellow-300'
               : selected
@@ -1174,71 +1240,219 @@ function createTuksFactorySvg(size: number, strokeColor: string): SVGSVGElement 
   return svg;
 }
 
-/** Safe DOM builder for Leaflet DivIcon of Pelabuhan Umum vs TUKS Kapasitas Besar */
+function createPortFishSvg(size: number, strokeColor: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', strokeColor);
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+
+  const body = document.createElementNS(SVG_NS, 'path');
+  body.setAttribute('d', 'M6.5 12c.94-3.46 4.94-6 8.5-6 3.56 0 6.06 2.54 7 6-.94 3.47-3.44 6-7 6-3.56 0-7.56-2.53-8.5-6Z');
+  body.setAttribute('fill', 'rgba(255,255,255,0.14)');
+  svg.appendChild(body);
+
+  const tail = document.createElementNS(SVG_NS, 'path');
+  tail.setAttribute('d', 'M6.5 12 2 9v6l4.5-3Z');
+  svg.appendChild(tail);
+
+  const eye = document.createElementNS(SVG_NS, 'circle');
+  eye.setAttribute('cx', '17');
+  eye.setAttribute('cy', '11');
+  eye.setAttribute('r', '1');
+  eye.setAttribute('fill', strokeColor);
+  svg.appendChild(eye);
+
+  return svg;
+}
+
+function getBantenPortPalette(port: BantenPortMaster) {
+  if (port.category === 'TUKS_BESAR') {
+    return {
+      isTuks: true,
+      isFishery: false,
+      isTpi: false,
+      dotHex: '#D97706',
+      pulseStroke: 'rgba(245,158,11,0.92)',
+      pulseFill: 'rgba(245,158,11,0.22)',
+      labelBg: 'rgba(120,53,15,0.9)',
+      labelColor: '#FEF3C7',
+      labelBorder: 'rgba(252,211,77,0.82)',
+      badgeBg: 'rgba(180,83,9,0.92)',
+      badgeBorder: 'rgba(253,230,138,0.92)',
+      ringShadow: '0 0 0 4px rgba(245,158,11,0.34), 0 4px 10px rgba(0,0,0,0.28)',
+      categoryBadgeText: 'TUKS & JETTY INDUSTRI',
+    };
+  }
+  if (port.category === 'PELABUHAN_PERIKANAN') {
+    return {
+      isTuks: false,
+      isFishery: true,
+      isTpi: false,
+      dotHex: '#0D9488',
+      pulseStroke: 'rgba(20,184,166,0.92)',
+      pulseFill: 'rgba(20,184,166,0.22)',
+      labelBg: 'rgba(17,94,89,0.92)',
+      labelColor: '#CCFBF1',
+      labelBorder: 'rgba(94,234,212,0.85)',
+      badgeBg: 'rgba(15,118,110,0.94)',
+      badgeBorder: 'rgba(204,251,241,0.94)',
+      ringShadow: '0 0 0 4px rgba(20,184,166,0.34), 0 4px 10px rgba(0,0,0,0.28)',
+      categoryBadgeText: 'PELABUHAN PERIKANAN',
+    };
+  }
+  if (port.category === 'TPI_PANGKALAN') {
+    return {
+      isTuks: false,
+      isFishery: true,
+      isTpi: true,
+      dotHex: '#059669',
+      pulseStroke: 'rgba(16,185,129,0.92)',
+      pulseFill: 'rgba(16,185,129,0.2)',
+      labelBg: 'rgba(6,78,59,0.92)',
+      labelColor: '#D1FAE5',
+      labelBorder: 'rgba(110,231,183,0.82)',
+      badgeBg: 'rgba(4,120,87,0.92)',
+      badgeBorder: 'rgba(209,250,229,0.92)',
+      ringShadow: '0 0 0 4px rgba(16,185,129,0.32), 0 4px 10px rgba(0,0,0,0.28)',
+      categoryBadgeText: 'TPI / PANGKALAN KECIL',
+    };
+  }
+  return {
+    isTuks: false,
+    isFishery: false,
+    isTpi: false,
+    dotHex: '#0369A1',
+    pulseStroke: 'rgba(16,185,129,0.94)',
+    pulseFill: 'rgba(16,185,129,0.24)',
+    labelBg: 'rgba(12,74,110,0.92)',
+    labelColor: '#E0F2FE',
+    labelBorder: 'rgba(125,211,252,0.85)',
+    badgeBg: 'rgba(3,105,161,0.92)',
+    badgeBorder: 'rgba(224,242,254,0.94)',
+    ringShadow: '0 0 0 4px rgba(14,165,233,0.34), 0 4px 10px rgba(0,0,0,0.28)',
+    categoryBadgeText: 'PELABUHAN UMUM / PENYEBERANGAN',
+  };
+}
+
+/** Safe DOM builder for Leaflet DivIcon of Pelabuhan Umum, Perikanan, TUKS & Jetty, and TPI */
 export function buildLeafletBantenPortElement(
   port: BantenPortMaster,
   activeVesselsCount: number,
   isSelected: boolean,
-  compact = false
+  compact = false,
+  dockedCount = 0
 ): HTMLElement {
-  const isTuks = port.category === 'TUKS_BESAR';
+  const palette = getBantenPortPalette(port);
+  const {isTuks, isFishery, isTpi} = palette;
   const isCompactMode = compact && !isSelected;
+  const hasDocked = dockedCount > 0;
 
   const root = document.createElement('div');
-  root.className = 'flex flex-col items-center select-none pointer-events-auto group cursor-pointer';
-  root.style.transform = 'translate(-50%, -50%)';
+  root.className = 'relative w-0 h-0 select-none pointer-events-auto group cursor-pointer';
 
   if (isCompactMode) {
+    if (hasDocked && !isTpi) {
+      const ring = document.createElement('span');
+      ring.className = 'port-docked-pulse-ring pointer-events-none absolute left-0 top-0 w-4 h-4 rounded-full border-2';
+      ring.style.borderColor = palette.pulseStroke;
+      ring.style.backgroundColor = palette.pulseFill;
+      root.appendChild(ring);
+    }
+
     const dot = document.createElement('div');
-    dot.className =
-      'w-[8px] h-[8px] rounded-full border-[1.5px] border-white shadow-xs transition-transform duration-150 group-hover:scale-150';
-    dot.style.backgroundColor = isTuks ? '#D97706' : '#0369A1';
+    dot.className = `absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 ${
+      isTpi ? 'w-[8px] h-[8px]' : 'w-[10px] h-[10px]'
+    } rounded-full border-[1.5px] border-white shadow-xs transition-transform duration-150 group-hover:scale-150`;
+    dot.style.backgroundColor = hasDocked && !isTuks ? '#059669' : palette.dotHex;
     root.appendChild(dot);
     return root;
   }
 
+  const sizePx = isSelected ? 32 : isTpi ? 22 : 27;
+
+  if (hasDocked && !isTpi) {
+    const ring = document.createElement('span');
+    ring.className = 'port-docked-pulse-ring pointer-events-none absolute left-0 top-0';
+    ring.style.width = `${sizePx + 8}px`;
+    ring.style.height = `${sizePx + 8}px`;
+    ring.style.borderRadius = isTuks ? '10px' : '9999px';
+    ring.style.border = `2px solid ${palette.pulseStroke}`;
+    ring.style.backgroundColor = palette.pulseFill;
+    root.appendChild(ring);
+  }
+
   const label = document.createElement('div');
-  label.style.backgroundColor = isTuks ? 'rgba(120,53,15,0.86)' : 'rgba(12,74,110,0.88)';
-  label.style.color = isTuks ? '#FEF3C7' : '#E0F2FE';
-  label.style.border = `1px solid ${isTuks ? 'rgba(252,211,77,0.82)' : 'rgba(125,211,252,0.85)'}`;
+  label.style.position = 'absolute';
+  label.style.left = '0';
+  label.style.bottom = `${isSelected ? 21 : isTpi ? 15 : 18}px`;
+  label.style.transform = 'translateX(-50%)';
+  label.style.backgroundColor = palette.labelBg;
+  label.style.color = palette.labelColor;
+  label.style.border = `1px solid ${hasDocked ? 'rgba(52,211,153,0.9)' : palette.labelBorder}`;
   label.style.borderRadius = '7px';
-  label.style.padding = '1px 6px';
-  label.style.fontSize = '9.5px';
+  label.style.padding = isTpi ? '1px 5px' : '1px 6px';
+  label.style.fontSize = isTpi ? '8.8px' : '9.5px';
   label.style.fontWeight = '800';
   label.style.lineHeight = '13px';
   label.style.whiteSpace = 'nowrap';
-  label.style.backdropFilter = 'blur(3px)';
-  label.style.boxShadow = '0 2px 5px rgba(15,23,42,0.24)';
-  label.style.marginBottom = '2px';
-  label.textContent =
-    activeVesselsCount > 0 ? `${port.shortLabel} (${activeVesselsCount})` : port.shortLabel;
+  label.style.boxShadow = '0 2px 6px rgba(15,23,42,0.28)';
+  label.style.display = 'inline-flex';
+  label.style.alignItems = 'center';
+  label.style.gap = '4px';
+
+  if (hasDocked) {
+    const liveDot = document.createElement('span');
+    liveDot.style.width = '6px';
+    liveDot.style.height = '6px';
+    liveDot.style.borderRadius = '9999px';
+    liveDot.style.backgroundColor = '#34D399';
+    liveDot.style.flexShrink = '0';
+    label.appendChild(liveDot);
+  }
+
+  const labelText = document.createElement('span');
+  labelText.textContent =
+    dockedCount > 0
+      ? `${port.shortLabel} (${dockedCount})`
+      : activeVesselsCount > 0
+        ? `${port.shortLabel} (${activeVesselsCount})`
+        : port.shortLabel;
+  label.appendChild(labelText);
   root.appendChild(label);
+
+  const badgeWrap = document.createElement('div');
+  badgeWrap.className = 'absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2';
 
   const badge = document.createElement('div');
   badge.className = 'transition-transform duration-150 group-hover:scale-115';
-  const sizePx = isSelected ? 32 : 27;
   badge.style.width = `${sizePx}px`;
   badge.style.height = `${sizePx}px`;
   badge.style.borderRadius = isTuks ? '7px' : '9999px';
-  badge.style.backgroundColor = isTuks ? 'rgba(180,83,9,0.88)' : 'rgba(3,105,161,0.88)';
+  badge.style.backgroundColor = palette.badgeBg;
   badge.style.border = `${isSelected ? 2.5 : 1.8}px solid ${
-    isTuks ? 'rgba(253,230,138,0.9)' : 'rgba(224,242,254,0.92)'
+    hasDocked ? 'rgba(167,243,208,0.95)' : palette.badgeBorder
   }`;
-  badge.style.boxShadow = isSelected
-    ? isTuks
-      ? '0 0 0 4px rgba(245,158,11,0.34), 0 4px 10px rgba(0,0,0,0.28)'
-      : '0 0 0 4px rgba(14,165,233,0.34), 0 4px 10px rgba(0,0,0,0.28)'
-    : '0 2px 5px rgba(15,23,42,0.24)';
+  badge.style.boxShadow = isSelected ? palette.ringShadow : '0 2px 6px rgba(15,23,42,0.28)';
   badge.style.display = 'flex';
   badge.style.alignItems = 'center';
   badge.style.justifyContent = 'center';
   badge.style.position = 'relative';
 
+  const iconSize = isTpi ? 12 : 15;
   badge.appendChild(
-    isTuks ? createTuksFactorySvg(15, '#FEF3C7') : createPortAnchorSvg(15, '#FFFFFF')
+    isTuks
+      ? createTuksFactorySvg(iconSize, '#FEF3C7')
+      : isFishery
+        ? createPortFishSvg(iconSize, '#FFFFFF')
+        : createPortAnchorSvg(iconSize, '#FFFFFF')
   );
 
-  if (activeVesselsCount > 0) {
+  if (activeVesselsCount > 0 || hasDocked) {
     const dot = document.createElement('span');
     dot.style.position = 'absolute';
     dot.style.top = '-3px';
@@ -1246,70 +1460,161 @@ export function buildLeafletBantenPortElement(
     dot.style.width = '9px';
     dot.style.height = '9px';
     dot.style.borderRadius = '9999px';
-    dot.style.backgroundColor = '#10B981';
+    dot.style.backgroundColor = hasDocked ? '#10B981' : '#38BDF8';
     dot.style.border = '1.5px solid #FFFFFF';
     badge.appendChild(dot);
   }
 
-  root.appendChild(badge);
+  badgeWrap.appendChild(badge);
+  root.appendChild(badgeWrap);
   return root;
 }
 
-/** React Badge for Google Maps AdvancedMarker of Pelabuhan Umum vs TUKS Kapasitas Besar */
+/** React Badge for Google Maps AdvancedMarker of Pelabuhan Umum, Perikanan, TUKS & Jetty, and TPI */
 export const BantenPortMarkerBadge: React.FC<{
   port: BantenPortMaster;
   activeVesselsCount?: number;
+  dockedCount?: number;
   selected?: boolean;
   compact?: boolean;
-}> = ({port, activeVesselsCount = 0, selected = false, compact = false}) => {
-  const isTuks = port.category === 'TUKS_BESAR';
+}> = ({port, activeVesselsCount = 0, dockedCount = 0, selected = false, compact = false}) => {
+  const palette = getBantenPortPalette(port);
+  const {isTuks, isFishery, isTpi} = palette;
   const isCompactMode = compact && !selected;
+  const hasDocked = dockedCount > 0;
 
   if (isCompactMode) {
     return (
       <div
-        className={`w-2 h-2 rounded-full border-[1.5px] border-white shadow-xs cursor-pointer select-none transition-transform hover:scale-150 ${
-          isTuks ? 'bg-amber-600' : 'bg-sky-700'
-        }`}
-        title={`${port.name} (${port.categoryLabel})`}
-      />
+        className="relative flex items-center justify-center w-2.5 h-2.5 translate-y-1/2 select-none pointer-events-auto group cursor-pointer"
+        title={`${port.name} (${port.categoryLabel})${hasDocked ? ` · ${dockedCount} kapal sandar` : ''}`}
+      >
+        {hasDocked && !isTpi && (
+          <span
+            aria-hidden="true"
+            className="port-docked-pulse-ring pointer-events-none absolute top-1/2 left-1/2 w-4 h-4 rounded-full border-2"
+            style={{borderColor: palette.pulseStroke, backgroundColor: palette.pulseFill}}
+          />
+        )}
+        <div
+          className={`relative rounded-full border-[1.5px] border-white shadow-xs transition-transform group-hover:scale-150 ${
+            isTpi ? 'w-2 h-2' : 'w-2.5 h-2.5'
+          } ${
+            isTuks
+              ? 'bg-amber-600'
+              : isTpi
+                ? 'bg-emerald-600'
+                : isFishery
+                  ? 'bg-teal-600'
+                  : hasDocked
+                    ? 'bg-emerald-600'
+                    : 'bg-sky-700'
+          }`}
+        />
+      </div>
     );
   }
 
   return (
     <div
-      className="flex flex-col items-center select-none pointer-events-auto group cursor-pointer -translate-y-1"
-      title={`${port.name} (${port.categoryLabel})`}
+      className={`relative flex items-center justify-center translate-y-1/2 select-none pointer-events-auto group cursor-pointer ${
+        selected ? 'w-8 h-8' : isTpi ? 'w-[22px] h-[22px]' : 'w-[27px] h-[27px]'
+      }`}
+      title={`${port.name} (${port.categoryLabel})${hasDocked ? ` · ${dockedCount} kapal sandar` : ''}`}
     >
+      {hasDocked && !isTpi && (
+        <span
+          aria-hidden="true"
+          className={`port-docked-pulse-ring pointer-events-none absolute top-1/2 left-1/2 border-2 ${
+            isTuks ? 'rounded-[10px]' : 'rounded-full'
+          } ${selected ? 'w-10 h-10' : isTpi ? 'w-[30px] h-[30px]' : 'w-[35px] h-[35px]'}`}
+          style={{borderColor: palette.pulseStroke, backgroundColor: palette.pulseFill}}
+        />
+      )}
+
       <div
-        className={`mb-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold whitespace-nowrap shadow-sm backdrop-blur-[2px] border tabular-nums ${
+        className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-1.5 py-0.5 rounded-[7px] font-extrabold leading-[13px] whitespace-nowrap shadow-sm border tabular-nums inline-flex items-center gap-1 ${
+          isTpi ? 'text-[8.8px]' : 'text-[9.5px]'
+        } ${
           isTuks
-            ? 'bg-amber-950/85 border-amber-300/80 text-amber-100'
-            : 'bg-sky-950/88 border-sky-300/85 text-sky-50'
+            ? 'bg-amber-950/90 text-amber-100'
+            : isTpi
+              ? 'bg-emerald-950/92 text-emerald-50'
+              : isFishery
+                ? 'bg-teal-950/92 text-teal-50'
+                : 'bg-sky-950/92 text-sky-50'
+        } ${
+          hasDocked
+            ? 'border-emerald-400/90'
+            : isTuks
+              ? 'border-amber-300/80'
+              : isTpi
+                ? 'border-emerald-300/80'
+                : isFishery
+                  ? 'border-teal-300/85'
+                  : 'border-sky-300/85'
         }`}
       >
-        {port.shortLabel}
-        {activeVesselsCount > 0 ? ` (${activeVesselsCount})` : ''}
+        {hasDocked && (
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+        )}
+        <span>
+          {port.shortLabel}
+          {dockedCount > 0
+            ? ` (${dockedCount})`
+            : activeVesselsCount > 0
+              ? ` (${activeVesselsCount})`
+              : ''}
+        </span>
       </div>
+
       <div
-        className={`relative flex items-center justify-center shadow-sm backdrop-blur-[2px] border-2 transition-transform group-hover:scale-115 ${
+        className={`relative flex items-center justify-center shadow-sm border-2 transition-transform group-hover:scale-115 ${
           isTuks ? 'rounded-[7px]' : 'rounded-full'
         } ${
           selected
             ? isTuks
               ? 'w-8 h-8 ring-4 ring-amber-400/40 scale-110'
-              : 'w-8 h-8 ring-4 ring-sky-400/40 scale-110'
-            : 'w-[27px] h-[27px]'
+              : isTpi
+                ? 'w-8 h-8 ring-4 ring-emerald-400/40 scale-110'
+                : isFishery
+                  ? 'w-8 h-8 ring-4 ring-teal-400/40 scale-110'
+                  : 'w-8 h-8 ring-4 ring-sky-400/40 scale-110'
+            : isTpi
+              ? 'w-[22px] h-[22px]'
+              : 'w-[27px] h-[27px]'
         } ${
           isTuks
-            ? 'bg-amber-700/90 border-amber-200/90 text-amber-100'
-            : 'bg-sky-700/90 border-sky-100/90 text-white'
+            ? 'bg-amber-700/92 text-amber-100'
+            : isTpi
+              ? 'bg-emerald-700/92 text-white'
+              : isFishery
+                ? 'bg-teal-700/94 text-white'
+                : 'bg-sky-700/92 text-white'
+        } ${
+          hasDocked
+            ? 'border-emerald-200/95'
+            : isTuks
+              ? 'border-amber-200/92'
+              : isTpi
+                ? 'border-emerald-100/92'
+                : isFishery
+                  ? 'border-teal-100/94'
+                  : 'border-sky-100/94'
         }`}
       >
-        {isTuks ? <Factory className="w-3.5 h-3.5" /> : <Anchor className="w-3.5 h-3.5" />}
-        {activeVesselsCount > 0 && (
+        {isTuks ? (
+          <Factory className={isTpi ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+        ) : isFishery ? (
+          <Fish className={isTpi ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+        ) : (
+          <Anchor className="w-3.5 h-3.5" />
+        )}
+        {(activeVesselsCount > 0 || hasDocked) && (
           <span
-            className="absolute -top-0.5 -right-0.5 rounded-full bg-emerald-500 border border-white w-2.5 h-2.5"
+            className={`absolute -top-0.5 -right-0.5 rounded-full border border-white w-2.5 h-2.5 ${
+              hasDocked ? 'bg-emerald-500' : 'bg-sky-400'
+            }`}
             aria-hidden="true"
           />
         )}
@@ -1318,7 +1623,7 @@ export const BantenPortMarkerBadge: React.FC<{
   );
 };
 
-/** Interactive Popup Card for Pelabuhan Umum & TUKS Kapasitas Besar in Banten */
+/** Interactive Popup Card for Pelabuhan Umum, Perikanan, TUKS & Jetty, and TPI in Banten */
 export const BantenPortPopupCard: React.FC<{
   port: BantenPortMaster;
   snapshot: AsdpPredictionSnapshot | null;
@@ -1327,6 +1632,9 @@ export const BantenPortPopupCard: React.FC<{
   onOpenScheduleModal?: () => void;
 }> = ({port, snapshot, marineWave, onFocusVessel, onOpenScheduleModal}) => {
   const isTuks = port.category === 'TUKS_BESAR';
+  const isFishery = port.category === 'PELABUHAN_PERIKANAN';
+  const isTpi = port.category === 'TPI_PANGKALAN';
+  const palette = getBantenPortPalette(port);
   const sync = useMemo(() => matchVesselsForBantenPort(port, snapshot), [port, snapshot]);
 
   return (
@@ -1337,16 +1645,22 @@ export const BantenPortPopupCard: React.FC<{
             className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border ${
               isTuks
                 ? 'bg-amber-100 text-amber-900 border-amber-300'
-                : 'bg-sky-100 text-sky-900 border-sky-300'
+                : isTpi
+                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                  : isFishery
+                    ? 'bg-teal-100 text-teal-900 border-teal-300'
+                    : 'bg-sky-100 text-sky-900 border-sky-300'
             }`}
           >
-            {isTuks ? 'TUKS KAPASITAS BESAR' : 'PELABUHAN UMUM / PENYEBERANGAN'}
+            {palette.categoryBadgeText}
           </span>
           <span className="text-[10px] font-semibold text-slate-500">{port.regionLabel}</span>
         </div>
         <h4 className="text-sm font-extrabold text-slate-900 mt-1 flex items-center gap-1.5 leading-snug">
           {isTuks ? (
             <Factory className="w-4 h-4 text-amber-700 shrink-0" />
+          ) : isFishery || isTpi ? (
+            <Fish className="w-4 h-4 text-teal-700 shrink-0" />
           ) : (
             <Anchor className="w-4 h-4 text-sky-700 shrink-0" />
           )}
@@ -1479,31 +1793,46 @@ export const AsdpScheduleModal: React.FC<{
   snapshot: AsdpPredictionSnapshot | null;
   scheduleOverrides?: AsdpScheduleOverrideMap;
   isAdmin?: boolean;
+  syncLoading?: boolean;
+  onRefreshSync?: () => void;
   vesselFilter?: VesselLayerFilter;
   onVesselFilterChange?: (filter: VesselLayerFilter) => void;
+  tuksLayerEnabled?: boolean;
+  onToggleTuksLayer?: () => void;
+  tpiLayerEnabled?: boolean;
+  onToggleTpiLayer?: () => void;
   onFocusVessel?: (vessel: ActiveAsdpVessel) => void;
   onFocusBantenVessel?: (vessel: BantenMaritimeVessel) => void;
   onFocusPort?: (port: BantenPortMaster) => void;
   onSaveOverride?: (input: SaveAsdpScheduleOverrideInput) => Promise<void>;
   onResetOverride?: (tripId: string, vesselName: string) => Promise<void>;
+  isPublicReadOnly?: boolean;
 }> = ({
   open,
   onClose,
   snapshot,
   scheduleOverrides,
   isAdmin = false,
+  syncLoading = false,
+  onRefreshSync,
   vesselFilter: controlledVesselFilter,
   onVesselFilterChange,
+  tuksLayerEnabled = true,
+  onToggleTuksLayer,
+  tpiLayerEnabled = false,
+  onToggleTpiLayer,
   onFocusVessel,
   onFocusBantenVessel,
   onFocusPort,
   onSaveOverride,
   onResetOverride,
+  isPublicReadOnly = false,
 }) => {
   const [tab, setTab] = useState<'active' | 'eksekutif' | 'reguler' | 'all'>('active');
   const [dirFilter, setDirFilter] = useState<'ALL' | AsdpDirection>('ALL');
   const [internalVesselFilter, setInternalVesselFilter] = useState<VesselLayerFilter>('ALL');
   const [modalView, setModalView] = useState<'VESSELS' | 'PORTS_TUKS'>('VESSELS');
+  const [portSubFilter, setPortSubFilter] = useState<'ALL' | 'PRIMARY' | 'TUKS_JETTY' | 'TPI_KECIL'>('ALL');
   const [showAisSetupInfo, setShowAisSetupInfo] = useState(false);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
   const [draftVesselName, setDraftVesselName] = useState('');
@@ -1550,6 +1879,11 @@ export const AsdpScheduleModal: React.FC<{
   }, [resolvedTrips, tab, dirFilter, activeByTripId]);
 
   const nonAsdpVessels = snapshot?.nonAsdpVessels ?? [];
+  const nextMerakTrain = useMemo(
+    () =>
+      snapshot ? getNextMerakIntermodalTrain(snapshot.wibSecondsOfDay) : null,
+    [snapshot?.wibSecondsOfDay]
+  );
 
   if (!open) return null;
 
@@ -1653,7 +1987,13 @@ export const AsdpScheduleModal: React.FC<{
               }`}
             >
               <Radio className="w-3.5 h-3.5 shrink-0" />
-              <span>{snapshot?.aisMode === 'LIVE_AIS' ? 'LIVE AIS' : 'SIMULASI JADWAL'}</span>
+              <span>
+                {snapshot?.aisMode === 'LIVE_AIS'
+                  ? 'LIVE AIS'
+                  : isPublicReadOnly
+                    ? 'JADWAL RESMI'
+                    : 'SIMULASI JADWAL'}
+              </span>
             </span>
             <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
               <span>Berlayar: {snapshot?.sailingCount ?? 0}</span>
@@ -1667,7 +2007,19 @@ export const AsdpScheduleModal: React.FC<{
               </span>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold">
+          <div className="flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300 font-semibold">
+            {onRefreshSync && (
+              <button
+                type="button"
+                disabled={syncLoading}
+                onClick={onRefreshSync}
+                title="Sinkronkan ulang data AIS & jadwal ASDP"
+                className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncLoading ? 'animate-spin' : ''}`} />
+                <span>Sinkronkan</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowAisSetupInfo((v) => !v)}
@@ -1690,6 +2042,17 @@ export const AsdpScheduleModal: React.FC<{
               <span>{snapshot?.wibTimeText ?? 'Waktu WIB'}</span>
             </span>
           </div>
+          {nextMerakTrain && (
+            <div className="w-full pt-1.5 mt-0.5 border-t border-sky-200/70 dark:border-slate-800 text-[11px] text-sky-900 dark:text-sky-200 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Sinkron Antarmoda Merak:</strong> {nextMerakTrain.trainNumber} ({nextMerakTrain.actionLabel}) ·{' '}
+                <span className="font-mono font-bold">{nextMerakTrain.timeHhMm} WIB</span>
+              </span>
+              <span className="text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 tabular-nums">
+                {nextMerakTrain.minutesAway <= 1 ? 'Segera di Stasiun Merak' : `±${nextMerakTrain.minutesAway} menit lagi`}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Collapsible Open Waters AIS Guide */}
@@ -1824,127 +2187,210 @@ export const AsdpScheduleModal: React.FC<{
         <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-4">
           {modalView === 'PORTS_TUKS' ? (
             <div className="space-y-4">
+              {/* Sub-filter & Sub-layer Map Toggles */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-100/90 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      {id: 'ALL', label: `Semua Simpul (${BANTEN_MAJOR_PORTS.length})`},
+                      {id: 'PRIMARY', label: `Pelabuhan Utama (${BANTEN_PRIMARY_PORTS.length})`},
+                      {id: 'TUKS_JETTY', label: `TUKS & Jetty (${BANTEN_TUKS_JETTY_PORTS.length})`},
+                      {id: 'TPI_KECIL', label: `TPI Kecil (${BANTEN_TPI_PORTS.length})`},
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setPortSubFilter(item.id)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        portSubFilter === item.id
+                          ? 'bg-sky-700 text-white shadow-2xs'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {(onToggleTuksLayer || onToggleTpiLayer) && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {onToggleTuksLayer && (
+                      <button
+                        type="button"
+                        onClick={onToggleTuksLayer}
+                        className={`px-2.5 py-1 rounded-xl font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                          tuksLayerEnabled
+                            ? 'bg-amber-600 text-white border-amber-500'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        Peta TUKS &amp; Jetty: {tuksLayerEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    )}
+                    {onToggleTpiLayer && (
+                      <button
+                        type="button"
+                        onClick={onToggleTpiLayer}
+                        className={`px-2.5 py-1 rounded-xl font-bold border transition-colors cursor-pointer whitespace-nowrap ${
+                          tpiLayerEnabled
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                        }`}
+                      >
+                        Peta TPI Kecil: {tpiLayerEnabled ? 'ON' : 'OFF'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {(
                 [
                   {
-                    key: 'PELABUHAN_UMUM',
-                    title: 'Pelabuhan Penyeberangan & Umum Provinsi Banten',
-                    subtitle: 'Merak (ASDP) · BBJ Bojonegara · Ciwandan Pelindo · KBS Cigading',
+                    key: 'PRIMARY',
+                    title: 'Pelabuhan Umum, Perikanan Utama & Dermaga Pulau Banten',
+                    subtitle: 'Merak · BBJ & Pelindo Bojonegara · Ciwandan · Cigading · PPN/PPP · Anyer/Carita · P. Tunda & Panjang',
+                    list: BANTEN_PRIMARY_PORTS,
                   },
                   {
-                    key: 'TUKS_BESAR',
-                    title: 'Terminal Untuk Kepentingan Sendiri (TUKS) Kapasitas Besar',
-                    subtitle: 'Energi, Petrokimia, BBM/LPG, Pulp & Kertas, dan Semen',
+                    key: 'TUKS_JETTY',
+                    title: 'Sub-Layer TUKS & Jetty Industri Prioritas',
+                    subtitle: 'Suralaya · PLTU Jawa 7 · Sulfindo · Jetty BKA/Diaz · Chandra Asri · Asahimas · Lotte · Pertamina Gerem · IKPP · Lontar · Cemindo',
+                    list: BANTEN_TUKS_JETTY_PORTS,
+                  },
+                  {
+                    key: 'TPI_KECIL',
+                    title: 'Sub-Layer Opsional TPI / Pangkalan Kecil (Default Off di Zoom Jauh)',
+                    subtitle: 'Tanjung Kait · Dadap · Lontar Serang · Pontang · Bojonegara · Panimbang · Sumur · Bayah · Sawarna',
+                    list: BANTEN_TPI_PORTS,
                   },
                 ] as const
-              ).map((section) => {
-                const list = BANTEN_MAJOR_PORTS.filter((p) => p.category === section.key);
-                const isTuksSection = section.key === 'TUKS_BESAR';
-                return (
-                  <div key={section.key} className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200 dark:border-slate-800">
-                      <h4 className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        {isTuksSection ? (
-                          <Factory className="w-4 h-4 text-amber-600" />
-                        ) : (
-                          <Anchor className="w-4 h-4 text-sky-600" />
-                        )}
-                        <span>
-                          {section.title} ({list.length})
+              )
+                .filter((section) => portSubFilter === 'ALL' || portSubFilter === section.key)
+                .map((section) => {
+                  const isTuksSection = section.key === 'TUKS_JETTY';
+                  const isTpiSection = section.key === 'TPI_KECIL';
+                  return (
+                    <div key={section.key} className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200 dark:border-slate-800">
+                        <h4 className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                          {isTuksSection ? (
+                            <Factory className="w-4 h-4 text-amber-600" />
+                          ) : isTpiSection ? (
+                            <Fish className="w-4 h-4 text-emerald-600" />
+                          ) : (
+                            <Anchor className="w-4 h-4 text-sky-600" />
+                          )}
+                          <span>
+                            {section.title} ({section.list.length})
+                          </span>
+                        </h4>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {section.subtitle}
                         </span>
-                      </h4>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {section.subtitle}
-                      </span>
-                    </div>
+                      </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {list.map((port) => {
-                        const sync = matchVesselsForBantenPort(port, snapshot);
-                        return (
-                          <div
-                            key={port.id}
-                            className={`rounded-2xl border p-3 space-y-2 ${
-                              isTuksSection
-                                ? 'bg-amber-50/40 dark:bg-amber-950/15 border-amber-200/80 dark:border-amber-900/50'
-                                : 'bg-sky-50/45 dark:bg-sky-950/15 border-sky-200/80 dark:border-sky-900/50'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-bold">
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded font-extrabold ${
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {section.list.map((port) => {
+                          const sync = matchVesselsForBantenPort(port, snapshot);
+                          const isFisheryCard = port.category === 'PELABUHAN_PERIKANAN';
+                          return (
+                            <div
+                              key={port.id}
+                              className={`rounded-2xl border p-3 space-y-2 ${
+                                isTuksSection
+                                  ? 'bg-amber-50/40 dark:bg-amber-950/15 border-amber-200/80 dark:border-amber-900/50'
+                                  : isTpiSection
+                                    ? 'bg-emerald-50/40 dark:bg-emerald-950/15 border-emerald-200/80 dark:border-emerald-900/50'
+                                    : isFisheryCard
+                                      ? 'bg-teal-50/45 dark:bg-teal-950/15 border-teal-200/80 dark:border-teal-900/50'
+                                      : 'bg-sky-50/45 dark:bg-sky-950/15 border-sky-200/80 dark:border-sky-900/50'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-bold">
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded font-extrabold ${
+                                        isTuksSection
+                                          ? 'bg-amber-700 text-amber-50'
+                                          : isTpiSection
+                                            ? 'bg-emerald-700 text-white'
+                                            : isFisheryCard
+                                              ? 'bg-teal-700 text-white'
+                                              : 'bg-sky-700 text-white'
+                                      }`}
+                                    >
+                                      {port.code}
+                                    </span>
+                                    <span className="text-slate-500 dark:text-slate-400">
+                                      {port.regionLabel}
+                                    </span>
+                                  </div>
+                                  <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 leading-snug">
+                                    {port.name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                                    <strong className="text-slate-800 dark:text-slate-200">
+                                      Pengelola:
+                                    </strong>{' '}
+                                    {port.operator}
+                                  </div>
+                                </div>
+                                {onFocusPort && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onFocusPort(port);
+                                      onClose();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-xl text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap ${
                                       isTuksSection
-                                        ? 'bg-amber-700 text-amber-50'
-                                        : 'bg-sky-700 text-white'
+                                        ? 'bg-amber-700 hover:bg-amber-800'
+                                        : isTpiSection
+                                          ? 'bg-emerald-700 hover:bg-emerald-800'
+                                          : isFisheryCard
+                                            ? 'bg-teal-700 hover:bg-teal-800'
+                                            : 'bg-sky-700 hover:bg-sky-800'
                                     }`}
                                   >
-                                    {port.code}
-                                  </span>
-                                  <span className="text-slate-500 dark:text-slate-400">
-                                    {port.regionLabel}
-                                  </span>
-                                </div>
-                                <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 leading-snug">
-                                  {port.name}
-                                </div>
-                                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                                  <strong className="text-slate-800 dark:text-slate-200">
-                                    Pengelola:
-                                  </strong>{' '}
-                                  {port.operator}
-                                </div>
+                                    <MapPin className="w-3 h-3" />
+                                    <span>Peta</span>
+                                  </button>
+                                )}
                               </div>
-                              {onFocusPort && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onFocusPort(port);
-                                    onClose();
-                                  }}
-                                  className={`px-2.5 py-1 rounded-xl text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap ${
-                                    isTuksSection
-                                      ? 'bg-amber-700 hover:bg-amber-800'
-                                      : 'bg-sky-700 hover:bg-sky-800'
-                                  }`}
-                                >
-                                  <MapPin className="w-3 h-3" />
-                                  <span>Peta</span>
-                                </button>
-                              )}
-                            </div>
 
-                            <div className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5">
-                              <div>
-                                <span className="text-slate-500">Komoditas: </span>
-                                <span className="font-semibold">{port.mainCommodities}</span>
+                              <div className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5">
+                                <div>
+                                  <span className="text-slate-500">Komoditas: </span>
+                                  <span className="font-semibold">{port.mainCommodities}</span>
+                                </div>
+                                <div>
+                                  <span className="text-slate-500">Jenis Kapal: </span>
+                                  <span className="font-semibold">
+                                    {port.vesselTypes.join(' · ')}
+                                  </span>
+                                </div>
                               </div>
-                              <div>
-                                <span className="text-slate-500">Jenis Kapal: </span>
-                                <span className="font-semibold">
-                                  {port.vesselTypes.join(' · ')}
-                                </span>
-                              </div>
-                            </div>
 
-                            <div className="pt-1 border-t border-slate-200/80 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
-                              <span className="font-bold text-slate-700 dark:text-slate-200">
-                                Sandar: {sync.dockedCount} · Mendekati: {sync.approachingCount}
-                              </span>
-                              {sync.matches[0] && (
-                                <span className="text-emerald-700 dark:text-emerald-300 font-semibold truncate max-w-[200px]">
-                                  {sync.matches[0].vesselName} ({sync.matches[0].berthStateLabel})
+                              <div className="pt-1 border-t border-slate-200/80 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                                <span className="font-bold text-slate-700 dark:text-slate-200">
+                                  Sandar: {sync.dockedCount} · Mendekati: {sync.approachingCount}
                                 </span>
-                              )}
+                                {sync.matches[0] && (
+                                  <span className="text-emerald-700 dark:text-emerald-300 font-semibold truncate max-w-[200px]">
+                                    {sync.matches[0].vesselName} ({sync.matches[0].berthStateLabel})
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           ) : (
             <>

@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Capacitor} from '@capacitor/core';
 import {
   getRedirectResult,
@@ -137,6 +137,7 @@ import {
   getCurrentShiftDefault,
   getFirstName,
   getOperationEffectiveDates,
+  filterPoskosActiveForSptSchedule,
   getShiftOptionsFromConfig,
   getTodayDateString,
   normalizeEffectiveDatesList,
@@ -180,7 +181,6 @@ import {
 import {
   BANTEN_POSKO_PENDING_COORDS,
   BANTEN_POSKO_PRESETS,
-  buildPublicPreviewPoskos,
 } from './lib/bantenPoskoPresets';
 import {
   deleteDriveFile,
@@ -213,7 +213,6 @@ import {
   type CheckInSubmission,
 } from './components/CheckInModal';
 import {GoogleDriveStorageCard} from './components/GoogleDriveStorageCard';
-import {DailyLeadershipReportModal} from './components/DailyLeadershipReportModal';
 import {EmployeeDirectorySelect} from './components/EmployeeDirectorySelect';
 import {LocalActivityGalleryCard} from './components/LocalActivityGalleryCard';
 import {type PoskoChatSendInput} from './components/PoskoChatPopupPanel';
@@ -230,14 +229,9 @@ import {PoskoInlineTableRow} from './components/PoskoInlineEditors';
 import {PassengerModal, type PassengerLogFormPayload} from './components/PassengerModal';
 import {type SmartImportInputMode} from './components/PassengerSmartImportSection';
 import {PassengerPanel} from './components/PassengerPanel';
-import {NataruComparisonTab} from './components/NataruComparisonTab';
-import {RekapHarianPosPage} from './components/RekapHarianPosPage';
-import {RecapPanel} from './components/RecapPanel';
 import {ShiftScheduleEditor} from './components/ShiftScheduleEditor';
-import {UserManagementPanel, type UserPrivateContactInfo} from './components/UserManagementPanel';
+import {type UserPrivateContactInfo} from './components/UserManagementPanel';
 import {OrgStructurePanel, type SaveOrgOfficialInput} from './components/OrgStructurePanel';
-import {SuratTugasModal} from './components/SuratTugasModal';
-import {CreateActivityPage} from './components/CreateActivityPage';
 import {
   buildCentralizedEmployeeMasters,
   updateEmployeeAndSyncEverywhere,
@@ -245,9 +239,34 @@ import {
   type UpdateEmployeeSyncInput,
 } from './services/employeeSync';
 import {PublicMapDashboard} from './components/PublicMapDashboard';
-import {MobileLoginScreen} from './components/MobileLoginScreen';
-import {MobileApkShell} from './components/MobileApkShell';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
+
+const MobileApkShell = lazy(() =>
+  import('./components/MobileApkShell').then((m) => ({default: m.MobileApkShell})),
+);
+const RekapHarianPosPage = lazy(() =>
+  import('./components/RekapHarianPosPage').then((m) => ({default: m.RekapHarianPosPage})),
+);
+const NataruComparisonTab = lazy(() =>
+  import('./components/NataruComparisonTab').then((m) => ({default: m.NataruComparisonTab})),
+);
+const CreateActivityPage = lazy(() =>
+  import('./components/CreateActivityPage').then((m) => ({default: m.CreateActivityPage})),
+);
+const SuratTugasModal = lazy(() =>
+  import('./components/SuratTugasModal').then((m) => ({default: m.SuratTugasModal})),
+);
+const DailyLeadershipReportModal = lazy(() =>
+  import('./components/DailyLeadershipReportModal').then((m) => ({
+    default: m.DailyLeadershipReportModal,
+  })),
+);
+const UserManagementPanel = lazy(() =>
+  import('./components/UserManagementPanel').then((m) => ({default: m.UserManagementPanel})),
+);
+const RecapPanel = lazy(() =>
+  import('./components/RecapPanel').then((m) => ({default: m.RecapPanel})),
+);
 import {BantenRadioProvider} from './components/BantenRadioContext';
 import {
   BantenRadioDrawerModal,
@@ -458,7 +477,6 @@ function AppContent() {
   const [leadershipReportOpen, setLeadershipReportOpen] = useState(false);
   const [suratTugasOpen, setSuratTugasOpen] = useState(false);
   const [createActivityPageOpen, setCreateActivityPageOpen] = useState(false);
-  const [preLoginOrgModalOpen, setPreLoginOrgModalOpen] = useState(false);
   const [quickVerificationActive, setQuickVerificationActive] = useState(false);
   const [pendingQuickIdentity, setPendingQuickIdentity] = useState<{
     displayName: string;
@@ -648,12 +666,17 @@ function AppContent() {
   }, [activeRoles, isExternalOfficer, isUserDisabled, effectiveIsAdmin, effectiveDutyCategory]);
 
   const activeOperation = useMemo(
-    () => operations.find((o) => o.id === selectedOperationId) || operations[0] || null,
+    () =>
+      (selectedOperationId
+        ? operations.find((o) => o.id === selectedOperationId)
+        : undefined) ||
+      operations.find((o) => o.status === 'active') ||
+      null,
     [operations, selectedOperationId]
   );
 
   const activePoskos = useMemo(() => {
-    if (!activeOperation) return poskos;
+    if (!activeOperation) return [];
     return poskos.filter((p) => p.operationId === activeOperation.id);
   }, [poskos, activeOperation]);
 
@@ -663,9 +686,21 @@ function AppContent() {
   );
 
   const activeAssignments = useMemo(() => {
-    if (!activeOperation) return poskoAssignments;
+    if (!activeOperation) return [];
     return poskoAssignments.filter((a) => a.operationId === activeOperation.id);
   }, [poskoAssignments, activeOperation]);
+
+  const scheduledActivePoskos = useMemo(
+    () =>
+      filterPoskosActiveForSptSchedule({
+        poskos: activePoskos,
+        operation: activeOperation,
+        operations,
+        assignments: activeAssignments,
+        shiftConfig,
+      }),
+    [activePoskos, activeOperation, operations, activeAssignments, shiftConfig]
+  );
 
   const hasFullHubInputRole =
     activeRoles.includes('Pengolah Data') || activeRoles.includes('Petugas BKO');
@@ -834,11 +869,19 @@ function AppContent() {
         setUserBadge(null);
         setAllUsers([]);
         setCustomEmployees([]);
+        setFirestoreOrgOfficials([]);
+        setOrgOfficialPrivateNips({});
         setOperations([]);
         setPoskos([]);
         setPoskoAssignments([]);
+        setPoskoChats([]);
+        setDirectMessages([]);
+        setSessionContacts([]);
         setPassengerLogs([]);
         setAttendances([]);
+        setBroadcasts([]);
+        setReadReceiptsByBroadcast({});
+        setShiftConfig(null);
         setDataLoading(false);
         return;
       }
@@ -995,73 +1038,81 @@ function AppContent() {
     if (!authReady) return;
     setDataLoading(true);
 
-    const opsQuery = isBootstrappedAdmin
-      ? collection(db, 'operations')
-      : query(collection(db, 'operations'), where('status', '==', 'active'));
-
-    const unsubOps = onSnapshot(
-      opsQuery,
-      (snap) => {
-        const list = snap.docs.map((d) => d.data() as Operation);
-        list.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
-        setOperations(list);
-        setSelectedOperationId((prev) => {
-          if (prev && list.some((o) => o.id === prev)) return prev;
-          const activeOp = list.find((o) => o.status === 'active');
-          return activeOp?.id || list[0]?.id || '';
-        });
-        if (!user) {
-          setDataLoading(false);
-        }
-      },
-      (err) => {
-        if (isFirestoreOfflineError(err)) {
-          console.warn('Firestore offline saat memuat operations; menunggu sinkronisasi.');
-          setDataLoading(false);
-          return;
-        }
-        if (user) {
-          handleFirestoreError(err, OperationType.LIST, 'operations');
-        } else {
-          console.warn('Public operations subscription error:', err);
-          setDataLoading(false);
-        }
-      }
-    );
-
-    const unsubPoskos = user
-      ? onSnapshot(
-          isBootstrappedAdmin
-            ? collection(db, 'poskos')
-            : query(collection(db, 'poskos'), where('isActive', '==', true)),
-          (snap) => {
-            const list = snap.docs.map((d) => d.data() as Posko);
-            list.sort((a, b) => a.code.localeCompare(b.code));
-            setPoskos(list);
-          },
-          (err) => {
-            if (isFirestoreOfflineError(err)) {
-              console.warn('Firestore offline saat memuat poskos; menggunakan cache lokal.');
-              return;
+    // Internal operational collections are strictly subscribed ONLY for authenticated officers
+    const unsubOps =
+      user && user.emailVerified
+        ? onSnapshot(
+            isBootstrappedAdmin
+              ? collection(db, 'operations')
+              : query(collection(db, 'operations'), where('status', '==', 'active')),
+            (snap) => {
+              const list = snap.docs.map((d) => d.data() as Operation);
+              list.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+              setOperations(list);
+              setSelectedOperationId((prev) => {
+                if (prev && list.some((o) => o.id === prev)) return prev;
+                const activeOp = list.find((o) => o.status === 'active');
+                return activeOp?.id || '';
+              });
+            },
+            (err) => {
+              if (isFirestoreOfflineError(err)) {
+                console.warn('Firestore offline saat memuat operations; menunggu sinkronisasi.');
+                setDataLoading(false);
+                return;
+              }
+              handleFirestoreError(err, OperationType.LIST, 'operations');
             }
-            handleFirestoreError(err, OperationType.LIST, 'poskos');
-          }
-        )
-      : () => {};
+          )
+        : (() => {
+            setOperations([]);
+            setDataLoading(false);
+            return () => {};
+          })();
 
-    const unsubShiftConfig = onSnapshot(
-      doc(db, 'shiftConfigs', 'global'),
-      (snap) => {
-        if (snap.exists()) {
-          setShiftConfig(snap.data() as ShiftScheduleConfig);
-        } else {
-          setShiftConfig(null);
-        }
-      },
-      (err) => {
-        console.warn('ShiftConfig subscription warning:', err);
-      }
-    );
+    const unsubPoskos =
+      user && user.emailVerified
+        ? onSnapshot(
+            isBootstrappedAdmin
+              ? collection(db, 'poskos')
+              : query(collection(db, 'poskos'), where('isActive', '==', true)),
+            (snap) => {
+              const list = snap.docs.map((d) => d.data() as Posko);
+              list.sort((a, b) => a.code.localeCompare(b.code));
+              setPoskos(list);
+            },
+            (err) => {
+              if (isFirestoreOfflineError(err)) {
+                console.warn('Firestore offline saat memuat poskos; menggunakan cache lokal.');
+                return;
+              }
+              handleFirestoreError(err, OperationType.LIST, 'poskos');
+            }
+          )
+        : (() => {
+            setPoskos([]);
+            return () => {};
+          })();
+
+    const unsubShiftConfig =
+      user && user.emailVerified
+        ? onSnapshot(
+            doc(db, 'shiftConfigs', 'global'),
+            (snap) => {
+              if (snap.exists()) {
+                setShiftConfig(snap.data() as ShiftScheduleConfig);
+              } else {
+                setShiftConfig(null);
+              }
+            },
+            (err) => {
+              console.warn('ShiftConfig subscription warning:', err);
+            }
+          )
+        : (() => {
+            setShiftConfig(null);
+            return () => {};
+          })();
 
     const overridesQuery = isBootstrappedAdmin
       ? collection(db, 'railwayPointOverrides')
@@ -1835,9 +1886,12 @@ function AppContent() {
     pushRealtimeAlert,
   ]);
 
-  // Subscribe to structural organization officials (/orgOfficials, public-safe without NIP)
+  // Subscribe to structural organization officials (/orgOfficials, verified officers ONLY)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user || !user.emailVerified) {
+      setFirestoreOrgOfficials([]);
+      return;
+    }
     const orgQuery = isActualAdmin
       ? collection(db, 'orgOfficials')
       : query(collection(db, 'orgOfficials'), where('isActive', '==', true));
@@ -1854,7 +1908,7 @@ function AppContent() {
     );
 
     return () => unsubOrg();
-  }, [authReady, isActualAdmin]);
+  }, [authReady, user, isActualAdmin]);
 
   // Fetch isolated private NIPs for Admin & Surat Tugas ONLY
   useEffect(() => {
@@ -1987,20 +2041,21 @@ function AppContent() {
     };
   }, [authReady, user, isBootstrappedAdmin, broadcasts]);
 
-  // Passenger Logs subscription: published summary on pre-login dashboard and read-only Nataru comparison tab
+  // Passenger Logs subscription: strictly for verified officers only (blocked in public mode)
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !user || !user.emailVerified) {
+      setPassengerLogs([]);
+      return;
+    }
     const isDisabledAccount = Boolean(userBadge?.isDisabled) && !isBootstrappedAdmin;
-    const canSubscribePassengers = !user || !isDisabledAccount;
-    if (!canSubscribePassengers) {
+    if (isDisabledAccount) {
       setPassengerLogs([]);
       return;
     }
 
-    const passengerQuery =
-      user && hasDataProcessorAccess
-        ? collection(db, 'passengerLogs')
-        : query(collection(db, 'passengerLogs'), where('isPublished', '==', true));
+    const passengerQuery = hasDataProcessorAccess
+      ? collection(db, 'passengerLogs')
+      : query(collection(db, 'passengerLogs'), where('isPublished', '==', true));
 
     passengerAlertsInitRef.current = false;
     seenPassengerAlertIdsRef.current = new Set();
@@ -2082,12 +2137,12 @@ function AppContent() {
   }, [authReady, user, hasDataProcessorAccess, userBadge?.isDisabled, pushRealtimeAlert]);
 
   const refreshPassengerLogsNow = useCallback(async () => {
+    if (!user || !user.emailVerified) return;
     const isDisabledAccount = Boolean(userBadge?.isDisabled) && !isBootstrappedAdmin;
-    if (user && isDisabledAccount) return;
-    const passengerQuery =
-      user && hasDataProcessorAccess
-        ? collection(db, 'passengerLogs')
-        : query(collection(db, 'passengerLogs'), where('isPublished', '==', true));
+    if (isDisabledAccount) return;
+    const passengerQuery = hasDataProcessorAccess
+      ? collection(db, 'passengerLogs')
+      : query(collection(db, 'passengerLogs'), where('isPublished', '==', true));
     try {
       const snap = await getDocs(passengerQuery);
       const list = snap.docs.map((d) => d.data() as PassengerLog);
@@ -2737,8 +2792,6 @@ function AppContent() {
     },
     [showToast]
   );
-
-  const publicPreviewPoskos = useMemo(() => buildPublicPreviewPoskos(), []);
 
   // Import 33 Banten Pos Pam & Simpul presets atomically into Firestore
   const handleImportBantenPoskoPresets = async () => {
@@ -4027,7 +4080,8 @@ function AppContent() {
         }
         await deleteDoc(doc(db, 'operations', op.id));
         if (selectedOperationId === op.id) {
-          const fallbackOp = operations.find((o) => o.id !== op.id);
+          const fallbackOp =
+            operations.find((o) => o.id !== op.id && o.status === 'active') || null;
           setSelectedOperationId(fallbackOp?.id || '');
         }
         showToast(
@@ -5186,16 +5240,6 @@ function AppContent() {
     (shellPreference === 'auto' && isMobileViewport);
 
   if (!user) {
-    if (videoWallHashActive) {
-      return (
-        <RekapHarianPosPage
-          passengerLogs={passengerLogs}
-          onRefreshLogs={refreshPassengerLogsNow}
-          initialVideoWall
-          onExitVideoWall={() => setVideoWallHashActive(false)}
-        />
-      );
-    }
     if (quickVerificationActive) {
       return (
         <IdentityVerificationGate
@@ -5221,50 +5265,61 @@ function AppContent() {
     }
 
     return (
-      <>
-        <MobileLoginScreen
-          logo={<DishubLogo className="h-12 w-auto" />}
-          operations={operations}
-          onSignIn={handleSignIn}
-          onSignInRedirect={handleSignInRedirect}
-          onQuickVerificationLogin={async (username, password) => {
-            const ok = await verifyQuickVerificationCredentials(username, password);
-            if (ok) {
-              setQuickVerificationActive(true);
-            }
-            return ok;
-          }}
-          onOpenOrgChart={() => setPreLoginOrgModalOpen(true)}
-          authError={authError}
-          onClearAuthError={() => setAuthError(null)}
-          quotaBanner={quotaBanner}
-        />
-        {preLoginOrgModalOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
-            <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Network className="w-5 h-5 text-[#C23B26] shrink-0" />
-                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                    Struktur Organisasi Dinas Perhubungan Provinsi Banten
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPreLoginOrgModalOpen(false)}
-                  className="p-1.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  aria-label="Tutup struktur organisasi"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                <OrgStructurePanel officials={publicOrgOfficials} isAdmin={false} />
-              </div>
-            </div>
-          </div>
-        )}
-      </>
+      <PublicMapDashboard
+        isAuthenticated={false}
+        operations={[]}
+        poskos={[]}
+        passengerLogs={[]}
+        attendances={[]}
+        assignments={[]}
+        shiftConfig={null}
+        poskoChats={[]}
+        sessionContacts={[]}
+        broadcasts={[]}
+        orgOfficials={[]}
+        canViewPassengerData={false}
+        canAttend={false}
+        canInputPassenger={false}
+        isEffectiveAdmin={false}
+        isActualAdmin={false}
+        bantenTraffic={bantenTraffic}
+        trafficRefreshTrigger={trafficRefreshTrigger}
+        onBantenTrafficUpdate={handleBantenTrafficUpdate}
+        onRefreshTraffic={() => setTrafficRefreshTrigger((n) => n + 1)}
+        onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
+        onQuickVerificationLogin={async (username, password) => {
+          const ok = await verifyQuickVerificationCredentials(username, password);
+          if (ok) {
+            setQuickVerificationActive(true);
+          }
+          return ok;
+        }}
+        authError={authError}
+        onClearAuthError={() => setAuthError(null)}
+        browserNotifPerm={browserNotifPerm}
+        onRequestBrowserNotif={handleRequestBrowserNotif}
+        quotaBanner={quotaBanner}
+        logo={<DishubLogo className="h-9 w-auto" />}
+        tomTomIncidents={tomTomIncidents}
+        onTomTomIncidentsUpdate={setTomTomIncidents}
+        prayerSchedule={prayerSchedule}
+        prayerLocationPref={prayerLocationPref}
+        onChangePrayerLocationPref={handleChangePrayerLocationPref}
+        gpsLoading={prayerGpsLoading}
+        gpsAvailable={Boolean(prayerGpsCoords)}
+        onRequestGpsLocation={requestPrayerGpsLocation}
+        prayerNotifEnabled={prayerNotifEnabled}
+        onTogglePrayerNotif={handleTogglePrayerNotif}
+        onTestPrayerAlert={handleTestPrayerAlert}
+        activePrayerBanner={activePrayerBanner}
+        onDismissPrayerBanner={() => {
+          stopPrayerAdzanSfx();
+          setActivePrayerBanner(null);
+        }}
+        railwayPointOverrides={railwayPointOverrides}
+        asdpScheduleOverrides={asdpScheduleOverrides}
+      />
     );
   }
 
@@ -5657,23 +5712,46 @@ function AppContent() {
   return (
     <>
       {videoWallHashActive ? (
-        <RekapHarianPosPage
-          passengerLogs={passengerLogs}
-          onRefreshLogs={refreshPassengerLogsNow}
-          initialVideoWall
-          onExitVideoWall={() => setVideoWallHashActive(false)}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-stone-950 text-xs font-medium text-slate-500">
+              Memuat halaman…
+            </div>
+          }
+        >
+          <RekapHarianPosPage
+            passengerLogs={passengerLogs}
+            onRefreshLogs={refreshPassengerLogsNow}
+            initialVideoWall
+            onExitVideoWall={() => setVideoWallHashActive(false)}
+          />
+        </Suspense>
       ) : createActivityPageOpen && effectiveIsAdmin ? (
-        <CreateActivityPage
-          employees={centralizedEmployeeMasters}
-          existingOperations={operations}
-          existingPoskos={poskos}
-          hideNip={!effectiveIsAdmin}
-          onCancel={() => setCreateActivityPageOpen(false)}
-          onSaveActivity={handleSaveFullActivity}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-stone-950 text-xs font-medium text-slate-500">
+              Memuat formulir kegiatan…
+            </div>
+          }
+        >
+          <CreateActivityPage
+            employees={centralizedEmployeeMasters}
+            existingOperations={operations}
+            existingPoskos={poskos}
+            hideNip={!effectiveIsAdmin}
+            onCancel={() => setCreateActivityPageOpen(false)}
+            onSaveActivity={handleSaveFullActivity}
+          />
+        </Suspense>
       ) : useMobileApkShell ? (
-        <MobileApkShell
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-stone-950 text-xs font-medium text-slate-500">
+              Memuat tampilan mobile…
+            </div>
+          }
+        >
+          <MobileApkShell
           logo={<DishubLogo className="h-9 w-auto object-left" />}
           userEmail={user.email || ''}
           userUid={user.uid}
@@ -5862,13 +5940,14 @@ function AppContent() {
           onResetAsdpScheduleOverride={effectiveIsAdmin ? handleResetAsdpScheduleOverride : undefined}
           onRefreshPassengerLogs={refreshPassengerLogsNow}
         />
+        </Suspense>
       ) : activeTab === 'overview' && !isExternalOfficer ? (
         <PublicMapDashboard
           isAuthenticated
           operations={operations}
           selectedOperationId={selectedOperationId}
           onSelectOperation={setSelectedOperationId}
-          poskos={poskos.length > 0 ? poskos : !dataLoading ? publicPreviewPoskos : poskos}
+          poskos={poskos}
           passengerLogs={passengerLogs}
           attendances={activeAttendances}
           assignments={activeAssignments}
@@ -6453,7 +6532,7 @@ function AppContent() {
           {!isExternalOfficer && (
             <RunningHighlightTicker
               compact
-              poskos={activePoskos}
+              poskos={scheduledActivePoskos}
               poskoChats={activePoskoChats}
               bantenTraffic={bantenTraffic}
               tomTomIncidents={tomTomIncidents}
@@ -6684,23 +6763,39 @@ function AppContent() {
 
             {/* TAB NATARU: READ-ONLY DASHBOARD DATA PENUMPANG DAN JALUR LINTAS TOL NATARU 2026 */}
             {activeTab === 'nataru' && (
-              <NataruComparisonTab
-                poskos={poskos}
-                passengerLogs={passengerLogs}
-                operations={operations}
-                selectedOperationId={selectedOperationId}
-                onFocusMapPosko={isExternalOfficer ? undefined : focusMapPoint}
-              />
+              <Suspense
+                fallback={
+                  <div className="py-12 text-center text-xs font-medium text-slate-500">
+                    Memuat data perbandingan…
+                  </div>
+                }
+              >
+                <NataruComparisonTab
+                  poskos={poskos}
+                  passengerLogs={passengerLogs}
+                  operations={operations}
+                  selectedOperationId={selectedOperationId}
+                  onFocusMapPosko={isExternalOfficer ? undefined : focusMapPoint}
+                />
+              </Suspense>
             )}
 
             {/* TAB REKAP HARIAN PER POS */}
             {activeTab === 'rekap_pos' && (
-              <RekapHarianPosPage
-                passengerLogs={passengerLogs}
-                onRefreshLogs={refreshPassengerLogsNow}
-                initialVideoWall={videoWallHashActive}
-                onExitVideoWall={() => setVideoWallHashActive(false)}
-              />
+              <Suspense
+                fallback={
+                  <div className="py-12 text-center text-xs font-medium text-slate-500">
+                    Memuat rekap harian pos…
+                  </div>
+                }
+              >
+                <RekapHarianPosPage
+                  passengerLogs={passengerLogs}
+                  onRefreshLogs={refreshPassengerLogsNow}
+                  initialVideoWall={videoWallHashActive}
+                  onExitVideoWall={() => setVideoWallHashActive(false)}
+                />
+              </Suspense>
             )}
 
             {/* TAB 2: DEDICATED PASSENGER DATA VIEW (Admin & Petugas Data Penumpang / Petugas Luar) */}
@@ -6749,42 +6844,50 @@ function AppContent() {
                   />
                 )}
 
-                <RecapPanel
-                  poskos={activePoskos}
-                  attendances={activeAttendances}
-                  operationName={activeOperation?.name || 'dishub-banten'}
-                  shiftOptions={shiftOptions}
-                  isAdmin={effectiveIsAdmin}
-                  isDataProcessor={isDataProcessor}
-                  coordinatorPoskoIds={coordinatorPoskoIds}
-                  currentUserUid={user.uid}
-                  isLoading={dataLoading}
-                  onFocusMap={isExternalOfficer ? undefined : focusMapPoint}
-                  onUpdateStatus={handleUpdateAttendanceStatus}
-                  onRefreshGps={handleRefreshOfficerGps}
-                  onDeleteAttendance={(item) => setConfirmDelete({kind: 'attendance', item})}
-                  onOpenCheckIn={() => {
-                    setCheckInMode('attendance');
-                    setCheckInOpen(true);
-                  }}
-                  onOpenActivityPhoto={() => {
-                    setCheckInMode('activity_report');
-                    setCheckInOpen(true);
-                  }}
-                  updatingId={updatingAttendanceId}
-                  driveFiles={driveFiles}
-                  uploadingDriveId={uploadingDriveAttId}
-                  onUploadToDrive={effectiveIsAdmin ? handleUploadAttendanceToDrive : undefined}
-                  driveSection={adminSyncCardElement}
-                  onVerifyAttendance={
-                    effectiveIsAdmin || coordinatorPoskoIds.length > 0
-                      ? handleVerifyAttendance
-                      : undefined
+                <Suspense
+                  fallback={
+                    <div className="py-12 text-center text-xs font-medium text-slate-500">
+                      Memuat rekap kehadiran…
+                    </div>
                   }
-                  onOpenLeadershipReport={
-                    effectiveIsAdmin ? () => setLeadershipReportOpen(true) : undefined
-                  }
-                />
+                >
+                  <RecapPanel
+                    poskos={activePoskos}
+                    attendances={activeAttendances}
+                    operationName={activeOperation?.name || 'dishub-banten'}
+                    shiftOptions={shiftOptions}
+                    isAdmin={effectiveIsAdmin}
+                    isDataProcessor={isDataProcessor}
+                    coordinatorPoskoIds={coordinatorPoskoIds}
+                    currentUserUid={user.uid}
+                    isLoading={dataLoading}
+                    onFocusMap={isExternalOfficer ? undefined : focusMapPoint}
+                    onUpdateStatus={handleUpdateAttendanceStatus}
+                    onRefreshGps={handleRefreshOfficerGps}
+                    onDeleteAttendance={(item) => setConfirmDelete({kind: 'attendance', item})}
+                    onOpenCheckIn={() => {
+                      setCheckInMode('attendance');
+                      setCheckInOpen(true);
+                    }}
+                    onOpenActivityPhoto={() => {
+                      setCheckInMode('activity_report');
+                      setCheckInOpen(true);
+                    }}
+                    updatingId={updatingAttendanceId}
+                    driveFiles={driveFiles}
+                    uploadingDriveId={uploadingDriveAttId}
+                    onUploadToDrive={effectiveIsAdmin ? handleUploadAttendanceToDrive : undefined}
+                    driveSection={adminSyncCardElement}
+                    onVerifyAttendance={
+                      effectiveIsAdmin || coordinatorPoskoIds.length > 0
+                        ? handleVerifyAttendance
+                        : undefined
+                    }
+                    onOpenLeadershipReport={
+                      effectiveIsAdmin ? () => setLeadershipReportOpen(true) : undefined
+                    }
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -7041,25 +7144,33 @@ function AppContent() {
 
             {/* TAB 5: ADMIN USER & EMPLOYEE DIRECTORY MANAGEMENT */}
             {activeTab === 'users' && effectiveIsAdmin && (
-              <UserManagementPanel
-                canManageUsers={isBootstrappedAdmin}
-                users={allUsers}
-                poskos={activePoskos}
-                privateInfoByUid={userPrivateInfoByUid}
-                currentUserUid={user.uid}
-                isLoading={dataLoading}
-                customEmployees={customEmployees}
-                employeeMasters={centralizedEmployeeMasters}
-                onAddCustomEmployee={handleAddCustomEmployee}
-                onDeleteCustomEmployee={handleDeleteCustomEmployee}
-                onUpdateMasterEmployee={handleUpdateMasterEmployeeAndSync}
-                onUpdateUserRole={handleUpdateUserRole}
-                onToggleDisable={handleToggleUserDisabled}
-                onResetUser={handleResetUser}
-                onDeleteUser={async (targetUser) => {
-                  setConfirmDelete({kind: 'user', item: targetUser});
-                }}
-              />
+              <Suspense
+                fallback={
+                  <div className="py-12 text-center text-xs font-medium text-slate-500">
+                    Memuat manajemen pengguna…
+                  </div>
+                }
+              >
+                <UserManagementPanel
+                  canManageUsers={isBootstrappedAdmin}
+                  users={allUsers}
+                  poskos={activePoskos}
+                  privateInfoByUid={userPrivateInfoByUid}
+                  currentUserUid={user.uid}
+                  isLoading={dataLoading}
+                  customEmployees={customEmployees}
+                  employeeMasters={centralizedEmployeeMasters}
+                  onAddCustomEmployee={handleAddCustomEmployee}
+                  onDeleteCustomEmployee={handleDeleteCustomEmployee}
+                  onUpdateMasterEmployee={handleUpdateMasterEmployeeAndSync}
+                  onUpdateUserRole={handleUpdateUserRole}
+                  onToggleDisable={handleToggleUserDisabled}
+                  onResetUser={handleResetUser}
+                  onDeleteUser={async (targetUser) => {
+                    setConfirmDelete({kind: 'user', item: targetUser});
+                  }}
+                />
+              </Suspense>
             )}
 
             {/* TAB 6: OFFICER PROFILE & LOCAL GALLERY / ADMIN SYNC */}
@@ -7340,7 +7451,7 @@ function AppContent() {
         <ApkCameraGeotag
           isOpen={checkInOpen}
           onClose={() => setCheckInOpen(false)}
-          poskos={activePoskos}
+          poskos={scheduledActivePoskos}
           assignments={activeAssignments}
           activeOperationId={activeOperation?.id || ''}
           activeOperationName={activeOperation?.name || 'Operasi Posko Dishub Banten'}
@@ -7356,7 +7467,7 @@ function AppContent() {
         <CheckInModal
           isOpen={checkInOpen}
           onClose={() => setCheckInOpen(false)}
-          poskos={activePoskos}
+          poskos={scheduledActivePoskos}
           assignments={activeAssignments}
           activeOperationId={activeOperation?.id || ''}
           activeOperationName={activeOperation?.name || 'Operasi Posko Dishub Banten'}
@@ -7420,29 +7531,35 @@ function AppContent() {
         orgOfficials={visibleOrgOfficials}
       />
 
-      <DailyLeadershipReportModal
-        isOpen={leadershipReportOpen}
-        onClose={() => setLeadershipReportOpen(false)}
-        operation={activeOperation}
-        poskos={activePoskos}
-        assignments={activeAssignments}
-        attendances={activeAttendances}
-        passengerLogs={activePassengerLogs}
-        bantenTraffic={bantenTraffic}
-      />
+      {leadershipReportOpen && (
+        <Suspense fallback={null}>
+          <DailyLeadershipReportModal
+            isOpen={leadershipReportOpen}
+            onClose={() => setLeadershipReportOpen(false)}
+            operation={activeOperation}
+            poskos={activePoskos}
+            assignments={activeAssignments}
+            attendances={activeAttendances}
+            passengerLogs={activePassengerLogs}
+            bantenTraffic={bantenTraffic}
+          />
+        </Suspense>
+      )}
 
-      {effectiveIsAdmin && (
-        <SuratTugasModal
-          isOpen={suratTugasOpen}
-          onClose={() => setSuratTugasOpen(false)}
-          operation={activeOperation}
-          poskos={activePoskos}
-          assignments={activeAssignments}
-          officials={adminOrgOfficials}
-          customEmployees={customEmployees}
-          employeeMasters={centralizedEmployeeMasters}
-          shiftConfig={shiftConfig}
-        />
+      {effectiveIsAdmin && suratTugasOpen && (
+        <Suspense fallback={null}>
+          <SuratTugasModal
+            isOpen={suratTugasOpen}
+            onClose={() => setSuratTugasOpen(false)}
+            operation={activeOperation}
+            poskos={activePoskos}
+            assignments={activeAssignments}
+            officials={adminOrgOfficials}
+            customEmployees={customEmployees}
+            employeeMasters={centralizedEmployeeMasters}
+            shiftConfig={shiftConfig}
+          />
+        </Suspense>
       )}
       <RealtimeNotificationStack
         alerts={realtimeAlerts}

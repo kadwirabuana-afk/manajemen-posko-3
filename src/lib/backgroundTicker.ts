@@ -151,3 +151,72 @@ export function subscribeBackgroundInterval(
     }
   };
 }
+
+const syncedClockBuckets = new Map<
+  number,
+  {
+    callbacks: Set<(timestampMs: number) => void>;
+    unsubscribe: () => void;
+    removeOnlineListener: () => void;
+  }
+>();
+
+/**
+ * Shared aligned transport clock so Railway, Sea (ASDP/AIS), and Air (Flights)
+ * evaluate the exact same WIB timestamp on every tick, including on visibility/online recovery.
+ */
+export function subscribeSyncedClockTick(
+  callback: (timestampMs: number) => void,
+  intervalMs = 4000
+): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  const bucketMs = Math.max(1000, Math.round(intervalMs));
+  let bucket = syncedClockBuckets.get(bucketMs);
+
+  if (!bucket) {
+    const callbacks = new Set<(timestampMs: number) => void>();
+    const emitAll = () => {
+      const nowMs = Date.now();
+      for (const cb of callbacks) {
+        try {
+          cb(nowMs);
+        } catch {
+          // Ignore subscriber errors
+        }
+      }
+    };
+
+    const unsubscribe = subscribeBackgroundInterval(emitAll, bucketMs, {
+      invokeOnVisible: true,
+    });
+    const onOnline = () => {
+      emitAll();
+    };
+    window.addEventListener('online', onOnline);
+
+    bucket = {
+      callbacks,
+      unsubscribe,
+      removeOnlineListener: () => window.removeEventListener('online', onOnline),
+    };
+    syncedClockBuckets.set(bucketMs, bucket);
+  }
+
+  bucket.callbacks.add(callback);
+  callback(Date.now());
+
+  return () => {
+    const current = syncedClockBuckets.get(bucketMs);
+    if (!current) return;
+    current.callbacks.delete(callback);
+    if (current.callbacks.size === 0) {
+      current.unsubscribe();
+      current.removeOnlineListener();
+      syncedClockBuckets.delete(bucketMs);
+    }
+  };
+}
+

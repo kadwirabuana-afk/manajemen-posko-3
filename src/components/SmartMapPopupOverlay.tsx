@@ -34,6 +34,9 @@ export function getMarkerVisualClearance(
     case 'flight':
       return {top: 32, bottom: 14, left: 22, right: 22};
     case 'banten_port':
+      return isCompact
+        ? {top: 14, bottom: 14, left: 14, right: 14}
+        : {top: 44, bottom: 18, left: 62, right: 62};
     case 'tsunami_quake':
     case 'fire_report':
     case 'freight_report':

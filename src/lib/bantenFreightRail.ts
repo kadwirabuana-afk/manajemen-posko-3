@@ -6,9 +6,11 @@ import {
   BANTEN_RAIL_RK_INDEX,
 } from './bantenRailGeometry.ts';
 import {
+  applySingleTrackCrossingLogic,
   formatDistanceKmOrMeters,
   formatEtaText,
   formatSecToHhMm,
+  getCanonicalMerakRouteInfo,
   getPjlOverrideDocId,
   getStationOverrideDocId,
   type ActiveTrainPrediction,
@@ -314,6 +316,144 @@ export const BANDARA_SOETTA_RAIL_POLYLINE: ReadonlyArray<LatLngPoint> = [
 ];
 
 /**
+ * Sambungan Rel KA Bandara & KRL Tangerang (OSM railway=rail):
+ * Perbatasan Kalideres – Rawa Buaya – Pesing – Grogol – St. Duri (DU) – St. Tanah Abang (THB)
+ * Ujung barat menyambung tepat ke TANGERANG_MAIN_RAIL_POLYLINE[0] dan ujung timur ke BANTEN_RAIL_COORDINATES[0].
+ */
+export const DURI_TANAH_ABANG_RAIL_POLYLINE: ReadonlyArray<LatLngPoint> = [
+  {lat: -6.165548, lng: 106.706207}, // Perbatasan Kalideres (sambung TANGERANG_MAIN_RAIL_POLYLINE)
+  {lat: -6.16259, lng: 106.723802}, // St. / PJL Rawa Buaya
+  {lat: -6.160594, lng: 106.734998},
+  {lat: -6.160269, lng: 106.736072},
+  {lat: -6.159287, lng: 106.738523},
+  {lat: -6.159006, lng: 106.73959},
+  {lat: -6.158861, lng: 106.740798},
+  {lat: -6.157973, lng: 106.752108},
+  {lat: -6.157972, lng: 106.752925},
+  {lat: -6.158142, lng: 106.754164},
+  {lat: -6.160098, lng: 106.763585},
+  {lat: -6.161223, lng: 106.771589}, // St. / PJL Pesing (JPL 7)
+  {lat: -6.161527, lng: 106.773788},
+  {lat: -6.162156, lng: 106.789373}, // St. / PJL Grogol (JPL 3A)
+  {lat: -6.162325, lng: 106.794547},
+  {lat: -6.162275, lng: 106.795686},
+  {lat: -6.161893, lng: 106.797137},
+  {lat: -6.160608, lng: 106.800107},
+  {lat: -6.160066, lng: 106.800795},
+  {lat: -6.159412, lng: 106.801191},
+  {lat: -6.158627, lng: 106.801376},
+  {lat: -6.157724, lng: 106.801345},
+  {lat: -6.157472, lng: 106.801393}, // PJL Duri / Jembatan Besi
+  {lat: -6.15528, lng: 106.801331}, // Stasiun Duri (DU)
+  {lat: -6.157472, lng: 106.801393},
+  {lat: -6.159147, lng: 106.801573},
+  {lat: -6.165921, lng: 106.801951},
+  {lat: -6.167184, lng: 106.802064},
+  {lat: -6.167656, lng: 106.802169},
+  {lat: -6.168369, lng: 106.802471},
+  {lat: -6.169631, lng: 106.803286},
+  {lat: -6.179587, lng: 106.810138},
+  {lat: -6.180443, lng: 106.810351},
+  {lat: -6.183081, lng: 106.810516},
+  {lat: -6.185601, lng: 106.810791}, // Stasiun Tanah Abang (THB - sambung BANTEN_RAIL_COORDINATES)
+];
+
+/**
+ * Jalur Non-Aktif (Jalur Mati) Provinsi Banten — garis putus-putus abu-abu tanpa marker kereta bergerak.
+ * 1) Rangkasbitung – Pandeglang – Saketi – Labuan (~62 km)
+ */
+export const NONAKTIF_RK_LABUAN_POLYLINE: ReadonlyArray<LatLngPoint> = [
+  {lat: -6.35308, lng: 106.25121}, {lat: -6.35648, lng: 106.24688},
+  {lat: -6.34797, lng: 106.2475}, {lat: -6.34598, lng: 106.23944},
+  {lat: -6.34883, lng: 106.22801}, {lat: -6.34525, lng: 106.21873},
+  {lat: -6.3488, lng: 106.2111}, {lat: -6.34305, lng: 106.2079},
+  {lat: -6.33803, lng: 106.19741}, {lat: -6.34192, lng: 106.17216},
+  {lat: -6.32773, lng: 106.14863}, {lat: -6.32916, lng: 106.13282},
+  {lat: -6.32021, lng: 106.12709}, {lat: -6.31827, lng: 106.1193},
+  {lat: -6.32842, lng: 106.10988}, {lat: -6.32051, lng: 106.09838},
+  {lat: -6.33074, lng: 106.07952}, {lat: -6.33284, lng: 106.05333},
+  {lat: -6.33836, lng: 106.05331}, {lat: -6.34911, lng: 106.04424},
+  {lat: -6.35777, lng: 106.0267}, {lat: -6.37518, lng: 106.01743},
+  {lat: -6.37915, lng: 106.00625}, {lat: -6.38278, lng: 106.00759},
+  {lat: -6.39416, lng: 105.9997}, {lat: -6.39585, lng: 105.99258},
+  {lat: -6.40239, lng: 105.99138}, {lat: -6.39813, lng: 105.9883},
+  {lat: -6.40139, lng: 105.96994}, {lat: -6.39501, lng: 105.95327},
+  {lat: -6.39505, lng: 105.93595}, {lat: -6.38381, lng: 105.9098},
+  {lat: -6.38369, lng: 105.90172}, {lat: -6.39647, lng: 105.88507},
+  {lat: -6.39105, lng: 105.86667}, {lat: -6.39382, lng: 105.84377},
+  {lat: -6.38006, lng: 105.8352}, {lat: -6.377139, lng: 105.826025},
+];
+
+/** 2) Labuan – Anyer Kidul (~39 km, jalur pesisir barat non-aktif) */
+export const NONAKTIF_LABUAN_ANYER_POLYLINE: ReadonlyArray<LatLngPoint> = [
+  {lat: -6.377139, lng: 105.826025}, {lat: -6.35044, lng: 105.82679},
+  {lat: -6.31756, lng: 105.8378}, {lat: -6.3132, lng: 105.84199},
+  {lat: -6.29633, lng: 105.84138}, {lat: -6.29321, lng: 105.83018},
+  {lat: -6.28065, lng: 105.8263}, {lat: -6.26992, lng: 105.83129},
+  {lat: -6.26513, lng: 105.82811}, {lat: -6.25594, lng: 105.82998},
+  {lat: -6.2423, lng: 105.8274}, {lat: -6.23187, lng: 105.83175},
+  {lat: -6.20986, lng: 105.8329}, {lat: -6.19284, lng: 105.84212},
+  {lat: -6.17014, lng: 105.84903}, {lat: -6.1661, lng: 105.85442},
+  {lat: -6.14518, lng: 105.8557}, {lat: -6.13887, lng: 105.86426},
+  {lat: -6.12416, lng: 105.86656}, {lat: -6.11455, lng: 105.87527},
+  {lat: -6.11274, lng: 105.8817}, {lat: -6.070737, lng: 105.886222},
+];
+
+/** 3) Saketi – Malingping – Bayah (~110 km, jalur selatan historis non-aktif) */
+export const NONAKTIF_SAKETI_BAYAH_POLYLINE: ReadonlyArray<LatLngPoint> = [
+  {lat: -6.4, lng: 105.98833}, {lat: -6.39613, lng: 105.9925},
+  {lat: -6.40239, lng: 105.99138}, {lat: -6.40084, lng: 105.99755},
+  {lat: -6.41769, lng: 106.00939}, {lat: -6.45291, lng: 105.99387},
+  {lat: -6.46682, lng: 105.99987}, {lat: -6.48044, lng: 105.99853},
+  {lat: -6.49544, lng: 105.9921}, {lat: -6.51201, lng: 105.9766},
+  {lat: -6.55494, lng: 106.00095}, {lat: -6.59326, lng: 105.97803},
+  {lat: -6.59869, lng: 105.98017}, {lat: -6.60642, lng: 105.9752},
+  {lat: -6.61209, lng: 105.98247}, {lat: -6.62077, lng: 105.9824},
+  {lat: -6.62804, lng: 105.98909}, {lat: -6.64091, lng: 105.99159},
+  {lat: -6.64746, lng: 105.9862}, {lat: -6.65355, lng: 105.99199},
+  {lat: -6.68039, lng: 105.97292}, {lat: -6.697, lng: 105.98358},
+  {lat: -6.71965, lng: 105.98272}, {lat: -6.73357, lng: 105.97608},
+  {lat: -6.75153, lng: 105.99008}, {lat: -6.77613, lng: 105.9945},
+  {lat: -6.77805, lng: 106.01795}, {lat: -6.80688, lng: 106.01298},
+  {lat: -6.80919, lng: 106.03331}, {lat: -6.82934, lng: 106.0641},
+  {lat: -6.84343, lng: 106.06819}, {lat: -6.88215, lng: 106.10644},
+  {lat: -6.90727, lng: 106.1656}, {lat: -6.90722, lng: 106.1948},
+  {lat: -6.93301, lng: 106.24803}, {lat: -6.94768, lng: 106.24905},
+  {lat: -6.95232, lng: 106.24154}, {lat: -6.95876, lng: 106.24338},
+  {lat: -6.95861, lng: 106.25145}, {lat: -6.9419, lng: 106.25698},
+  {lat: -6.9249, lng: 106.28013}, {lat: -6.92245, lng: 106.29078},
+  {lat: -6.9332, lng: 106.28411}, {lat: -6.935, lng: 106.2875},
+];
+
+export interface NonAktifRailCorridorDef {
+  id: string;
+  label: string;
+  tooltip: string;
+  coords: ReadonlyArray<LatLngPoint>;
+}
+
+export const NONAKTIF_BANTEN_RAIL_CORRIDORS: ReadonlyArray<NonAktifRailCorridorDef> = [
+  {
+    id: 'nonaktif-rk-labuan',
+    label: 'Rangkasbitung → Pandeglang → Saketi → Labuan',
+    tooltip: 'Non-Aktif',
+    coords: NONAKTIF_RK_LABUAN_POLYLINE,
+  },
+  {
+    id: 'nonaktif-labuan-anyer',
+    label: 'Labuan → Anyer Kidul',
+    tooltip: 'Non-Aktif',
+    coords: NONAKTIF_LABUAN_ANYER_POLYLINE,
+  },
+  {
+    id: 'nonaktif-saketi-bayah',
+    label: 'Saketi → Bayah',
+    tooltip: 'Non-Aktif',
+    coords: NONAKTIF_SAKETI_BAYAH_POLYLINE,
+  },
+];
+
+/**
  * Percabangan Industri / Stabling Banten (OSM Krenceng–Anyerkidul):
  * St. Krenceng – Kawasan Industri Krakatau Steel – Stabling/Terminal Cigading (CIG)
  */
@@ -440,6 +580,14 @@ const RAW_CORRIDOR_EXTENDED_STATIONS: CorridorStationRaw[] = [
     lng: 106.651817,
   },
   {
+    code: 'DU',
+    name: 'Duri',
+    segment: 'JUNCTION',
+    corridorGroup: 'TANGERANG_BANDARA',
+    lat: -6.15528,
+    lng: 106.801331,
+  },
+  {
     code: 'CIG',
     name: 'Cigading (Stabling Industri)',
     segment: 'KA_BARANG',
@@ -456,7 +604,7 @@ interface CorridorPjlRaw {
   corridorGroup: RailCorridorGroup;
   lat: number;
   lng: number;
-  trackKey: 'TANGERANG_MAIN' | 'BANDARA_BRANCH' | 'INDUSTRI_SPUR';
+  trackKey: 'TANGERANG_MAIN' | 'BANDARA_BRANCH' | 'DURI_THB' | 'INDUSTRI_SPUR';
 }
 
 const RAW_EXTENDED_PJL_LIST: CorridorPjlRaw[] = [
@@ -504,6 +652,42 @@ const RAW_EXTENDED_PJL_LIST: CorridorPjlRaw[] = [
     lat: -6.151745,
     lng: 106.660154,
     trackKey: 'BANDARA_BRANCH',
+  },
+  {
+    id: 'pjl-rawa-buaya',
+    name: 'PJL Rawa Buaya / Lingkar Luar Barat',
+    region: 'Jakarta Barat',
+    corridorGroup: 'TANGERANG_BANDARA',
+    lat: -6.16259,
+    lng: 106.723802,
+    trackKey: 'DURI_THB',
+  },
+  {
+    id: 'pjl-pesing',
+    name: 'PJL Pesing / JPL 7 Daan Mogot',
+    region: 'Jakarta Barat',
+    corridorGroup: 'TANGERANG_BANDARA',
+    lat: -6.161223,
+    lng: 106.771589,
+    trackKey: 'DURI_THB',
+  },
+  {
+    id: 'pjl-grogol',
+    name: 'PJL Grogol / JPL 3A Latumeten',
+    region: 'Jakarta Barat',
+    corridorGroup: 'TANGERANG_BANDARA',
+    lat: -6.162156,
+    lng: 106.789373,
+    trackKey: 'DURI_THB',
+  },
+  {
+    id: 'pjl-duri',
+    name: 'PJL Duri / Jembatan Besi',
+    region: 'Jakarta Barat',
+    corridorGroup: 'TANGERANG_BANDARA',
+    lat: -6.157472,
+    lng: 106.801393,
+    trackKey: 'DURI_THB',
   },
   {
     id: 'pjl-industri-krenceng',
@@ -648,6 +832,7 @@ const BANTEN_MAIN_VERTS = buildVertices(
 );
 const TANGERANG_MAIN_VERTS = buildVertices(TANGERANG_MAIN_RAIL_POLYLINE);
 const BANDARA_BRANCH_VERTS = buildVertices(BANDARA_SOETTA_RAIL_POLYLINE);
+const DURI_THB_VERTS = buildVertices(DURI_TANAH_ABANG_RAIL_POLYLINE);
 const INDUSTRI_SPUR_VERTS = buildVertices(BANTEN_INDUSTRI_RAIL_POLYLINE);
 
 // Composite paths for seamless corridor simulation
@@ -670,6 +855,14 @@ const PORIS_TO_SOETTA_COORDS: LatLngPoint[] = [
   ...BANDARA_SOETTA_RAIL_POLYLINE.slice(1),
 ];
 const PORIS_TO_SOETTA_VERTS = buildVertices(PORIS_TO_SOETTA_COORDS);
+
+// 1b. Bandara Soetta (BST) -> Batu Ceper (BPR) -> Kalideres -> Duri (DU) -> Tanah Abang (THB)
+const SOETTA_TO_THB_COORDS: LatLngPoint[] = [
+  ...[...BANDARA_SOETTA_RAIL_POLYLINE].reverse(),
+  ...[...TANGERANG_MAIN_RAIL_POLYLINE.slice(0, BPR_JUNCTION_INDEX_IN_TANGERANG)].reverse(),
+  ...DURI_TANAH_ABANG_RAIL_POLYLINE.slice(1),
+];
+const SOETTA_TO_THB_VERTS = buildVertices(SOETTA_TO_THB_COORDS);
 
 // 2. Rangkasbitung / Serang -> Krenceng -> Cigading Industrial Spur
 const KRC_INDEX_IN_MAIN =
@@ -700,7 +893,9 @@ export function resolveExtendedCorridorStations(
         ? INDUSTRI_SPUR_VERTS
         : raw.code === 'BST'
           ? BANDARA_BRANCH_VERTS
-          : TANGERANG_MAIN_VERTS;
+          : raw.code === 'DU'
+            ? DURI_THB_VERTS
+            : TANGERANG_MAIN_VERTS;
     const override = pointOverrides?.[getStationOverrideDocId(raw.code)];
     const lat = override ? override.lat : raw.lat;
     const lng = override ? override.lng : raw.lng;
@@ -727,9 +922,11 @@ export function resolveExtendedCorridorPjlList(
     const verts =
       raw.trackKey === 'BANDARA_BRANCH'
         ? BANDARA_BRANCH_VERTS
-        : raw.trackKey === 'INDUSTRI_SPUR'
-          ? INDUSTRI_SPUR_VERTS
-          : TANGERANG_MAIN_VERTS;
+        : raw.trackKey === 'DURI_THB'
+          ? DURI_THB_VERTS
+          : raw.trackKey === 'INDUSTRI_SPUR'
+            ? INDUSTRI_SPUR_VERTS
+            : TANGERANG_MAIN_VERTS;
     const override = pointOverrides?.[getPjlOverrideDocId(raw.id)];
     const lat = override ? override.lat : raw.lat;
     const lng = override ? override.lng : raw.lng;
@@ -903,25 +1100,60 @@ const CYCLIC_CORRIDOR_DEFS: CyclicTrackSimulationDef[] = [
     trainName: 'KA Bandara Soekarno-Hatta',
     serviceType: 'KA_BANDARA',
     corridorGroup: 'TANGERANG_BANDARA',
-    verts: PORIS_TO_SOETTA_VERTS,
-    originName: 'Poris / Manggarai',
-    destinationName: 'Bandara Soetta (BST)',
-    routeLabel: 'Poris – Batu Ceper – Bandara Soetta',
-    directionLabelForward: 'Ke Bandara SHIA',
-    directionLabelReverse: 'Ke Batu Ceper / Kota',
-    speedKmh: 58,
-    cycleSeconds: 1680,
+    verts: SOETTA_TO_THB_VERTS,
+    originName: 'Bandara Soetta (BST)',
+    destinationName: 'Tanah Abang (THB)',
+    routeLabel: 'Bandara Soetta → Batu Ceper → Duri → Tanah Abang',
+    directionLabelForward: 'Ke Tanah Abang',
+    directionLabelReverse: 'Ke Bandara Soetta',
+    speedKmh: 62,
+    cycleSeconds: 3840,
     phaseOffsetSeconds: 320,
-    dwellSeconds: 90,
+    dwellSeconds: 120,
     isFreight: false,
     isSimulation: false,
     scenarioMatch: ['PASSENGER'],
     waypointNames: [
-      {ratio: 0.0, name: 'Poris'},
-      {ratio: 0.173, name: 'Poris'},
-      {ratio: 0.279, name: 'Batu Ceper'},
-      {ratio: 0.561, name: 'PJL Perimeter SHIA'},
-      {ratio: 1.0, name: 'Bandara Soetta (BST)'},
+      {ratio: 0.0, name: 'Bandara Soetta (BST)'},
+      {ratio: 0.231, name: 'PJL Perimeter SHIA'},
+      {ratio: 0.38, name: 'Batu Ceper'},
+      {ratio: 0.433, name: 'Poris'},
+      {ratio: 0.589, name: 'Rawa Buaya'},
+      {ratio: 0.761, name: 'Pesing'},
+      {ratio: 0.824, name: 'Grogol'},
+      {ratio: 0.883, name: 'Duri'},
+      {ratio: 1.0, name: 'Tanah Abang'},
+    ],
+  },
+  {
+    tripId: 'shia-ars-815',
+    trainNumber: 'KA 815A',
+    trainName: 'KA Bandara Soekarno-Hatta',
+    serviceType: 'KA_BANDARA',
+    corridorGroup: 'TANGERANG_BANDARA',
+    verts: SOETTA_TO_THB_VERTS,
+    originName: 'Tanah Abang (THB)',
+    destinationName: 'Bandara Soetta (BST)',
+    routeLabel: 'Tanah Abang → Duri → Batu Ceper → Bandara Soetta',
+    directionLabelForward: 'Ke Tanah Abang',
+    directionLabelReverse: 'Ke Bandara Soetta',
+    speedKmh: 62,
+    cycleSeconds: 3840,
+    phaseOffsetSeconds: 2240,
+    dwellSeconds: 120,
+    isFreight: false,
+    isSimulation: false,
+    scenarioMatch: ['PASSENGER'],
+    waypointNames: [
+      {ratio: 0.0, name: 'Bandara Soetta (BST)'},
+      {ratio: 0.231, name: 'PJL Perimeter SHIA'},
+      {ratio: 0.38, name: 'Batu Ceper'},
+      {ratio: 0.433, name: 'Poris'},
+      {ratio: 0.589, name: 'Rawa Buaya'},
+      {ratio: 0.761, name: 'Pesing'},
+      {ratio: 0.824, name: 'Grogol'},
+      {ratio: 0.883, name: 'Duri'},
+      {ratio: 1.0, name: 'Tanah Abang'},
     ],
   },
 
@@ -1105,17 +1337,34 @@ function evaluateCyclicTrain(
       : def.originName
     : null;
 
+  const isLokalMerak = def.serviceType === 'LOKAL_MERAK';
+  const merakDirection = isLokalMerak ? (isForward ? 'RK_TO_MRK' : 'MRK_TO_RK') : undefined;
+  const canonicalMerak = merakDirection ? getCanonicalMerakRouteInfo(merakDirection) : null;
+
   return {
     tripId: def.tripId,
     trainNumber: def.trainNumber,
     trainName: def.trainName,
     serviceType: def.serviceType,
-    direction: isForward ? 'TO_MERAK' : 'TO_JAKARTA',
-    directionLabel: isForward ? def.directionLabelForward : def.directionLabelReverse,
+    direction: canonicalMerak ? canonicalMerak.direction : isForward ? 'TO_MERAK' : 'TO_JAKARTA',
+    merakDirection,
+    directionLabel: canonicalMerak
+      ? canonicalMerak.directionLabel
+      : isForward
+        ? def.directionLabelForward
+        : def.directionLabelReverse,
     corridorGroup: def.corridorGroup,
-    originName: isForward ? def.originName : def.destinationName,
-    destinationName: isForward ? def.destinationName : def.originName,
-    routeLabel: def.routeLabel,
+    originName: canonicalMerak
+      ? canonicalMerak.originName
+      : isForward
+        ? def.originName
+        : def.destinationName,
+    destinationName: canonicalMerak
+      ? canonicalMerak.destinationName
+      : isForward
+        ? def.destinationName
+        : def.originName,
+    routeLabel: canonicalMerak ? canonicalMerak.routeLabel : def.routeLabel,
     status: isDwelling ? 'AT_STATION' : 'IN_TRANSIT',
     lat: pos.lat,
     lng: pos.lng,
@@ -1375,6 +1624,90 @@ export function enrichRailwaySnapshotWithTangerangAndFreight(
     }
   }
 
+  // Fallback bolak-balik KA Lokal Merak (single-track RK <-> MER) ONLY when Gapeka has 0 active Lokal Merak trains
+  const hasGapekaLokalMerak = base.activeTrains.some((t) => t.serviceType === 'LOKAL_MERAK');
+  const lokalMerakFallbackTrains: ActiveTrainPrediction[] = [];
+  if (!hasGapekaLokalMerak && RK_INDEX_IN_MAIN >= 0 && RK_INDEX_IN_MAIN < BANTEN_RAIL_COORDINATES.length - 1) {
+    const rkToMerCoords: LatLngPoint[] = BANTEN_RAIL_COORDINATES.slice(RK_INDEX_IN_MAIN).map(
+      ([lat, lng]) => ({lat, lng})
+    );
+    const rkToMerVerts = buildVertices(rkToMerCoords);
+    const fallbackDefs: CyclicTrackSimulationDef[] = [
+      {
+        tripId: 'lokal-sim-358',
+        trainNumber: 'KA 358',
+        trainName: 'KA Lokal Merak',
+        serviceType: 'LOKAL_MERAK',
+        corridorGroup: 'BANTEN_UTAMA',
+        verts: rkToMerVerts,
+        originName: 'Rangkasbitung',
+        destinationName: 'Merak',
+        routeLabel: 'Rangkasbitung → Serang → Cilegon → Krenceng → Merak',
+        directionLabelForward: 'Ke Merak',
+        directionLabelReverse: 'Ke Rangkasbitung',
+        speedKmh: 52,
+        cycleSeconds: 5600,
+        phaseOffsetSeconds: 820,
+        dwellSeconds: 120,
+        isFreight: false,
+        isSimulation: true,
+        simulationTag: 'Simulasi Jadwal',
+        scenarioMatch: ['PASSENGER'],
+        waypointNames: [
+          {ratio: 0.0, name: 'Rangkasbitung'},
+          {ratio: 0.19, name: 'Cikeusal'},
+          {ratio: 0.44, name: 'Serang'},
+          {ratio: 0.62, name: 'Karangantu'},
+          {ratio: 0.78, name: 'Cilegon'},
+          {ratio: 0.85, name: 'Krenceng'},
+          {ratio: 1.0, name: 'Merak'},
+        ],
+      },
+      {
+        tripId: 'lokal-sim-357',
+        trainNumber: 'KA 357',
+        trainName: 'KA Lokal Merak',
+        serviceType: 'LOKAL_MERAK',
+        corridorGroup: 'BANTEN_UTAMA',
+        verts: rkToMerVerts,
+        originName: 'Rangkasbitung',
+        destinationName: 'Merak',
+        routeLabel: 'Rangkasbitung → Merak',
+        directionLabelForward: 'Ke Merak',
+        directionLabelReverse: 'Ke Rangkasbitung',
+        speedKmh: 52,
+        cycleSeconds: 5600,
+        phaseOffsetSeconds: 3620,
+        dwellSeconds: 120,
+        isFreight: false,
+        isSimulation: true,
+        simulationTag: 'Simulasi Jadwal',
+        scenarioMatch: ['PASSENGER'],
+        waypointNames: [
+          {ratio: 0.0, name: 'Rangkasbitung'},
+          {ratio: 0.19, name: 'Cikeusal'},
+          {ratio: 0.44, name: 'Serang'},
+          {ratio: 0.62, name: 'Karangantu'},
+          {ratio: 0.78, name: 'Cilegon'},
+          {ratio: 0.85, name: 'Krenceng'},
+          {ratio: 1.0, name: 'Merak'},
+        ],
+      },
+    ];
+    const rawFallbacks = fallbackDefs.map((d) => evaluateCyclicTrain(d, base.wibSecondsOfDay));
+    // Project routeMeters onto master track scale so single-track station blocks align identically
+    const rkBaseMeters =
+      combinedStations.find((s) => s.code === 'RK')?.routeMeters ?? 0;
+    const adjustedFallbacks = rawFallbacks.map((tr) => ({
+      ...tr,
+      routeMeters: rkBaseMeters + tr.routeMeters,
+    }));
+    const crossed = applySingleTrackCrossingLogic(adjustedFallbacks, combinedStations, {
+      evalSecondsOfDay: base.wibSecondsOfDay,
+    });
+    lokalMerakFallbackTrains.push(...crossed);
+  }
+
   // Enrich base active trains with corridorGroup & roadQueueEstimate
   const enrichedBaseTrains = base.activeTrains.map((t) => ({
     ...t,
@@ -1382,7 +1715,7 @@ export function enrichRailwaySnapshotWithTangerangAndFreight(
     roadQueueEstimate: t.roadQueueEstimate ?? estimateRoadQueueImpact(t.serviceType),
   }));
 
-  const combinedActiveTrains = [...enrichedBaseTrains, ...cyclicTrains];
+  const combinedActiveTrains = [...enrichedBaseTrains, ...lokalMerakFallbackTrains, ...cyclicTrains];
 
   // Build combined PJL list and alert map
   const allPjlMasters: PosPjlMaster[] = [
@@ -1429,13 +1762,17 @@ export function enrichRailwaySnapshotWithTangerangAndFreight(
     alertMap.get(baseAlert.pjlId)?.push(enhanced);
   }
 
-  // Compute PJL approaching alerts for cyclic Tangerang & Freight/Simulation trains
-  for (const tr of cyclicTrains) {
+  // Compute PJL approaching alerts for cyclic Tangerang, Freight/Simulation, & fallback Lokal Merak trains
+  for (const tr of [...lokalMerakFallbackTrains, ...cyclicTrains]) {
+    if (tr.waitingForCrossing) continue;
     if (tr.status === 'AT_STATION' && tr.nextStationEtaSec > 90) continue;
     const warnDist = tr.serviceType === 'KA_BARANG' ? 1800 : tr.serviceType === 'LANGSIR_KHUSUS' ? 1200 : 1400;
     const speedMps = Math.max(8, ((tr.estimatedSpeedKmh || 40) * 1000) / 3600);
 
     for (const pjl of allPjlMasters) {
+      if (tr.corridorGroup === 'BANTEN_UTAMA' && pjl.corridorGroup !== 'BANTEN_UTAMA') {
+        continue;
+      }
       // Only match Tangerang trains to Tangerang PJLs, Industrial to Industrial/Krenceng/Cilegon, Banten Main to Main
       if (
         tr.corridorGroup === 'TANGERANG_BANDARA' &&
@@ -1562,3 +1899,12 @@ export function enrichRailwaySnapshotWithTangerangAndFreight(
     freightFieldReports: fieldReports,
   };
 }
+
+export function getAirportRailPredictions(
+  wibSecondsOfDay: number
+): ActiveTrainPrediction[] {
+  return CYCLIC_CORRIDOR_DEFS.filter(
+    (d) => !d.isFreight && d.serviceType === 'KA_BANDARA'
+  ).map((d) => evaluateCyclicTrain(d, wibSecondsOfDay));
+}
+

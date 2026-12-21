@@ -1197,9 +1197,14 @@ function formatCallsignFlightNo(cs: string): string {
  */
 export function computeBantenFlightSnapshot(
   nowDate: Date = new Date(),
-  syncPayload: BantenFlightSyncPayload | null = null
+  syncPayload: BantenFlightSyncPayload | null = null,
+  simulationOffsetMinutes = 0
 ): BantenFlightSnapshot {
-  const {secondsOfDay, timeText: hhmmText} = getJakartaWibTimeParts(nowDate);
+  const effectiveWibDate =
+    simulationOffsetMinutes !== 0
+      ? new Date(nowDate.getTime() + simulationOffsetMinutes * 60_000)
+      : nowDate;
+  const {secondsOfDay, timeText: hhmmText} = getJakartaWibTimeParts(effectiveWibDate);
   const nowMin = Math.floor(secondsOfDay / 60);
 
   const scheduleItems: FlightScheduleItem[] = [];

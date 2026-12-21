@@ -964,6 +964,10 @@ export function computeBantenAsdpSnapshot(
   let aisMatchedAsdpCount = 0;
   const matchedMmsiSet = new Set<string>();
   const matchedTripIds = new Set<string>();
+  const vesselIndexByTripId = new Map<string, number>();
+  for (let i = 0; i < vessels.length; i += 1) {
+    vesselIndexByTripId.set(vessels[i].tripId, i);
+  }
 
   if (aisMode === 'LIVE_AIS' && aisSync && aisSync.recordsByMmsi.size > 0) {
     const aisList = Array.from(aisSync.recordsByMmsi.values());
@@ -1042,14 +1046,36 @@ export function computeBantenAsdpSnapshot(
       }
 
       if (matchedTrip) {
-        const base = buildActiveVesselFromTrip(matchedTrip, wibSecondsOfDay);
-        vessels.push(applyAisTelemetryToAsdpVessel(base, ais, wibSecondsOfDay));
+        const existingIdx = vesselIndexByTripId.get(matchedTrip.id);
+        if (existingIdx !== undefined) {
+          vessels[existingIdx] = applyAisTelemetryToAsdpVessel(
+            vessels[existingIdx],
+            ais,
+            wibSecondsOfDay
+          );
+        } else {
+          const base = buildActiveVesselFromTrip(matchedTrip, wibSecondsOfDay);
+          vesselIndexByTripId.set(matchedTrip.id, vessels.length);
+          vessels.push(applyAisTelemetryToAsdpVessel(base, ais, wibSecondsOfDay));
+        }
         matchedMmsiSet.add(ais.mmsi);
         matchedTripIds.add(matchedTrip.id);
         aisMatchedAsdpCount += 1;
       }
     }
   }
+
+  // Ensure every active ASDP vessel has a strictly unique tripId before sorting/rendering
+  const uniqueVesselsMap = new Map<string, ActiveAsdpVessel>();
+  for (const vessel of vessels) {
+    const prev = uniqueVesselsMap.get(vessel.tripId);
+    if (!prev || (!prev.aisSynced && vessel.aisSynced)) {
+      uniqueVesselsMap.set(vessel.tripId, vessel);
+    }
+  }
+  const dedupedVessels = Array.from(uniqueVesselsMap.values());
+  vessels.length = 0;
+  vessels.push(...dedupedVessels);
 
   // Sort: Berlayar first, then Sandar/Muat, then Tiba
   const statusRank: Record<AsdpVesselStatus, number> = {

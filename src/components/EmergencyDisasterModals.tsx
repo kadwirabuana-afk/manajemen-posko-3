@@ -74,6 +74,7 @@ interface TsunamiEarlyWarningModalProps {
   loading: boolean;
   simulationActive: boolean;
   onToggleSimulation: (next: boolean) => void;
+  isPublicReadOnly?: boolean;
   onRefresh: () => void;
   onFocusMap: (target: MapFocusTarget) => void;
 }
@@ -85,6 +86,7 @@ export function TsunamiEarlyWarningModal({
   loading,
   simulationActive,
   onToggleSimulation,
+  isPublicReadOnly = false,
   onRefresh,
   onFocusMap,
 }: TsunamiEarlyWarningModalProps) {
@@ -149,24 +151,26 @@ export function TsunamiEarlyWarningModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !simulationActive;
-                onToggleSimulation(next);
-                if (next) {
-                  playTsunamiSirenSfx({force: true});
-                }
-              }}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer transition-colors ${
-                simulationActive
-                  ? 'bg-amber-400 text-slate-950 border-amber-200'
-                  : 'bg-white/12 hover:bg-white/20 text-white border-white/25'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>{simulationActive ? 'Hentikan Simulasi' : 'Uji Sirene & Simulasi'}</span>
-            </button>
+            {!isPublicReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !simulationActive;
+                  onToggleSimulation(next);
+                  if (next) {
+                    playTsunamiSirenSfx({force: true});
+                  }
+                }}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                  simulationActive
+                    ? 'bg-amber-400 text-slate-950 border-amber-200'
+                    : 'bg-white/12 hover:bg-white/20 text-white border-white/25'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>{simulationActive ? 'Hentikan Simulasi' : 'Uji Sirene & Simulasi'}</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={loading}
@@ -435,6 +439,7 @@ interface FireHotspotModalProps {
   loading: boolean;
   simulationActive: boolean;
   onToggleSimulation: (next: boolean) => void;
+  isPublicReadOnly?: boolean;
   onRefresh: () => void;
   onFocusMap: (target: MapFocusTarget) => void;
   canReportFire: boolean;
@@ -449,6 +454,7 @@ export function FireHotspotModal({
   loading,
   simulationActive,
   onToggleSimulation,
+  isPublicReadOnly = false,
   onRefresh,
   onFocusMap,
   canReportFire,
@@ -495,7 +501,7 @@ export function FireHotspotModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            {canReportFire && (
+            {!isPublicReadOnly && canReportFire && (
               <button
                 type="button"
                 onClick={() => {
@@ -508,24 +514,26 @@ export function FireHotspotModal({
                 <span>Lapor Kebakaran (Geotag)</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                const next = !simulationActive;
-                onToggleSimulation(next);
-                if (next) {
-                  playFireAlarmSfx({force: true});
-                }
-              }}
-              className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
-                simulationActive
-                  ? 'bg-amber-300 text-slate-950 border-white'
-                  : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
-              }`}
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>{simulationActive ? 'Hentikan Uji' : 'Uji Alarm Hotspot'}</span>
-            </button>
+            {!isPublicReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !simulationActive;
+                  onToggleSimulation(next);
+                  if (next) {
+                    playFireAlarmSfx({force: true});
+                  }
+                }}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                  simulationActive
+                    ? 'bg-amber-300 text-slate-950 border-white'
+                    : 'bg-white/15 hover:bg-white/25 text-white border-white/25'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>{simulationActive ? 'Hentikan Uji' : 'Uji Alarm Hotspot'}</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={loading}

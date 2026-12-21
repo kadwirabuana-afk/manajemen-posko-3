@@ -125,28 +125,30 @@ const BANTEN_LAND_MASK_POLYGONS: Array<Array<[number, number]>> = [
   // Banten mainland coastline + southern interior
   [
     [-6.0545, 106.56],
-    [-6.0545, 106.4535],
+    [-6.048, 106.472],
+    [-6.048, 106.452],
     [-6.038, 106.405],
     [-6.02, 106.34],
     [-5.995, 106.265],
     [-6.015, 106.195],
     [-5.995, 106.14],
-    [-5.965, 106.105],
+    [-5.962, 106.108],
     [-5.9445, 106.0875],
     [-5.918, 106.088],
     [-5.895, 106.082],
     [-5.878, 106.065],
     [-5.879, 106.048],
-    [-5.8935, 106.03],
+    [-5.8895, 106.0295],
     [-5.908, 106.013],
-    [-5.9218, 106.0025],
+    [-5.9218, 105.9985],
     [-5.9298, 105.9968],
     [-5.938, 105.9968],
     [-5.951, 105.9975],
-    [-5.978, 105.992],
+    [-5.9708, 105.9965],
+    [-5.978, 105.9915],
     [-5.998, 105.978],
     [-6.0115, 105.9595],
-    [-6.0185, 105.9522],
+    [-6.0192, 105.9548],
     [-6.0398, 105.93],
     [-6.068, 105.89],
     [-6.12, 105.872],
@@ -160,7 +162,7 @@ const BANTEN_LAND_MASK_POLYGONS: Array<Array<[number, number]>> = [
     [-6.86, 105.62],
     [-6.9, 105.95],
     [-6.935, 106.2],
-    [-6.9395, 106.2455],
+    [-6.949, 106.246],
     [-6.96, 106.35],
     [-7.05, 106.56],
   ],
@@ -221,25 +223,26 @@ const BANTEN_LAND_MASK_POLYGONS: Array<Array<[number, number]>> = [
 ];
 
 export const SAFE_BANTEN_SEA_WAYPOINTS: Array<{lat: number; lng: number; zoneId?: string}> = [
-  {lat: -5.9298, lng: 105.9932, zoneId: 'merak-asdp'},
+  {lat: -5.9295, lng: 105.9921, zoneId: 'merak-asdp'},
   {lat: -5.9265, lng: 105.9888, zoneId: 'merak-asdp'},
   {lat: -5.9185, lng: 105.962},
   {lat: -5.908, lng: 105.915},
   {lat: -5.898, lng: 105.868},
   {lat: -5.8895, lng: 105.822},
   {lat: -5.881, lng: 105.783},
-  {lat: -5.9445, lng: 106.0915, zoneId: 'bbj-bojonegara'},
+  {lat: -5.9576, lng: 106.1149, zoneId: 'bbj-bojonegara'},
+  {lat: -5.932, lng: 106.121, zoneId: 'bbj-bojonegara'},
   {lat: -5.91, lng: 106.112, zoneId: 'bbj-bojonegara'},
   {lat: -5.855, lng: 106.065},
-  {lat: -5.8902, lng: 106.0265, zoneId: 'tuks-suralaya'},
-  {lat: -5.921, lng: 105.999, zoneId: 'tuks-indah-kiat'},
-  {lat: -5.951, lng: 105.994, zoneId: 'tuks-pertamina-gerem'},
-  {lat: -5.978, lng: 105.9885, zoneId: 'tuks-lotte-chemical'},
-  {lat: -6.0108, lng: 105.9558, zoneId: 'kbs-cigading'},
-  {lat: -6.0176, lng: 105.9488, zoneId: 'ciwandan-pelindo'},
-  {lat: -6.0385, lng: 105.9265, zoneId: 'tuks-chandra-asri'},
-  {lat: -6.0505, lng: 106.4535, zoneId: 'tuks-pltu-lontar'},
-  {lat: -6.018, lng: 106.462, zoneId: 'tuks-pltu-lontar'},
+  {lat: -5.8866, lng: 106.0258, zoneId: 'tuks-suralaya'},
+  {lat: -5.9192, lng: 105.9943, zoneId: 'tuks-indah-kiat'},
+  {lat: -5.9698, lng: 105.9915, zoneId: 'tuks-pertamina-gerem'},
+  {lat: -5.9749, lng: 105.9829, zoneId: 'tuks-lotte-chemical'},
+  {lat: -6.0097, lng: 105.9557, zoneId: 'kbs-cigading'},
+  {lat: -6.0168, lng: 105.9516, zoneId: 'ciwandan-pelindo'},
+  {lat: -6.0374, lng: 105.9258, zoneId: 'tuks-chandra-asri'},
+  {lat: -6.0389, lng: 106.47, zoneId: 'tuks-pltu-lontar'},
+  {lat: -6.028, lng: 106.469, zoneId: 'tuks-pltu-lontar'},
   {lat: -5.968, lng: 106.478},
   {lat: -5.875, lng: 106.155},
   {lat: -5.826, lng: 106.165},
@@ -253,7 +256,7 @@ export const SAFE_BANTEN_SEA_WAYPOINTS: Array<{lat: number; lng: number; zoneId?
   {lat: -6.34, lng: 105.33},
   {lat: -6.54, lng: 105.1},
   {lat: -6.92, lng: 104.88},
-  {lat: -6.9435, lng: 106.2455, zoneId: 'tuks-cemindo-bayah'},
+  {lat: -6.9538, lng: 106.2387, zoneId: 'tuks-cemindo-bayah'},
   {lat: -6.968, lng: 106.205, zoneId: 'tuks-cemindo-bayah'},
   {lat: -6.992, lng: 106.148},
 ];
@@ -754,7 +757,9 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -5.8500, lng: 105.9850},
       {lat: -5.8520, lng: 106.0680}, // Clear north of Pulomerak/Suralaya/Tanjung Pujut
       {lat: -5.8980, lng: 106.1020},
-      {lat: -5.9445, lng: 106.0915}, // Pelabuhan BBJ Bojonegara
+      {lat: -5.9320, lng: 106.1210},
+      {lat: -5.9480, lng: 106.1200},
+      {lat: -5.9576, lng: 106.1149}, // Dermaga Pelabuhan BBJ Bojonegara (berth seaward)
     ],
   },
   {
@@ -774,7 +779,8 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -5.8380, lng: 106.2150},
       {lat: -5.8750, lng: 106.1550},
       {lat: -5.9100, lng: 106.1120},
-      {lat: -5.9445, lng: 106.0915}, // Pelabuhan BBJ Bojonegara
+      {lat: -5.9460, lng: 106.1200},
+      {lat: -5.9576, lng: 106.1149}, // Dermaga Pelabuhan BBJ Bojonegara (berth seaward)
     ],
   },
   {
@@ -794,7 +800,7 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -5.9750, lng: 105.8900},
       {lat: -5.9950, lng: 105.9120},
       {lat: -6.0080, lng: 105.9320},
-      {lat: -6.0176, lng: 105.9488}, // Pelabuhan Ciwandan Pelindo
+      {lat: -6.0168, lng: 105.9516}, // Pelabuhan Ciwandan Pelindo (berth seaward)
     ],
   },
   {
@@ -814,7 +820,7 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -5.9200, lng: 105.8550}, // Clear north of Pulau Sangiang
       {lat: -5.9450, lng: 105.9150},
       {lat: -5.9880, lng: 105.9360},
-      {lat: -6.0108, lng: 105.9558}, // Pelabuhan KBS / KIP Cigading
+      {lat: -6.0097, lng: 105.9557}, // Pelabuhan KBS / KIP Cigading (berth seaward)
     ],
   },
   {
@@ -834,7 +840,7 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -5.7920, lng: 106.2650},
       {lat: -5.8260, lng: 106.1650},
       {lat: -5.8550, lng: 106.0650}, // Clear north of Tanjung Pujut
-      {lat: -5.8902, lng: 106.0265}, // TUKS PLTU Suralaya
+      {lat: -5.8866, lng: 106.0258}, // TUKS PLTU Suralaya (berth seaward)
     ],
   },
   {
@@ -854,7 +860,7 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -6.0620, lng: 105.8050},
       {lat: -6.0480, lng: 105.8620},
       {lat: -6.0410, lng: 105.9020},
-      {lat: -6.0385, lng: 105.9265}, // TUKS Chandra Asri Pacific
+      {lat: -6.0374, lng: 105.9258}, // TUKS Chandra Asri Pacific (berth seaward)
     ],
   },
   {
@@ -873,8 +879,8 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
     waypoints: [
       {lat: -5.9650, lng: 105.9050},
       {lat: -5.9710, lng: 105.9480},
-      {lat: -5.9755, lng: 105.9750},
-      {lat: -5.9780, lng: 105.9885}, // TUKS Lotte Chemical Indonesia
+      {lat: -5.9740, lng: 105.9740},
+      {lat: -5.9749, lng: 105.9829}, // TUKS Lotte Chemical Indonesia (berth seaward)
     ],
   },
   {
@@ -891,10 +897,10 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
     phaseOffsetMinutes: 11,
     berthDwellAtEnd: true,
     waypoints: [
-      {lat: -5.9150, lng: 105.9120},
-      {lat: -5.9360, lng: 105.9560},
-      {lat: -5.9480, lng: 105.9800},
-      {lat: -5.9510, lng: 105.9940}, // TUKS Pertamina Tanjung Gerem
+      {lat: -5.9480, lng: 105.9200},
+      {lat: -5.9600, lng: 105.9580},
+      {lat: -5.9665, lng: 105.9800},
+      {lat: -5.9698, lng: 105.9915}, // TUKS Pertamina Tanjung Gerem (berth seaward)
     ],
   },
   {
@@ -913,8 +919,8 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
     waypoints: [
       {lat: -5.8880, lng: 105.9250},
       {lat: -5.9040, lng: 105.9640},
-      {lat: -5.9155, lng: 105.9870},
-      {lat: -5.9210, lng: 105.9990}, // TUKS Indah Kiat
+      {lat: -5.9150, lng: 105.9850},
+      {lat: -5.9192, lng: 105.9943}, // TUKS Indah Kiat (berth seaward)
     ],
   },
   {
@@ -933,8 +939,8 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
     waypoints: [
       {lat: -5.9150, lng: 106.4950},
       {lat: -5.9680, lng: 106.4780},
-      {lat: -6.0180, lng: 106.4620},
-      {lat: -6.0505, lng: 106.4535}, // TUKS PLTU Lontar Tangerang
+      {lat: -6.0280, lng: 106.4690},
+      {lat: -6.0389, lng: 106.4700}, // TUKS PLTU Lontar Tangerang (berth inside breakwater)
     ],
   },
   {
@@ -954,7 +960,7 @@ const BANTEN_SIM_MARITIME_ROUTES: SimMaritimeRouteDef[] = [
       {lat: -7.0150, lng: 106.0850},
       {lat: -6.9920, lng: 106.1480},
       {lat: -6.9680, lng: 106.2050},
-      {lat: -6.9435, lng: 106.2455}, // TUKS PT Cemindo Gemilang Bayah
+      {lat: -6.9538, lng: 106.2387}, // TUKS PT Cemindo Gemilang Bayah (berth seaward)
     ],
   },
   {

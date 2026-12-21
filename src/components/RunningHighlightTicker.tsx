@@ -113,7 +113,7 @@ function truncateText(text: string, maxLen: number): string {
   return `${clean.slice(0, maxLen - 1)}…`;
 }
 
-export function RunningHighlightTicker({
+function RunningHighlightTickerInner({
   poskos,
   poskoChats = [],
   bantenTraffic,
@@ -481,7 +481,7 @@ export function RunningHighlightTicker({
       });
     }
 
-    // 5B. Active Trains (Tanah Abang–Rangkasbitung–Merak, Tangerang–Bandara SHIA, & KA Barang)
+    // 5B. Active Trains (KRL Tanah Abang–Rangkasbitung, KA Lokal Merak Rangkasbitung–Merak, Tangerang–Bandara Soetta, & KA Barang)
     if (railwayLayerEnabled && railwaySnapshot && railwaySnapshot.activeTrains.length > 0) {
       const visibleTrains = railwaySnapshot.activeTrains.filter(
         (t) => !t.isFreight || freightLayerEnabled
@@ -490,15 +490,23 @@ export function RunningHighlightTicker({
         if (Boolean(a.isFreight) !== Boolean(b.isFreight)) {
           return a.isFreight ? -1 : 1;
         }
+        const aPriority =
+          a.serviceType === 'LOKAL_MERAK' || a.serviceType === 'KA_BANDARA';
+        const bPriority =
+          b.serviceType === 'LOKAL_MERAK' || b.serviceType === 'KA_BANDARA';
+        if (aPriority !== bPriority) {
+          return aPriority ? -1 : 1;
+        }
         if (a.status !== b.status) {
           return a.status === 'IN_TRANSIT' ? -1 : 1;
         }
         return a.nextStationEtaSec - b.nextStationEtaSec;
       });
-      for (const train of sortedTrains.slice(0, 10)) {
+      for (const train of sortedTrains.slice(0, 12)) {
         const isFreight = Boolean(train.isFreight);
         const isShunting = train.serviceType === 'LANGSIR_KHUSUS';
         const isBandara = train.serviceType === 'KA_BANDARA';
+        const isLokalMerak = train.serviceType === 'LOKAL_MERAK';
         const isKrl = train.serviceType === 'KRL_COMMUTER';
         const badgePrefix = isShunting
           ? 'KHUSUS · LANGSIR'
@@ -506,20 +514,37 @@ export function RunningHighlightTicker({
             ? `KA BARANG${train.simulationTag ? ' (SIM)' : ''}`
             : isBandara
               ? 'KA BANDARA'
-              : isKrl
-                ? 'KRL'
-                : 'KA';
+              : isLokalMerak
+                ? 'KA LOKAL MERAK'
+                : isKrl
+                  ? 'KRL'
+                  : 'KA';
+        const tickerTitle = isLokalMerak && train.merakDirection
+          ? train.merakDirection === 'MRK_TO_RK'
+            ? 'Merak → Rangkasbitung'
+            : 'Rangkasbitung → Merak'
+          : `${train.originName} → ${train.destinationName}`;
         built.push({
           id: `train-live-${train.tripId}`,
           kind: isFreight ? 'freight-live' : 'train-live',
           badge: `${badgePrefix} · ${train.trainNumber}`,
-          title: `${train.originName} → ${train.destinationName}`,
+          title: tickerTitle,
           meta:
-            train.status === 'AT_STATION'
-              ? `Di ${train.currentStationName || train.nextStationName}`
-              : `Menuju ${train.nextStationName} (ETA ${formatEtaText(train.nextStationEtaSec)})${
-                  train.cargoCategory ? ` · ${train.cargoCategory}` : ''
-                }`,
+            train.waitingForCrossing && train.crossingStatusText
+              ? `${train.crossingStatusText}${
+                  train.crossingOpponentNumber
+                    ? ` · ${train.trainNumber} vs ${train.crossingOpponentNumber}${
+                        train.crossingOpponentDirectionLabel
+                          ? ` (${train.crossingOpponentDirectionLabel})`
+                          : ''
+                      }`
+                    : ''
+                }${train.holdStationId ? ` [${train.holdStationId}]` : ''}`
+              : train.status === 'AT_STATION'
+                ? `Di ${train.currentStationName || train.nextStationName}`
+                : `Menuju ${train.nextStationName} (ETA ${formatEtaText(train.nextStationEtaSec)})${
+                    train.cargoCategory ? ` · ${train.cargoCategory}` : ''
+                  }`,
           focusTarget: {
             lat: train.lat,
             lng: train.lng,
@@ -949,3 +974,5 @@ export function RunningHighlightTicker({
     </div>
   );
 }
+
+export const RunningHighlightTicker = React.memo(RunningHighlightTickerInner);
