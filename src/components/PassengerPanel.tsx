@@ -3,6 +3,7 @@ import {
   Bus,
   Download,
   Edit3,
+  FileCode2,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -27,6 +28,7 @@ import {
 import {exportPassengerLogsToCsv} from '../lib/validation';
 import {PassengerDailyChart} from './PassengerDailyChart';
 import {PassengerExcelReportModal} from './PassengerExcelReportModal';
+import {AnimatedCardButton, ScrollWordRevealTitle} from './MotionEffects';
 import type {SmartImportInputMode} from './PassengerSmartImportSection';
 
 interface PassengerPanelProps {
@@ -44,6 +46,7 @@ interface PassengerPanelProps {
   onEditLog: (log: PassengerLog) => void;
   onDeleteLog: (log: PassengerLog) => void;
   onOpenLeadershipReport?: () => void;
+  onOpenKoordinasiReport?: () => void;
 }
 
 function HubBadgeIcon({type}: {type: PassengerHubType}) {
@@ -76,6 +79,7 @@ export function PassengerPanel({
   onEditLog,
   onDeleteLog,
   onOpenLeadershipReport,
+  onOpenKoordinasiReport,
 }: PassengerPanelProps) {
   const [hubFilter, setHubFilter] = useState<'ALL' | PassengerHubType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -142,7 +146,7 @@ export function PassengerPanel({
 
       {/* 5-Hub Breakdown Cards: Stasiun, Terminal, Pelabuhan, Bandara, Toll */}
       <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        {hubSummary.map((hub) => {
+        {hubSummary.map((hub, idx) => {
           const isSelected = hubFilter === hub.type;
           const leftLabel =
             hub.type === 'Toll'
@@ -162,14 +166,15 @@ export function PassengerPanel({
                   : 'Naik';
 
           return (
-            <button
+            <AnimatedCardButton
               key={hub.type}
+              index={idx}
               type="button"
               onClick={() => setHubFilter(isSelected ? 'ALL' : hub.type)}
               className={`text-left bg-white dark:bg-[#1E1E24] border rounded-xl p-4 transition-colors space-y-2 cursor-pointer ${
                 isSelected
-                  ? 'border-sky-700 dark:border-sky-500 ring-1 ring-sky-700 dark:ring-sky-500'
-                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  ? 'border-sky-700 dark:border-sky-500 ring-1 ring-sky-700 dark:ring-sky-500 shadow-sm'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -198,7 +203,7 @@ export function PassengerPanel({
                   </span>
                 </div>
               </div>
-            </button>
+            </AnimatedCardButton>
           );
         })}
       </section>
@@ -210,9 +215,11 @@ export function PassengerPanel({
       <section className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Data Jumlah Penumpang Harian (Terminal, Bandara, Pelabuhan, Toll & Stasiun)
-            </h2>
+            <ScrollWordRevealTitle
+              as="h2"
+              text="Data Jumlah Penumpang Harian (Terminal, Bandara, Pelabuhan, Toll & Stasiun)"
+              className="text-base font-semibold text-slate-900 dark:text-slate-100"
+            />
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Pantauan real-time pergerakan penumpang &amp; kendaraan harian (diisi oleh Pengolah Data
               serta petugas yang ditugaskan di Terminal, Stasiun, Pelabuhan, atau Toll).
@@ -227,6 +234,16 @@ export function PassengerPanel({
               <FileSpreadsheet className="w-3.5 h-3.5" />
               Rekap & Cetak Format Excel (.xlsx)
             </button>
+            {onOpenKoordinasiReport && (
+              <button
+                type="button"
+                onClick={onOpenKoordinasiReport}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#1D4E89] hover:bg-[#163D6C] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                Laporan Posko Koordinasi (Multi-Hari)
+              </button>
+            )}
             {isAdmin && onOpenLeadershipReport && (
               <button
                 type="button"
@@ -349,9 +366,10 @@ export function PassengerPanel({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
                 {filteredLogs.map((log) => {
                   const canEdit =
-                    canInput &&
-                    log.recordedByUid === currentUserUid &&
-                    (isAdmin || assignedIdSet.has(log.poskoId));
+                    isAdmin ||
+                    (canInput &&
+                      log.recordedByUid === currentUserUid &&
+                      assignedIdSet.has(log.poskoId));
                   const canDelete = isAdmin || (canInput && log.recordedByUid === currentUserUid);
                   const hasSplitVeh =
                     log.vehiclesIn !== undefined || log.vehiclesOut !== undefined;
@@ -419,7 +437,8 @@ export function PassengerPanel({
                             <button
                               type="button"
                               onClick={() => onEditLog(log)}
-                              title="Ubah data penumpang"
+                              title="Koreksi / ubah data penumpang"
+                              aria-label="Koreksi data penumpang"
                               className="p-1.5 text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/60 rounded-md cursor-pointer"
                             >
                               <Edit3 className="w-4 h-4" />

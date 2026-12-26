@@ -29,11 +29,11 @@ import {
 import {
   DEFAULT_ATTENDANCE_RADIUS_METERS,
   FIELD_LIMITS,
-  calculateBearingDegrees,
   calculateDistanceMeters,
   clampLat,
   clampLng,
   formatDistance,
+  formatFirestoreFriendlyError,
   generateSafeId,
   getTodayDateString,
   isPatrolOfficerAssignment,
@@ -44,6 +44,7 @@ import {
   validateMobileBantenLocation,
   validatePatrolLocation,
 } from '../lib/validation';
+import {useCameraCenterSensor} from '../lib/cameraCenterSensor';
 import {normalizeOfficialIdDigits} from '../lib/employeeDirectory';
 import {type CheckInModalMode, type CheckInSubmission} from './CheckInModal';
 
@@ -118,7 +119,9 @@ export function ApkCameraGeotag({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const watchIdRef = useRef<number | null>(null);
 
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>(() =>
+    isActivityReport ? 'environment' : 'user'
+  );
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -229,7 +232,9 @@ export function ApkCameraGeotag({
     setGeoError(null);
     setIsLocating(true);
 
-    void startCameraStream(facingMode);
+    const initialFacing: 'environment' | 'user' = isActivityReport ? 'environment' : 'user';
+    setFacingMode(initialFacing);
+    void startCameraStream(initialFacing);
     refreshSingleGps();
 
     if (navigator.geolocation) {
@@ -273,6 +278,15 @@ export function ApkCameraGeotag({
       }),
     [userBadge, poskos, assignments, shiftConfig, lat, lng, activeTaskRole]
   );
+
+  const isFrontCamera = facingMode === 'user';
+  const sensorMode = isActivityReport || !isFrontCamera ? 'subject' : 'face';
+  const sensor = useCameraCenterSensor({
+    videoRef,
+    enabled: isOpen && cameraActive && !savedBanner,
+    mirrored: isFrontCamera,
+    mode: sensorMode,
+  });
 
   if (!isOpen) return null;
 
@@ -325,27 +339,16 @@ export function ApkCameraGeotag({
   const isLockedOutsideRadius =
     !isActivityReport && (!gpsReady || (!locationValid && !(isAdmin && adminOverrideOutside)));
 
+  const needsCenterLock = cameraActive && !sensor.isCentered;
+
   const canCapture =
     Boolean(targetPosko) &&
     gpsReady &&
     !isSaving &&
     !savedBanner &&
     !isLockedOutsideRadius &&
+    !needsCenterLock &&
     (!mustUseLiveCamera || cameraActive);
-
-  // Radar dot normalized offset (center = Posko, dashed ring = radiusMeters)
-  let officerDotOffset = {x: 0, y: 0};
-  if (targetPosko && lat !== null && lng !== null && distanceMeters !== null) {
-    const ratio = Math.min(1.18, distanceMeters / Math.max(1, radiusMeters));
-    const maxPxRadius = 72; // matches w-44/2 dashed ring
-    const distPx = ratio * maxPxRadius;
-    const bearingDeg = calculateBearingDegrees(targetPosko.lat, targetPosko.lng, lat, lng);
-    const rad = ((bearingDeg - 90) * Math.PI) / 180;
-    officerDotOffset = {
-      x: Math.round(Math.cos(rad) * distPx),
-      y: Math.round(Math.sin(rad) * distPx),
-    };
-  }
 
   const operationLabel = activeOperationName || 'Operasi Posko Dishub Banten';
   const poskoLabel = targetPosko
@@ -472,7 +475,7 @@ export function ApkCameraGeotag({
         onClose();
       }, 900);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Gagal mengirim data absensi.');
+      setSubmitError(formatFirestoreFriendlyError(err, 'Gagal mengirim data absensi.'));
     } finally {
       setIsSaving(false);
     }
@@ -486,6 +489,14 @@ export function ApkCameraGeotag({
         return;
       }
       fileInputRef.current?.click();
+      return;
+    }
+    if (!sensor.isCentered) {
+      setSubmitError(
+        sensorMode === 'face'
+          ? 'Posisikan wajah di tengah bingkai hingga berwarna biru untuk mengambil absen.'
+          : 'Posisikan objek di tengah bingkai hingga berwarna biru untuk mengambil foto.'
+      );
       return;
     }
     await finalizeAndSubmitPhoto(videoRef.current, new Date(), lat, lng, accuracyMeters);
@@ -513,103 +524,83 @@ export function ApkCameraGeotag({
   };
 
   const buttonReady = isActivityReport
-    ? gpsReady && (!mustUseLiveCamera || cameraActive)
-    : (locationValid || (isAdmin && adminOverrideOutside)) && (!mustUseLiveCamera || cameraActive);
+    ? gpsReady && !needsCenterLock && (!mustUseLiveCamera || cameraActive)
+    : (locationValid || (isAdmin && adminOverrideOutside)) &&
+      !needsCenterLock &&
+      (!mustUseLiveCamera || cameraActive);
+
+  const isFrameBlue = cameraActive && sensor.isCentered;
+  const trackBorderColor = isFrameBlue ? 'border-[#2563EB]' : 'border-[#FACC15]';
+  const trackLeft = `${(sensor.trackBox.cx * 100).toFixed(2)}%`;
+  const trackTop = `${(sensor.trackBox.cy * 100).toFixed(2)}%`;
+  const trackWidth = `${(sensor.trackBox.width * 100).toFixed(2)}%`;
+  const trackHeight = `${(sensor.trackBox.height * 100).toFixed(2)}%`;
+  const goldHeaderLabel = targetPosko
+    ? `Bingkai Emas Provinsi Banten · ${targetPosko.name}`
+    : 'Bingkai Emas Provinsi Banten · Posko Dishub Banten';
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#111111] text-white flex flex-col justify-between overflow-hidden select-none">
-      {/* Fullscreen Live Camera Video */}
-      <video
-        ref={videoRef}
-        playsInline
-        muted
-        className={`absolute inset-0 w-full h-full object-cover ${
-          cameraActive ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
+    <div className="fixed inset-0 z-50 bg-[#0B1222] text-white flex flex-col overflow-hidden select-none">
+      {/* Top Gold Frame Header Strip */}
+      <div className="relative z-20 bg-[#FEF9E7] text-slate-900 border-b-2 border-[#EAB308] pt-safe px-3 pb-2 shrink-0">
+        <div className="flex items-center justify-between gap-2 min-h-[44px]">
+          <button
+            type="button"
+            onClick={() => {
+              stopCameraStream();
+              onClose();
+            }}
+            aria-label="Tutup layar absen"
+            className="min-h-[44px] min-w-[44px] -ml-1 rounded-full hover:bg-amber-200/60 flex items-center justify-center text-slate-900 shrink-0 cursor-pointer transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
 
-      {!cameraActive && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#141413] gap-3">
-          <Camera className="w-10 h-10 text-stone-400" />
-          <p className="text-xs text-stone-300 max-w-xs leading-relaxed">
-            {cameraError || 'Membuka kamera geotag penuh...'}
-          </p>
-          {mustUseLiveCamera ? (
-            <button
-              type="button"
-              onClick={() => void startCameraStream(facingMode)}
-              className="min-h-[44px] px-4 py-2 rounded-full bg-white/15 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Aktifkan Kamera Langsung</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] px-4 py-2 rounded-full bg-white/15 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Buka Kamera Perangkat</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Top Scrim Header (Posko Name + Live Time + Camera/GPS Controls) */}
-      <div className="relative z-10 px-6 pt-safe pb-4 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                stopCameraStream();
-                onClose();
-              }}
-              aria-label="Tutup layar absen"
-              className="min-h-[44px] min-w-[44px] -ml-2 rounded-full hover:bg-white/10 flex items-center justify-center text-white shrink-0 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              <div className="text-[15px] font-bold text-white truncate">
-                {targetPosko ? targetPosko.name : 'Pos Pam Dishub Banten'}
-              </div>
-              <div className="text-[11px] text-white/70 truncate">
-                {isMobileUnrestricted
-                  ? `${activeTaskRole} · ${activePatrolCorridorName || 'Wilayah Banten'}`
-                  : operationLabel}
-              </div>
+          <div className="flex-1 min-w-0 text-center sm:text-left">
+            <div className="text-[12px] sm:text-[13px] font-bold tracking-tight text-slate-900 truncate">
+              {goldHeaderLabel}
+            </div>
+            <div className="text-[10px] text-slate-600 truncate">
+              {isMobileUnrestricted
+                ? `${activeTaskRole} · ${activePatrolCorridorName || 'Wilayah Banten'}`
+                : operationLabel}
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="text-[15px] font-bold font-mono tabular-nums text-white mr-1">
-              {shortTimeLabel}
-            </span>
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setInputGuideOpen(true)}
               aria-label="Pedoman Input Petugas"
               title="Pedoman Input Petugas"
-              className="min-h-[36px] px-2 py-1 rounded-full bg-white/15 hover:bg-white/25 flex items-center gap-1 text-[10px] font-bold text-white cursor-pointer"
+              className="min-h-[40px] px-2 rounded-lg hover:bg-amber-200/60 flex items-center gap-1 text-[10px] font-bold text-slate-800 cursor-pointer transition-colors"
             >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Pedoman</span>
+              <BookOpen className="w-4 h-4" />
+              <span className="hidden sm:inline">Pedoman</span>
             </button>
             <button
               type="button"
               onClick={refreshSingleGps}
               aria-label="Segarkan GPS"
-              className="min-h-[44px] min-w-[44px] rounded-full hover:bg-white/10 flex items-center justify-center text-white/90 cursor-pointer"
+              title="Segarkan GPS"
+              className="min-h-[44px] min-w-[44px] rounded-full hover:bg-amber-200/60 flex items-center justify-center text-slate-900 cursor-pointer transition-colors"
             >
-              <LocateFixed className={`w-4 h-4 ${isLocating ? 'text-amber-300' : ''}`} />
+              <LocateFixed
+                className={`w-4 h-4 ${
+                  isLocating
+                    ? 'text-amber-600 animate-pulse'
+                    : gpsReady && locationValid
+                      ? 'text-blue-600'
+                      : 'text-rose-600'
+                }`}
+              />
             </button>
             <button
               type="button"
               onClick={handleSwitchCamera}
               aria-label="Ganti kamera depan atau belakang"
-              className="min-h-[44px] min-w-[44px] -mr-2 rounded-full hover:bg-white/10 flex items-center justify-center text-white/90 cursor-pointer"
+              title="Ganti kamera"
+              className="min-h-[44px] min-w-[44px] -mr-1 rounded-full hover:bg-amber-200/60 flex items-center justify-center text-slate-900 cursor-pointer transition-colors"
             >
               <SwitchCamera className="w-4 h-4" />
             </button>
@@ -618,10 +609,8 @@ export function ApkCameraGeotag({
 
         {/* Multi-role Task Selector in APK Camera Screen */}
         {hasMultipleTaskRoles && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 pointer-events-auto">
-            <span className="text-[10px] font-semibold text-white/80 mr-1">
-              Absen sbg:
-            </span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-semibold text-slate-700 mr-1">Absen sbg:</span>
             {selectableTaskRoles.map((roleOpt) => {
               const active = activeTaskRole === roleOpt;
               return (
@@ -629,10 +618,10 @@ export function ApkCameraGeotag({
                   key={roleOpt}
                   type="button"
                   onClick={() => setSelectedTaskRole(roleOpt)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#C23B26] text-white border-[#FF8A75]'
-                      : 'bg-black/45 text-white/80 border-white/25 hover:bg-black/65'
+                      ? 'bg-[#2563EB] text-white border-[#1D4ED8]'
+                      : 'bg-white/80 text-slate-700 border-amber-300 hover:bg-amber-100/70'
                   }`}
                 >
                   {roleOpt}
@@ -643,125 +632,202 @@ export function ApkCameraGeotag({
         )}
       </div>
 
-      {/* Center Dashed Geofence Circle + Live Status & Coordinates */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 pointer-events-none">
-        <div className="relative w-[264px] h-[264px] flex items-center justify-center">
-          <svg
-            viewBox="0 0 280 280"
-            className="w-full h-full"
-            role="img"
-            aria-label="Petugas berada di dalam lingkaran posko"
-          >
-            <circle
-              cx="140"
-              cy="140"
-              r="128"
-              fill="none"
-              stroke={!gpsReady ? '#ffffff' : locationValid ? '#ffffff' : '#fca5a5'}
-              strokeWidth="2"
-              strokeDasharray="6 8"
-              opacity="0.85"
-            />
-            <circle cx="140" cy="140" r="8" fill="#ffffff" />
-          </svg>
+      {/* Main Live Camera Viewport Framed in Gold */}
+      <div className="relative flex-1 min-h-0 bg-black border-x-[5px] border-b-[5px] border-[#EAB308] overflow-hidden">
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+            isFrontCamera ? 'scale-x-[-1]' : ''
+          } ${cameraActive ? 'opacity-100' : 'opacity-0'}`}
+        />
 
-          {gpsReady && (
-            <div
-              aria-hidden="true"
-              style={{
-                transform: `translate(${officerDotOffset.x * 1.4}px, ${officerDotOffset.y * 1.4}px)`,
-              }}
-              className={`absolute w-3.5 h-3.5 rounded-full border-2 border-[#111111] shadow-md transition-transform duration-300 ${
-                locationValid ? 'bg-emerald-400' : 'bg-amber-300'
-              }`}
-            />
-          )}
-        </div>
-
-        <div className="mt-4 text-center space-y-1.5 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
-          <div
-            className={`text-base font-bold ${
-              !gpsReady
-                ? 'text-white'
-                : locationValid
-                  ? 'text-white'
-                  : isActivityReport
-                    ? 'text-sky-200'
-                    : 'text-red-300'
-            }`}
-          >
-            {!gpsReady ? (
-              <span className="inline-flex items-center gap-2">
-                <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Mencari GPS…</span>
-              </span>
-            ) : mobileEval ? (
-              mobileEval.valid ? (
-                mobileEval.validationMode === 'posko_radius'
-                  ? `Di posko induk · ${formatDistance(distanceMeters)}`
-                  : mobileEval.validationMode === 'mobile_banten'
-                    ? `Absensi Mobile / Bergerak · ${activeTaskRole}`
-                    : `Di jalur patroli · ${mobileEval.matchedCorridorName}`
-              ) : (
-                mobileEval.reason
-              )
-            ) : withinRadius ? (
-              `Di dalam radius · ${formatDistance(distanceMeters)} dari posko`
-            ) : isActivityReport ? (
-              `Jarak ${formatDistance(distanceMeters)} dari posko`
+        {!cameraActive && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0F172A] gap-3">
+            <Camera className="w-10 h-10 text-slate-400" />
+            <p className="text-xs text-slate-300 max-w-xs leading-relaxed">
+              {cameraError || 'Membuka kamera geotag penuh...'}
+            </p>
+            {mustUseLiveCamera ? (
+              <button
+                type="button"
+                onClick={() => void startCameraStream(facingMode)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Aktifkan Kamera Langsung</span>
+              </button>
             ) : (
-              `Di luar radius · ${formatDistance(distanceMeters)} dari posko`
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/15 border border-white/25 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Buka Kamera Perangkat</span>
+              </button>
             )}
-          </div>
-
-          <div className="text-[13px] text-[#BDB1AA] font-mono tabular-nums">
-            {gpsReady
-              ? `${lat.toFixed(4)}, ${lng.toFixed(4)} · akurasi ${Math.round(accuracyMeters)} m`
-              : `${liveClockLabel} · ${isMobileUnrestricted ? 'bebas lokasi wilayah Banten' : `radius ${radiusMeters} m`}`}
-          </div>
-          {mustUseLiveCamera && (
-            <div className="text-[11px] font-semibold text-amber-300">
-              Wajib Kamera Langsung (Unggah Galeri Dinonaktifkan)
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Saved Banner */}
-      {savedBanner && (
-        <div className="absolute inset-x-6 top-1/2 -translate-y-1/2 z-30 px-5 py-4 rounded-2xl bg-emerald-700 text-white shadow-xl flex items-center justify-center gap-3">
-          <CheckCircle2 className="w-6 h-6 shrink-0" />
-          <span className="text-sm font-bold">{savedBanner}</span>
-        </div>
-      )}
-
-      {/* Bottom Controls Dock Matching Mockup */}
-      <div className="relative z-20 rounded-t-[28px] px-6 pt-5 pb-safe bg-gradient-to-t from-black/95 via-black/75 to-transparent space-y-4">
-        {(geoError || submitError) && (
-          <div className="px-3.5 py-2.5 rounded-2xl bg-red-950/90 border border-red-400/40 text-xs text-red-100 flex items-start gap-2">
-            <ShieldAlert className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
-            <span>{submitError || geoError}</span>
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 text-sm text-white">
-          <span className="font-medium truncate">
-            {resolvedAssignment.shift} · {dutyStatusLabel} ({activeTaskRole})
-          </span>
-          <span className="text-xs font-mono tabular-nums text-white/70 shrink-0">
-            {shortTimeLabel} WIB
-          </span>
+        {/* Fixed Center Target Zone + Moving Yellow-to-Blue Face Tracking Sensor Box */}
+        <div className="relative z-10 w-full h-full pointer-events-none">
+          {/* Top-left/right compact GPS badge bar inside viewfinder */}
+          <div className="absolute top-3 inset-x-3 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums z-20">
+            <span
+              className={`px-2.5 py-1 rounded-md backdrop-blur-sm border font-sans font-semibold ${
+                !gpsReady
+                  ? 'bg-slate-900/75 border-amber-400/50 text-amber-200'
+                  : locationValid
+                    ? 'bg-blue-950/75 border-blue-400/60 text-blue-100'
+                    : isActivityReport
+                      ? 'bg-slate-900/75 border-sky-400/50 text-sky-100'
+                      : 'bg-rose-950/80 border-rose-400/60 text-rose-100'
+              }`}
+            >
+              {!gpsReady
+                ? 'Mencari GPS…'
+                : mobileEval
+                  ? mobileEval.valid
+                    ? mobileEval.validationMode === 'posko_radius'
+                      ? `GPS OK · ${formatDistance(distanceMeters)}`
+                      : mobileEval.validationMode === 'mobile_banten'
+                        ? 'GPS OK · Mobile Banten'
+                        : `GPS OK · ${mobileEval.matchedCorridorName}`
+                    : 'GPS Di Luar Area'
+                  : withinRadius
+                    ? `GPS OK · ${formatDistance(distanceMeters)}`
+                    : isActivityReport
+                      ? `GPS · ${formatDistance(distanceMeters)}`
+                      : `Di Luar Radius · ${formatDistance(distanceMeters)}`}
+            </span>
+            <span className="px-2 py-1 rounded-md bg-black/55 text-white/90 backdrop-blur-sm">
+              {shortTimeLabel} WIB
+            </span>
+          </div>
+
+          {/* Single Sensitive Tracking Sensor Box that Follows the Face (Yellow -> Blue when centered) */}
+          {cameraActive && (
+            <div
+              style={{
+                left: trackLeft,
+                top: trackTop,
+                width: trackWidth,
+                height: trackHeight,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className={`absolute rounded-[20px] transition-[left,top,width,height,box-shadow,background-color] duration-75 ease-out ${
+                isFrameBlue
+                  ? 'bg-blue-500/[0.08] ring-1 ring-[#3B82F6]/70 shadow-[inset_0_0_24px_rgba(37,99,235,0.28),0_0_26px_rgba(37,99,235,0.42)]'
+                  : 'bg-amber-400/[0.06] ring-1 ring-[#FACC15]/70 shadow-[inset_0_0_18px_rgba(250,204,21,0.2),0_0_20px_rgba(250,204,21,0.3)]'
+              }`}
+            >
+              {/* 4 Rounded Corner Brackets */}
+              <span
+                aria-hidden="true"
+                className={`absolute -top-[2px] -left-[2px] w-9 h-9 border-t-[4px] border-l-[4px] rounded-tl-[18px] transition-colors duration-150 ${trackBorderColor}`}
+              />
+              <span
+                aria-hidden="true"
+                className={`absolute -top-[2px] -right-[2px] w-9 h-9 border-t-[4px] border-r-[4px] rounded-tr-[18px] transition-colors duration-150 ${trackBorderColor}`}
+              />
+              <span
+                aria-hidden="true"
+                className={`absolute -bottom-[2px] -left-[2px] w-9 h-9 border-b-[4px] border-l-[4px] rounded-bl-[18px] transition-colors duration-150 ${trackBorderColor}`}
+              />
+              <span
+                aria-hidden="true"
+                className={`absolute -bottom-[2px] -right-[2px] w-9 h-9 border-b-[4px] border-r-[4px] rounded-br-[18px] transition-colors duration-150 ${trackBorderColor}`}
+              />
+
+              {/* Top Floating Label on the Moving Sensor Box */}
+              <div
+                className={`absolute -top-3.5 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide whitespace-nowrap shadow-md transition-colors duration-150 ${
+                  isFrameBlue
+                    ? 'bg-[#2563EB] text-white'
+                    : 'bg-[#FACC15] text-slate-950'
+                }`}
+              >
+                {sensor.statusLabel}
+              </div>
+
+              {/* Center Dot inside the Moving Sensor Box */}
+              <span
+                aria-hidden="true"
+                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-white transition-colors duration-150 ${
+                  isFrameBlue ? 'bg-[#3B82F6]' : 'bg-[#FACC15]'
+                }`}
+              />
+            </div>
+          )}
+
+          {/* Bottom Viewfinder Status Chip & Coordinates */}
+          <div className="absolute bottom-3 inset-x-3 flex flex-col items-center gap-1.5 z-20">
+            <div
+              className={`px-4 py-1.5 rounded-lg text-[12px] font-bold text-center shadow-md transition-colors duration-200 ${
+                !gpsReady
+                  ? 'bg-slate-900/90 text-amber-200 border border-amber-400/40'
+                  : !isActivityReport && !locationValid && !(isAdmin && adminOverrideOutside)
+                    ? 'bg-rose-700 text-white'
+                    : isFrameBlue
+                      ? 'bg-[#2563EB] text-white'
+                      : 'bg-slate-900/90 text-[#FDE047] border border-[#FACC15]/60'
+              }`}
+            >
+              {!gpsReady ? (
+                <span className="inline-flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Mencari sinyal GPS…</span>
+                </span>
+              ) : !isActivityReport && !locationValid && !(isAdmin && adminOverrideOutside) ? (
+                mobileEval ? mobileEval.reason : `Di luar radius · ${formatDistance(distanceMeters)} dari posko`
+              ) : (
+                sensor.detailLabel
+              )}
+            </div>
+
+            <div className="text-[11px] font-mono tabular-nums text-white/90 bg-black/50 px-2.5 py-0.5 rounded backdrop-blur-sm">
+              {gpsReady
+                ? `${lat.toFixed(4)}, ${lng.toFixed(4)} · akurasi ${Math.round(accuracyMeters)} m`
+                : liveClockLabel}
+            </div>
+
+            {mustUseLiveCamera && (
+              <div className="text-[10px] font-semibold text-amber-200 bg-black/55 px-2 py-0.5 rounded">
+                Wajib Kamera Langsung (Galeri Dinonaktifkan)
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* Saved Banner */}
+        {savedBanner && (
+          <div className="absolute inset-x-6 top-1/2 -translate-y-1/2 z-30 px-5 py-4 rounded-2xl bg-[#2563EB] text-white shadow-xl flex items-center justify-center gap-3">
+            <CheckCircle2 className="w-6 h-6 shrink-0" />
+            <span className="text-sm font-bold">{savedBanner}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Dark Navy Shutter Dock */}
+      <div className="relative z-20 bg-[#0B1222] px-5 pt-3.5 pb-safe shrink-0 space-y-2.5">
+        {(geoError || submitError) && (
+          <div className="px-3 py-2 rounded-xl bg-red-950/90 border border-red-400/40 text-[11px] text-red-100 flex items-start gap-2">
+            <ShieldAlert className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
+            <span className="leading-snug">{submitError || geoError}</span>
+          </div>
+        )}
 
         {/* Admin Override when Outside Radius */}
         {!isActivityReport && isAdmin && gpsReady && !locationValid && (
           <button
             type="button"
             onClick={() => setAdminOverrideOutside((v) => !v)}
-            className={`w-full min-h-[40px] px-3 py-1.5 rounded-2xl text-xs font-bold border cursor-pointer ${
+            className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer transition-colors ${
               adminOverrideOutside
-                ? 'bg-amber-400 text-[#2B1D18] border-amber-300'
-                : 'bg-white/15 text-amber-200 border-white/25'
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-white/10 text-amber-200 border-white/20'
             }`}
           >
             {adminOverrideOutside
@@ -782,62 +848,77 @@ export function ApkCameraGeotag({
           />
         )}
 
-        {/* Shutter + Kirim Absen Row */}
-        <div className="flex items-center gap-4">
+        {/* Centered Blue Circular Shutter Button */}
+        <div className="flex flex-col items-center gap-2 pt-0.5">
           <button
             type="button"
             disabled={!canCapture}
             onClick={() => void handleTapCapture()}
             aria-label={
               buttonReady
-                ? 'Ambil foto'
-                : 'Tombol rana terkunci di luar radius absensi'
+                ? 'Ambil foto absen'
+                : needsCenterLock
+                  ? 'Posisikan wajah di tengah hingga bingkai biru'
+                  : 'Tombol foto terkunci menunggu GPS atau lokasi valid'
             }
-            className={`w-[68px] h-[68px] rounded-full border-[3px] flex items-center justify-center shrink-0 transition-transform cursor-pointer disabled:cursor-not-allowed ${
+            className={`w-[74px] h-[74px] rounded-full border-[4px] border-[#0B1222] flex items-center justify-center transition-all duration-200 cursor-pointer disabled:cursor-not-allowed ${
               buttonReady
-                ? 'border-[#2B1D18] bg-white active:scale-95'
-                : 'border-white/30 bg-white/15'
+                ? 'bg-[#2563EB] hover:bg-[#1D4ED8] ring-[3px] ring-[#3B82F6] shadow-[0_0_24px_rgba(59,130,246,0.55)] text-white active:scale-95'
+                : 'bg-slate-800 ring-[2px] ring-slate-600/70 text-slate-400'
             }`}
           >
             {isSaving ? (
-              <RefreshCw className="w-6 h-6 text-[#2B1D18] animate-spin" />
+              <RefreshCw className="w-7 h-7 animate-spin" />
             ) : buttonReady ? (
-              <span className="block w-[50px] h-[50px] rounded-full bg-[#2B1D18]" />
+              <Camera className="w-7 h-7" />
             ) : (
-              <Lock className="w-5 h-5 text-white/75" />
+              <Lock className="w-6 h-6" />
             )}
           </button>
 
-          <button
-            type="button"
-            disabled={!canCapture}
-            onClick={() => void handleTapCapture()}
-            className={`flex-1 h-[56px] px-5 rounded-[28px] font-extrabold text-[17px] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed ${
-              buttonReady
-                ? 'bg-[#C23B26] hover:bg-[#A9311E] text-white'
-                : 'bg-white/20 text-white/75'
+          <div
+            className={`text-[12px] font-bold text-center transition-colors duration-200 ${
+              isSaving
+                ? 'text-sky-300'
+                : buttonReady
+                  ? 'text-[#60A5FA]'
+                  : !gpsReady || isLockedOutsideRadius
+                    ? 'text-slate-300'
+                    : 'text-amber-300'
             }`}
           >
             {isSaving
-              ? 'Menyimpan...'
+              ? 'Menyimpan foto & GPS...'
               : !gpsReady
-                ? 'Menunggu GPS…'
+                ? 'Menunggu sinyal GPS perangkat…'
                 : mustUseLiveCamera && !cameraActive
-                  ? 'Aktifkan Kamera…'
+                  ? 'Aktifkan kamera langsung…'
                   : isLockedOutsideRadius
                     ? isMobileUnrestricted
-                      ? 'Di Luar Banten / GPS Lemah'
-                      : `Terkunci (${radiusMeters} m)`
-                    : isActivityReport
-                      ? 'Kirim Bukti'
-                      : 'Kirim Absen'}
-          </button>
+                      ? 'Di luar Banten / akurasi GPS lemah'
+                      : `Terkunci di luar radius ${radiusMeters} m`
+                    : needsCenterLock
+                      ? 'Belum di tengah · Bingkai harus biru untuk absen'
+                      : sensorMode === 'face'
+                        ? isActivityReport
+                          ? 'Wajah pas di tengah · Ketuk untuk kirim bukti'
+                          : 'Wajah pas di tengah · Ketuk untuk absen'
+                        : isActivityReport
+                          ? 'Objek pas di tengah · Ketuk untuk kirim bukti'
+                          : 'Objek pas di tengah · Ketuk untuk absen'}
+          </div>
         </div>
 
-        <div className="text-[10px] text-white/55 text-center tracking-wide pb-1">
-          © Copyright Diky Wirabuana
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 border-t border-white/10 pt-2">
+          <span className="truncate">
+            {resolvedAssignment.shift} · {dutyStatusLabel} ({activeTaskRole})
+          </span>
+          <span className="text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+            © Diky Wirabuana
+          </span>
         </div>
       </div>
+
       <InputGuidelinesModal
         isOpen={inputGuideOpen}
         onClose={() => setInputGuideOpen(false)}

@@ -78,6 +78,7 @@ import {RunningHighlightTicker} from './RunningHighlightTicker';
 import {NataruSidebarWidget} from './NataruSidebarWidget';
 import {type FormattedAuthError} from '../firebase';
 import {AuthErrorBanner} from './AuthErrorBanner';
+import {NipLoginForm, NipRegisterForm} from './NipAuthForm';
 import {BantenRadioMiniStrip, BantenRadioTriggerButton} from './BantenRadioPlayer';
 import {OfflineIndicator, PWAInstallButton} from './PWAInstallButton';
 import {ThemeToggleButton} from './ThemeContext';
@@ -209,6 +210,8 @@ interface PublicMapDashboardProps {
   onSignIn: () => void | Promise<void>;
   onSignInRedirect?: () => void | Promise<void>;
   onQuickVerificationLogin?: (username: string, password: string) => Promise<boolean>;
+  onNipLoginSuccess?: (session: import('../types/nipAuth').NipLoginSuccessResponse) => void;
+  topProfileBanner?: React.ReactNode;
   onSignOut?: () => void;
   authError: FormattedAuthError | null;
   onClearAuthError?: () => void;
@@ -337,6 +340,8 @@ export function PublicMapDashboard({
   onSignIn,
   onSignInRedirect,
   onQuickVerificationLogin,
+  onNipLoginSuccess,
+  topProfileBanner,
   onSignOut,
   authError,
   onClearAuthError,
@@ -402,6 +407,8 @@ export function PublicMapDashboard({
 }: PublicMapDashboardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [officerLoginModalOpen, setOfficerLoginModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'nip_login' | 'nip_register' | 'google'>('nip_login');
+  const [prefillLoginNip, setPrefillLoginNip] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickUsername, setQuickUsername] = useState('');
@@ -970,6 +977,16 @@ export function PublicMapDashboard({
     return safePassengerLogs.filter((l) => l.operationId === activeOperation.id);
   }, [safePassengerLogs, activeOperation]);
 
+  useEffect(() => {
+    if (
+      selectedPoskoId !== 'ALL' &&
+      !selectedPoskoId.startsWith('port:') &&
+      !activePoskos.some((p) => p.id === selectedPoskoId)
+    ) {
+      setSelectedPoskoId('ALL');
+    }
+  }, [activePoskos, selectedPoskoId]);
+
   const selectedPortFilterId = useMemo(
     () => (selectedPoskoId.startsWith('port:') ? selectedPoskoId.slice(5) : null),
     [selectedPoskoId]
@@ -1381,6 +1398,7 @@ export function PublicMapDashboard({
       {/* FOREGROUND TRANSLUCENT OVERLAY STAGE (Pointer-events pass through open map areas) */}
       <div className="relative z-10 flex-1 min-h-0 flex flex-col pointer-events-none">
         {quotaBanner && <div className="pointer-events-auto">{quotaBanner}</div>}
+        {topProfileBanner && <div className="pointer-events-auto">{topProfileBanner}</div>}
 
         {/* Running Text Highlight: Notif Kereta, Kapal ASDP, Lalu Lintas, & Jadwal Sholat */}
         <RunningHighlightTicker
@@ -1448,10 +1466,14 @@ export function PublicMapDashboard({
               {!isAuthenticated ? (
                 <button
                   type="button"
-                  onClick={() => setMenuOpen((v) => !v)}
-                  aria-expanded={menuOpen}
-                  aria-label="Informasi Lalu Lintas"
-                  title="Informasi Lalu Lintas"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setQuickError(null);
+                    setQuickOpen(false);
+                    setOfficerLoginModalOpen(true);
+                  }}
+                  aria-label="Akses Petugas"
+                  title="Akses Petugas"
                   className="h-8 w-9 rounded-xl inline-flex items-center justify-center hover:brightness-95 active:scale-95 transition-all shrink-0 cursor-pointer focus:outline-none"
                 >
                   <svg viewBox="0 0 36 32" className="w-8 h-7 drop-shadow-xs" aria-hidden="true">
@@ -1478,7 +1500,7 @@ export function PublicMapDashboard({
                 </button>
               )}
 
-              {menuOpen && (
+              {isAuthenticated && menuOpen && (
                 <div className="absolute left-0 top-11 w-[320px] max-w-[calc(100vw-1.5rem)] max-h-[82vh] overflow-y-auto bg-white/88 dark:bg-stone-950/88 backdrop-blur-xl border border-white/70 dark:border-stone-700/70 rounded-2xl shadow-2xl p-3.5 space-y-3 z-50">
                   <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100 dark:border-stone-800">
                     <div className="min-w-0">
@@ -2674,7 +2696,7 @@ export function PublicMapDashboard({
           aria-modal="true"
           aria-label="Akses Petugas"
         >
-          <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-stone-700 rounded-3xl shadow-2xl w-full max-w-md p-5 space-y-4">
+          <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-stone-700 rounded-3xl shadow-2xl w-full max-w-md p-5 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="bg-white rounded-xl p-1.5 border border-slate-200 shrink-0">
@@ -2685,7 +2707,7 @@ export function PublicMapDashboard({
                     Akses Petugas
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-stone-400">
-                    Khusus pegawai &amp; petugas terdaftar
+                    Masuk NIP, daftar akun baru, atau akun Google
                   </div>
                 </div>
               </div>
@@ -2699,96 +2721,158 @@ export function PublicMapDashboard({
               </button>
             </div>
 
-            {authError && (
-              <AuthErrorBanner
-                error={authError}
-                onTryRedirect={onSignInRedirect}
-                onClear={onClearAuthError}
+            {onNipLoginSuccess && (
+              <div
+                role="tablist"
+                aria-label="Metode Akses Petugas"
+                className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-stone-900 border border-slate-200 dark:border-stone-800"
+              >
+                {(
+                  [
+                    {id: 'nip_login', label: 'Masuk NIP'},
+                    {id: 'nip_register', label: 'Daftar Baru'},
+                    {id: 'google', label: 'Google'},
+                  ] as const
+                ).map((tab) => {
+                  const active = authModalTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setAuthModalTab(tab.id)}
+                      className={`py-2 px-2 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white dark:bg-[#1E1E24] text-[#C23B26] dark:text-[#FF8A75] shadow-xs'
+                          : 'text-slate-600 dark:text-stone-400 hover:text-slate-900 dark:hover:text-stone-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {onNipLoginSuccess && authModalTab === 'nip_login' && (
+              <NipLoginForm
+                initialNip={prefillLoginNip}
+                onSuccess={(session) => {
+                  setOfficerLoginModalOpen(false);
+                  onNipLoginSuccess(session);
+                }}
+                onSwitchToRegister={() => setAuthModalTab('nip_register')}
               />
             )}
 
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={async () => {
-                setSigningIn(true);
-                try {
-                  await onSignIn();
-                } finally {
-                  setSigningIn(false);
-                }
-              }}
-              className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
-            >
-              <LogIn className="w-4 h-4 shrink-0" />
-              <span>{signingIn ? 'Menghubungkan Akun...' : 'Masuk dengan Akun Google'}</span>
-            </button>
+            {onNipLoginSuccess && authModalTab === 'nip_register' && (
+              <NipRegisterForm
+                onSwitchToLogin={(registeredNip) => {
+                  if (registeredNip) setPrefillLoginNip(registeredNip);
+                  setAuthModalTab('nip_login');
+                }}
+                onAutoVerified={(session) => {
+                  setOfficerLoginModalOpen(false);
+                  onNipLoginSuccess(session);
+                }}
+              />
+            )}
 
-            {onQuickVerificationLogin && (
-              <div className="pt-2 border-t border-slate-100 dark:border-stone-800 space-y-2.5">
+            {(!onNipLoginSuccess || authModalTab === 'google') && (
+              <div className="space-y-3">
+                {authError && (
+                  <AuthErrorBanner
+                    error={authError}
+                    onTryRedirect={onSignInRedirect}
+                    onClear={onClearAuthError}
+                  />
+                )}
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setQuickOpen((v) => !v);
-                    setQuickError(null);
+                  disabled={signingIn}
+                  onClick={async () => {
+                    setSigningIn(true);
+                    try {
+                      await onSignIn();
+                    } finally {
+                      setSigningIn(false);
+                    }
                   }}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-50 dark:bg-stone-900 hover:bg-slate-100 dark:hover:bg-stone-800 border border-slate-200 dark:border-stone-700 text-slate-800 dark:text-stone-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#C23B26] hover:bg-[#A9311E] disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
                 >
-                  <KeyRound className="w-3.5 h-3.5 text-[#C23B26] dark:text-[#FF8A75]" />
-                  <span>Verifikasi Data Petugas</span>
+                  <LogIn className="w-4 h-4 shrink-0" />
+                  <span>{signingIn ? 'Menghubungkan Akun...' : 'Masuk dengan Akun Google'}</span>
                 </button>
 
-                {quickOpen && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      setQuickError(null);
-                      setQuickLoading(true);
-                      try {
-                        const ok = await onQuickVerificationLogin(quickUsername, quickPassword);
-                        if (!ok) {
-                          setQuickError('Username atau kata sandi verifikasi tidak sesuai.');
-                        } else {
-                          setOfficerLoginModalOpen(false);
-                        }
-                      } finally {
-                        setQuickLoading(false);
-                      }
-                    }}
-                    className="rounded-2xl bg-slate-50 dark:bg-stone-900 border border-slate-200 dark:border-stone-700 p-3.5 space-y-2.5"
-                  >
-                    {quickError && (
-                      <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 px-3 py-2 text-[11px] font-semibold text-red-800 dark:text-red-200">
-                        {quickError}
-                      </div>
-                    )}
-                    <input
-                      type="text"
-                      required
-                      autoComplete="username"
-                      value={quickUsername}
-                      onChange={(e) => setQuickUsername(e.target.value)}
-                      placeholder="Username"
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-800 text-slate-900 dark:text-stone-100 border border-slate-300 dark:border-stone-700 rounded-xl"
-                    />
-                    <input
-                      type="password"
-                      required
-                      autoComplete="current-password"
-                      value={quickPassword}
-                      onChange={(e) => setQuickPassword(e.target.value)}
-                      placeholder="Kata sandi"
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-800 text-slate-900 dark:text-stone-100 border border-slate-300 dark:border-stone-700 rounded-xl"
-                    />
+                {onQuickVerificationLogin && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-stone-800 space-y-2.5">
                     <button
-                      type="submit"
-                      disabled={quickLoading}
-                      className="w-full py-2 px-3 rounded-xl bg-[#1C1917] dark:bg-[#C23B26] hover:bg-stone-800 dark:hover:bg-[#A9311E] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      type="button"
+                      onClick={() => {
+                        setQuickOpen((v) => !v);
+                        setQuickError(null);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-slate-50 dark:bg-stone-900 hover:bg-slate-100 dark:hover:bg-stone-800 border border-slate-200 dark:border-stone-700 text-slate-800 dark:text-stone-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>{quickLoading ? 'Memeriksa...' : 'Lanjut Verifikasi'}</span>
+                      <KeyRound className="w-3.5 h-3.5 text-[#C23B26] dark:text-[#FF8A75]" />
+                      <span>Verifikasi Data Petugas</span>
                     </button>
-                  </form>
+
+                    {quickOpen && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          setQuickError(null);
+                          setQuickLoading(true);
+                          try {
+                            const ok = await onQuickVerificationLogin(quickUsername, quickPassword);
+                            if (!ok) {
+                              setQuickError('Username atau kata sandi verifikasi tidak sesuai.');
+                            } else {
+                              setOfficerLoginModalOpen(false);
+                            }
+                          } finally {
+                            setQuickLoading(false);
+                          }
+                        }}
+                        className="rounded-2xl bg-slate-50 dark:bg-stone-900 border border-slate-200 dark:border-stone-700 p-3.5 space-y-2.5"
+                      >
+                        {quickError && (
+                          <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 px-3 py-2 text-[11px] font-semibold text-red-800 dark:text-red-200">
+                            {quickError}
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          required
+                          autoComplete="username"
+                          value={quickUsername}
+                          onChange={(e) => setQuickUsername(e.target.value)}
+                          placeholder="Username"
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-800 text-slate-900 dark:text-stone-100 border border-slate-300 dark:border-stone-700 rounded-xl"
+                        />
+                        <input
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={quickPassword}
+                          onChange={(e) => setQuickPassword(e.target.value)}
+                          placeholder="Kata sandi"
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-stone-800 text-slate-900 dark:text-stone-100 border border-slate-300 dark:border-stone-700 rounded-xl"
+                        />
+                        <button
+                          type="submit"
+                          disabled={quickLoading}
+                          className="w-full py-2 px-3 rounded-xl bg-[#1C1917] dark:bg-[#C23B26] hover:bg-stone-800 dark:hover:bg-[#A9311E] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>{quickLoading ? 'Memeriksa...' : 'Lanjut Verifikasi'}</span>
+                        </button>
+                      </form>
+                    )}
+                  </div>
                 )}
               </div>
             )}

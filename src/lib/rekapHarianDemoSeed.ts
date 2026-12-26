@@ -26,6 +26,10 @@ interface DemoSeedRowSpec {
   yesterdayTimeWib: string;
   todayTotal: number | null;
   todayTimeWib: string | null;
+  yesterdayR2?: number;
+  yesterdayR4?: number;
+  todayR2?: number;
+  todayR4?: number;
 }
 
 const DEMO_SEED_SPECS: DemoSeedRowSpec[] = [
@@ -99,6 +103,17 @@ const DEMO_SEED_SPECS: DemoSeedRowSpec[] = [
     todayTotal: 47350,
     todayTimeWib: '14:55',
   },
+  {
+    posId: 'pelabuhan-merak-asdp',
+    yesterdayTotal: 19450,
+    yesterdayTimeWib: '21:15', // Shift II
+    todayTotal: 22180,
+    todayTimeWib: '13:40',
+    yesterdayR2: 1420,
+    yesterdayR4: 4860,
+    todayR2: 1680,
+    todayR4: 5490,
+  },
 ];
 
 function buildWibTimestamp(dateStr: string, timeHm: string): Timestamp {
@@ -141,13 +156,16 @@ export function buildRekapDemoLogs(todayDate: string = getWibTodayDateString()):
     const makeEntry = (
       dateStr: string,
       total: number,
-      timeHm: string
+      timeHm: string,
+      r2?: number,
+      r4?: number
     ): PassengerLog => {
       const hour = Number(timeHm.split(':')[0] || 8);
       const isShift1 = hour >= 8 && hour < 20;
       const ts = buildWibTimestamp(dateStr, timeHm);
       const halfA = Math.round(total * 0.52);
       const halfB = total - halfA;
+      const isPelabuhan = pos.moda === 'Pelabuhan';
 
       return {
         id: `demo-rekap-${pos.id}-${dateStr}`,
@@ -161,9 +179,11 @@ export function buildRekapDemoLogs(todayDate: string = getWibTodayDateString()):
         arrivals: pos.unit === 'penumpang' ? halfA : 0,
         departures: pos.unit === 'penumpang' ? halfB : 0,
         totalPassengers: pos.unit === 'penumpang' ? total : 0,
-        vehicleCount: pos.unit === 'kendaraan' ? total : 0,
+        vehicleCount: isPelabuhan ? (r2 || 0) + (r4 || 0) : pos.unit === 'kendaraan' ? total : 0,
         vehiclesIn: pos.unit === 'kendaraan' ? halfA : 0,
         vehiclesOut: pos.unit === 'kendaraan' ? halfB : 0,
+        asdpRoda2: isPelabuhan ? r2 || 0 : 0,
+        asdpRoda4: isPelabuhan ? r4 || 0 : 0,
         reporterName: isShift1 ? pos.shift1Officer : pos.shift2Officer,
         recordedByUid: 'demo-seed',
         isPublished: true,
@@ -173,9 +193,19 @@ export function buildRekapDemoLogs(todayDate: string = getWibTodayDateString()):
       };
     };
 
-    result.push(makeEntry(yesterdayDate, spec.yesterdayTotal, spec.yesterdayTimeWib));
+    result.push(
+      makeEntry(
+        yesterdayDate,
+        spec.yesterdayTotal,
+        spec.yesterdayTimeWib,
+        spec.yesterdayR2,
+        spec.yesterdayR4
+      )
+    );
     if (spec.todayTotal !== null && spec.todayTimeWib !== null) {
-      result.push(makeEntry(todayDate, spec.todayTotal, spec.todayTimeWib));
+      result.push(
+        makeEntry(todayDate, spec.todayTotal, spec.todayTimeWib, spec.todayR2, spec.todayR4)
+      );
     }
   }
 

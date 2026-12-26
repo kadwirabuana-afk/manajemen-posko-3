@@ -56,6 +56,7 @@ import {
   type FireRiskLevel,
   type SatelliteHotspotPoint,
 } from './src/lib/bantenFire.ts';
+import { registerNipAuthRoutes } from './server/nipAuth.ts';
 
 dotenv.config();
 
@@ -79,6 +80,7 @@ const NO_CACHE_FILES = new Set([
 app.disable('x-powered-by');
 app.set('trust proxy', true);
 app.use('/api', express.json({ limit: '15mb' }));
+registerNipAuthRoutes(app, __dirname);
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -459,12 +461,21 @@ app.get('/api/banten-flights', async (req: Request, res: Response) => {
 });
 
 const AIS_CACHE_TTL_MS = 25 * 1000;
+const AIS_FALLBACK_RETRY_MS = 10 * 1000;
+const AIS_STALE_LIVE_MAX_AGE_MS = 5 * 60 * 1000;
 let cachedAisSync: { fetchedAtMs: number; payload: BantenAisApiSyncPayload } | null = null;
+let lastGoodLiveAisSync: { fetchedAtMs: number; payload: BantenAisApiSyncPayload } | null = null;
 
 async function fetchBantenOpenWatersAis(force = false): Promise<BantenAisApiSyncPayload> {
   const nowMs = Date.now();
-  if (!force && cachedAisSync && nowMs - cachedAisSync.fetchedAtMs < AIS_CACHE_TTL_MS) {
-    return cachedAisSync.payload;
+  if (cachedAisSync) {
+    const ttl =
+      cachedAisSync.payload.sourceMode === 'live_ais'
+        ? AIS_CACHE_TTL_MS
+        : AIS_FALLBACK_RETRY_MS;
+    if (!force && nowMs - cachedAisSync.fetchedAtMs < ttl) {
+      return cachedAisSync.payload;
+    }
   }
 
   const openWatersKey = (
@@ -481,11 +492,11 @@ async function fetchBantenOpenWatersAis(force = false): Promise<BantenAisApiSync
     'Menampilkan mode Simulasi Jadwal + Lalu Lintas Perairan Banten (Open Waters AIS tidak merespons).';
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 5000);
+  const timer = setTimeout(() => ctrl.abort(), 10000);
   try {
     const headers: Record<string, string> = {
       'User-Agent': 'PoskoLalinDishubBanten/1.0 (https://openwaters.io/ais/)',
-      Accept: 'application/json',
+      Accept: 'application/geo+json, application/json',
     };
     if (openWatersKey) {
       headers.Authorization = `Bearer ${openWatersKey}`;
@@ -517,26 +528,55 @@ async function fetchBantenOpenWatersAis(force = false): Promise<BantenAisApiSync
       note = `Open Waters AIS HTTP ${resp.status} — otomatis beralih ke Simulasi Jadwal.`;
     }
   } catch {
-    // Graceful fallback to Banten maritime & ASDP schedule simulation
+    // Graceful fallback to last good live snapshot or Banten maritime & ASDP simulation
   } finally {
     clearTimeout(timer);
   }
 
   const now = new Date(nowMs);
-  const payload: BantenAisApiSyncPayload = {
-    sourceMode,
+  if (sourceMode === 'live_ais' && vessels.length > 0) {
+    const payload: BantenAisApiSyncPayload = {
+      sourceMode: 'live_ais',
+      provider: 'Open Waters AIS (https://openwaters.io/ais/)',
+      attribution,
+      fetchedAtWib: formatWibClock(now),
+      fetchedAtIso: now.toISOString(),
+      bbox: { ...BANTEN_WATERS_AIS_BBOX },
+      count: vessels.length,
+      vessels,
+      note,
+    };
+    cachedAisSync = { fetchedAtMs: nowMs, payload };
+    lastGoodLiveAisSync = { fetchedAtMs: nowMs, payload };
+    return payload;
+  }
+
+  if (
+    lastGoodLiveAisSync &&
+    nowMs - lastGoodLiveAisSync.fetchedAtMs < AIS_STALE_LIVE_MAX_AGE_MS
+  ) {
+    const stalePayload: BantenAisApiSyncPayload = {
+      ...lastGoodLiveAisSync.payload,
+      note: `${lastGoodLiveAisSync.payload.note} (cache live cadangan)`,
+    };
+    cachedAisSync = { fetchedAtMs: nowMs, payload: stalePayload };
+    return stalePayload;
+  }
+
+  const fallbackPayload: BantenAisApiSyncPayload = {
+    sourceMode: 'schedule_fallback',
     provider: 'Open Waters AIS (https://openwaters.io/ais/)',
     attribution,
     fetchedAtWib: formatWibClock(now),
     fetchedAtIso: now.toISOString(),
     bbox: { ...BANTEN_WATERS_AIS_BBOX },
-    count: vessels.length,
-    vessels,
+    count: 0,
+    vessels: [],
     note,
   };
 
-  cachedAisSync = { fetchedAtMs: nowMs, payload };
-  return payload;
+  cachedAisSync = { fetchedAtMs: nowMs, payload: fallbackPayload };
+  return fallbackPayload;
 }
 
 app.get('/api/banten-ais', async (req: Request, res: Response) => {

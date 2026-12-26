@@ -40,6 +40,7 @@ import {
   clampLat,
   clampLng,
   formatDistance,
+  formatFirestoreFriendlyError,
   generateSafeId,
   getCurrentShiftDefault,
   getTodayDateString,
@@ -51,6 +52,7 @@ import {
   validateMobileBantenLocation,
   validatePatrolLocation,
 } from '../lib/validation';
+import {useCameraCenterSensor} from '../lib/cameraCenterSensor';
 import {normalizeOfficialIdDigits} from '../lib/employeeDirectory';
 import {SimastenBkdLink} from './SimastenBkdLink';
 
@@ -171,7 +173,9 @@ export function CheckInModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>(() =>
+    isActivityReport ? 'environment' : 'user'
+  );
 
   // Admin out-of-radius override (for testing/command logging only)
   const [adminAllowOutsideRadius, setAdminAllowOutsideRadius] = useState(false);
@@ -292,8 +296,11 @@ export function CheckInModal({
     setPhotoDataUrl('');
     setCapturedAtIso('');
     setSubmitError(null);
+    const initialFacing: 'user' | 'environment' =
+      mode === 'activity_report' ? 'environment' : 'user';
+    setFacingMode(initialFacing);
     void fetchFreshGps();
-    void startCameraStream(facingMode);
+    void startCameraStream(initialFacing);
     // Only initialize GPS and camera when modal opens or mode changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, mode]);
@@ -322,6 +329,16 @@ export function CheckInModal({
       }
     }
   }, [isOpen, selectedTaskRole, poskos, poskoId]);
+
+  const isFrontCamera = facingMode === 'user';
+  const sensorMode = isActivityReport || !isFrontCamera ? 'subject' : 'face';
+  const sensor = useCameraCenterSensor({
+    videoRef,
+    enabled: isOpen && !photoDataUrl && cameraActive,
+    mirrored: isFrontCamera,
+    mode: sensorMode,
+  });
+  const isFrameBlue = cameraActive && sensor.isCentered;
 
   if (!isOpen) return null;
 
@@ -404,6 +421,15 @@ export function CheckInModal({
 
     if (!videoRef.current || !cameraActive) {
       setCameraError('Kamera belum aktif. Klik Buka Kamera Ulang.');
+      return;
+    }
+
+    if (!sensor.isCentered) {
+      setSubmitError(
+        sensorMode === 'face'
+          ? 'Posisikan wajah di tengah bingkai hingga berwarna biru untuk mengambil foto.'
+          : 'Posisikan objek di tengah bingkai hingga berwarna biru untuk mengambil foto.'
+      );
       return;
     }
 
@@ -647,7 +673,7 @@ export function CheckInModal({
       stopCameraStream();
       onClose();
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Gagal menyimpan data absensi.');
+      setSubmitError(formatFirestoreFriendlyError(err, 'Gagal menyimpan data absensi.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -1042,9 +1068,12 @@ export function CheckInModal({
             )}
 
             {/* Camera Viewport or Captured Photo Preview */}
-            <div className="border border-slate-200 dark:border-[#32323D] rounded-xl overflow-hidden bg-slate-900">
+            <div className="border-[3px] border-[#EAB308] rounded-xl overflow-hidden bg-[#0B1222]">
               {photoDataUrl ? (
                 <div className="relative">
+                  <div className="bg-[#FEF9E7] text-slate-900 border-b border-[#EAB308] px-3 py-1.5 text-[11px] font-bold truncate">
+                    Bingkai Emas Provinsi Banten · {selectedPosko?.name || 'Posko Dishub Banten'}
+                  </div>
                   <img
                     src={photoDataUrl}
                     alt="Hasil foto geotag absensi"
@@ -1068,13 +1097,87 @@ export function CheckInModal({
                 </div>
               ) : (
                 <div className="space-y-0">
-                  <div className="relative aspect-video max-h-64 w-full bg-slate-950 flex items-center justify-center overflow-hidden">
+                  <div className="bg-[#FEF9E7] text-slate-900 border-b border-[#EAB308] px-3 py-1.5 text-[11px] font-bold truncate">
+                    Bingkai Emas Provinsi Banten · {selectedPosko?.name || 'Posko Dishub Banten'}
+                  </div>
+                  <div className="relative aspect-[4/3] max-h-80 w-full bg-slate-950 flex items-center justify-center overflow-hidden">
                     <video
                       ref={videoRef}
                       playsInline
                       muted
-                      className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+                      className={`w-full h-full object-cover ${
+                        isFrontCamera ? 'scale-x-[-1]' : ''
+                      } ${cameraActive ? 'block' : 'hidden'}`}
                     />
+                    {cameraActive && (
+                      <div className="absolute inset-0 pointer-events-none">
+                        {/* Single Sensitive Tracking Sensor Box (Yellow -> Blue when centered) */}
+                        <div
+                          style={{
+                            left: `${(sensor.trackBox.cx * 100).toFixed(2)}%`,
+                            top: `${(sensor.trackBox.cy * 100).toFixed(2)}%`,
+                            width: `${(sensor.trackBox.width * 100).toFixed(2)}%`,
+                            height: `${(sensor.trackBox.height * 100).toFixed(2)}%`,
+                            transform: 'translate(-50%, -50%)',
+                          }}
+                          className={`absolute rounded-[18px] transition-[left,top,width,height,box-shadow,background-color] duration-75 ease-out ${
+                            isFrameBlue
+                              ? 'bg-blue-500/[0.08] ring-1 ring-[#3B82F6]/70 shadow-[inset_0_0_20px_rgba(37,99,235,0.28)]'
+                              : 'bg-amber-400/[0.06] ring-1 ring-[#FACC15]/70 shadow-[inset_0_0_16px_rgba(250,204,21,0.2)]'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -top-[2px] -left-[2px] w-7 h-7 border-t-[3px] border-l-[3px] rounded-tl-[16px] ${
+                              isFrameBlue ? 'border-[#2563EB]' : 'border-[#FACC15]'
+                            }`}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -top-[2px] -right-[2px] w-7 h-7 border-t-[3px] border-r-[3px] rounded-tr-[16px] ${
+                              isFrameBlue ? 'border-[#2563EB]' : 'border-[#FACC15]'
+                            }`}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -bottom-[2px] -left-[2px] w-7 h-7 border-b-[3px] border-l-[3px] rounded-bl-[16px] ${
+                              isFrameBlue ? 'border-[#2563EB]' : 'border-[#FACC15]'
+                            }`}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -bottom-[2px] -right-[2px] w-7 h-7 border-b-[3px] border-r-[3px] rounded-br-[16px] ${
+                              isFrameBlue ? 'border-[#2563EB]' : 'border-[#FACC15]'
+                            }`}
+                          />
+                          <span
+                            className={`absolute -top-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide whitespace-nowrap ${
+                              isFrameBlue
+                                ? 'bg-[#2563EB] text-white'
+                                : 'bg-[#FACC15] text-slate-950'
+                            }`}
+                          >
+                            {sensor.statusLabel}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full border border-white ${
+                              isFrameBlue ? 'bg-[#3B82F6]' : 'bg-[#FACC15]'
+                            }`}
+                          />
+                        </div>
+
+                        <div
+                          className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 px-3 py-1 rounded-md text-[11px] font-bold shadow whitespace-nowrap ${
+                            isFrameBlue
+                              ? 'bg-[#2563EB] text-white'
+                              : 'bg-slate-900/90 text-[#FDE047] border border-[#FACC15]/50'
+                          }`}
+                        >
+                          {sensor.detailLabel}
+                        </div>
+                      </div>
+                    )}
                     {!cameraActive && (
                       <div className="p-6 text-center space-y-2 max-w-sm">
                         <Camera className="w-8 h-8 text-slate-400 mx-auto" />
@@ -1085,7 +1188,7 @@ export function CheckInModal({
                           <button
                             type="button"
                             onClick={() => void startCameraStream(facingMode)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
                           >
                             <RefreshCw className="w-3.5 h-3.5" />
                             <span>Buka Kamera Ulang</span>
@@ -1095,20 +1198,20 @@ export function CheckInModal({
                     )}
                   </div>
 
-                  <div className="p-3 bg-white dark:bg-[#23232B] border-t border-slate-200 dark:border-[#32323D] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div className="p-3 bg-[#0B1222] border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                     <div className={mustUseLiveCamera ? 'flex items-center gap-2' : 'grid grid-cols-2 sm:flex items-center gap-2'}>
                       <button
                         type="button"
                         onClick={handleSwitchCamera}
-                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-stone-200 bg-slate-100 dark:bg-[#2E2E38] hover:bg-slate-200 dark:hover:bg-[#3A3A47] rounded-xl whitespace-nowrap"
+                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-white/10 hover:bg-white/20 rounded-xl whitespace-nowrap cursor-pointer"
                       >
                         <SwitchCamera className="w-4 h-4" />
                         {facingMode === 'environment' ? 'Kamera Belakang' : 'Kamera Depan'}
                       </button>
 
                       {mustUseLiveCamera ? (
-                        <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60">
-                          Wajib Kamera Langsung (Galeri Diblokir)
+                        <span className="text-[11px] font-semibold text-amber-200 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-400/40">
+                          Wajib Kamera Langsung
                         </span>
                       ) : (
                         <>
@@ -1123,7 +1226,7 @@ export function CheckInModal({
                           <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
-                            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-stone-200 bg-white dark:bg-[#1B1B22] hover:bg-slate-50 dark:hover:bg-[#2A2A35] border border-slate-300 dark:border-[#3A3A47] rounded-xl whitespace-nowrap"
+                            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl whitespace-nowrap cursor-pointer"
                           >
                             <Upload className="w-4 h-4" />
                             Kamera HP / Galeri
@@ -1134,24 +1237,20 @@ export function CheckInModal({
 
                     <button
                       type="button"
-                      disabled={!cameraActive || isLocating}
+                      disabled={!cameraActive || isLocating || !sensor.isCentered}
                       onClick={handleCaptureCameraGeotag}
-                      className={`w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50 rounded-xl whitespace-nowrap transition-colors ${
-                        locationValid || isActivityReport
-                          ? 'bg-emerald-600 hover:bg-emerald-700'
-                          : 'bg-[#1C1917] dark:bg-stone-700 hover:bg-stone-800 dark:hover:bg-stone-600'
+                      className={`w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 rounded-full whitespace-nowrap transition-all cursor-pointer disabled:cursor-not-allowed ${
+                        isFrameBlue
+                          ? 'bg-[#2563EB] hover:bg-[#1D4ED8] shadow-[0_0_18px_rgba(59,130,246,0.45)]'
+                          : 'bg-slate-700'
                       }`}
                     >
                       <Camera className="w-4 h-4" />
-                      {isActivityReport
-                        ? 'Ambil Foto Geotag Kegiatan'
-                        : mobileEval?.valid
-                          ? mobileEval.validationMode === 'mobile_banten'
-                            ? 'Mobile Banten Valid · Ambil Foto'
-                            : 'Lokasi Patroli Valid · Ambil Foto'
-                          : withinRadius
-                            ? 'Masuk Radius · Ambil Foto Absen'
-                            : 'Ambil Foto Geotag Absensi'}
+                      {!sensor.isCentered
+                        ? 'Posisikan ke Tengah (Biru)'
+                        : isActivityReport
+                          ? 'Pas Tengah · Ambil Bukti'
+                          : 'Pas Tengah · Ambil Foto Absen'}
                     </button>
                   </div>
                 </div>

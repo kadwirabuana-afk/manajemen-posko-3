@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Download,
   ExternalLink,
+  FileCode2,
   FileText,
   LocateFixed,
   MapPin,
@@ -16,6 +17,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {ScrollWordRevealTitle} from './MotionEffects';
 import {
   DUTY_STATUS_OPTIONS,
   KESATUAN_OPTIONS,
@@ -62,6 +64,7 @@ interface RecapPanelProps {
     note: string
   ) => Promise<void>;
   onOpenLeadershipReport?: () => void;
+  onOpenKoordinasiReport?: () => void;
 }
 
 function statusTextColor(status: DutyStatus): string {
@@ -104,6 +107,7 @@ export function RecapPanel({
   onUploadToDrive,
   onVerifyAttendance,
   onOpenLeadershipReport,
+  onOpenKoordinasiReport,
 }: RecapPanelProps) {
   const isCoordinator = coordinatorPoskoIds.length > 0;
   const canViewPoskoRecap = isAdmin || isDataProcessor || isCoordinator;
@@ -210,9 +214,11 @@ export function RecapPanel({
         <section className="bg-white dark:bg-stone-900 border border-slate-200 dark:border-stone-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-stone-100">
-                Absensi Kamera Geotag Saya
-              </h2>
+              <ScrollWordRevealTitle
+                as="h2"
+                text="Absensi Kamera Geotag Saya"
+                className="text-base font-semibold text-slate-900 dark:text-stone-100"
+              />
               <p className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
                 Rekam kehadiran memakai kamera perangkat dengan verifikasi radius Posko, koridor patroli,
                 atau absensi mobile wilayah Banten.
@@ -266,9 +272,11 @@ export function RecapPanel({
         <section className="bg-white dark:bg-stone-900 border border-slate-200 dark:border-stone-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-stone-100">
-                Rekapitulasi Kehadiran per Posko Dishub Banten
-              </h2>
+              <ScrollWordRevealTitle
+                as="h2"
+                text="Rekapitulasi Kehadiran per Posko Dishub Banten"
+                className="text-base font-semibold text-slate-900 dark:text-stone-100"
+              />
               <p className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
                 {isAdmin
                   ? 'Perbandingan target kekuatan personel terhadap petugas aktif di lapangan.'
@@ -426,17 +434,31 @@ export function RecapPanel({
       <section className="bg-white dark:bg-stone-900 border border-slate-200 dark:border-stone-800 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-stone-100">
-              {canViewPoskoRecap
-                ? 'Daftar Absensi Kamera Geotag & Koordinat Petugas Real-Time'
-                : 'Riwayat Absensi Kamera Geotag Saya'}
-            </h2>
+            <ScrollWordRevealTitle
+              as="h2"
+              text={
+                canViewPoskoRecap
+                  ? 'Daftar Absensi Kamera Geotag & Koordinat Petugas Real-Time'
+                  : 'Riwayat Absensi Kamera Geotag Saya'
+              }
+              className="text-base font-semibold text-slate-900 dark:text-stone-100"
+            />
             <p className="text-xs text-slate-500 dark:text-stone-400 mt-0.5">
               Verifikasi bukti foto kamera geotag, kesesuaian radius posko, koridor patroli, atau
               absensi mobile wilayah Banten serta status kirim ke Drive &amp; Sheet.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenKoordinasiReport && (
+              <button
+                type="button"
+                onClick={onOpenKoordinasiReport}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1D4E89] hover:bg-[#163D6C] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileCode2 className="w-4 h-4" />
+                Laporan Posko Koordinasi
+              </button>
+            )}
             {isAdmin && onOpenLeadershipReport && (
               <button
                 type="button"

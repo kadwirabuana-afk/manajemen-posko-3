@@ -29,13 +29,23 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       let friendlyMessage = this.state.errorMessage;
-      try {
-        const parsed = JSON.parse(this.state.errorMessage);
-        if (parsed?.error) {
-          friendlyMessage = `Akses data (${parsed.operationType} · ${parsed.path || '-'}): ${parsed.error}`;
+      const lowerMsg = friendlyMessage.toLowerCase();
+      if (
+        lowerMsg.includes('failed to fetch dynamically imported module') ||
+        lowerMsg.includes('loading chunk') ||
+        lowerMsg.includes('importing a module script failed')
+      ) {
+        friendlyMessage =
+          'Komponen tampilan gagal dimuat karena pembaruan aplikasi atau gangguan jaringan. Tekan "Muat Ulang Aplikasi" untuk menyegarkan.';
+      } else {
+        try {
+          const parsed = JSON.parse(this.state.errorMessage);
+          if (parsed?.error) {
+            friendlyMessage = `Akses data (${parsed.operationType} · ${parsed.path || '-'}): ${parsed.error}`;
+          }
+        } catch {
+          // Keep raw message if not JSON
         }
-      } catch {
-        // Keep raw message if not JSON
       }
 
       return (

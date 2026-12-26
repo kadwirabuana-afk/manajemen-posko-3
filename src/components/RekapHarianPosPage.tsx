@@ -3,11 +3,12 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  LayoutGrid,
   MonitorPlay,
   Printer,
   RefreshCw,
 } from 'lucide-react';
-import type {PassengerLog} from '../types/posko';
+import type {Operation, PassengerLog, PoskoAssignment, ShiftScheduleConfig} from '../types/posko';
 import {
   REKAP_POS_REGISTRY,
   REKAP_POSKO_SCHEDULE_META,
@@ -30,25 +31,35 @@ import {
   setRekapDemoSeedPreferred,
 } from '../lib/rekapHarianDemoSeed';
 import {RekapHarianPosVideoWall} from './RekapHarianPosVideoWall';
+import {AnimatedCard, ScrollWordRevealTitle} from './MotionEffects';
 
 interface RekapHarianPosPageProps {
   passengerLogs: PassengerLog[];
+  assignments?: PoskoAssignment[];
+  operation?: Operation | null;
+  shiftConfig?: ShiftScheduleConfig | null;
   onRefreshLogs?: () => Promise<void>;
   initialVideoWall?: boolean;
+  initialVideoWallMode?: 'summary' | 'official';
   onExitVideoWall?: () => void;
   registry?: RekapPosRegistryItem[];
 }
 
 export function RekapHarianPosPage({
   passengerLogs,
+  assignments = [],
+  operation,
+  shiftConfig,
   onRefreshLogs,
   initialVideoWall = false,
+  initialVideoWallMode = 'summary',
   onExitVideoWall,
   registry = REKAP_POS_REGISTRY,
 }: RekapHarianPosPageProps) {
   const [todayDate, setTodayDate] = useState<string>(() => getWibTodayDateString());
   const [selectedDate, setSelectedDate] = useState<string>(() => getWibTodayDateString());
   const [isVideoWall, setIsVideoWall] = useState<boolean>(initialVideoWall);
+  const [videoWallMode, setVideoWallMode] = useState<'summary' | 'official'>(initialVideoWallMode);
   const [demoPreferred, setDemoPreferred] = useState<boolean>(() => isRekapDemoSeedPreferred());
   const [hoveredPosId, setHoveredPosId] = useState<string | null>(null);
   const [printTimeLabel, setPrintTimeLabel] = useState<string>(() =>
@@ -59,7 +70,8 @@ export function RekapHarianPosPage({
   // Sinkronkan mode video wall saat prop initialVideoWall / hash berubah
   useEffect(() => {
     setIsVideoWall(initialVideoWall);
-  }, [initialVideoWall]);
+    setVideoWallMode(initialVideoWallMode);
+  }, [initialVideoWall, initialVideoWallMode]);
 
   // Deteksi perubahan tanggal hari ini secara otomatis (mis. melewati tengah malam saat melihat "Hari ini")
   useEffect(() => {
@@ -89,20 +101,30 @@ export function RekapHarianPosPage({
         registry,
         liveLogs: passengerLogs,
         demoLogs,
+        assignments,
       }),
-    [selectedDate, todayDate, registry, passengerLogs, demoLogs]
+    [selectedDate, todayDate, registry, passengerLogs, demoLogs, assignments]
   );
 
-  const handleOpenVideoWall = () => {
+  const handleOpenVideoWall = (mode: 'summary' | 'official' = 'summary') => {
+    setVideoWallMode(mode);
     setIsVideoWall(true);
-    if (typeof window !== 'undefined' && window.location.hash !== '#video-wall') {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#video-wall`);
+    const targetHash = mode === 'official' ? '#video-wall-resmi' : '#video-wall';
+    if (typeof window !== 'undefined' && window.location.hash !== targetHash) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}${targetHash}`
+      );
     }
   };
 
   const handleExitVideoWall = useCallback(() => {
     setIsVideoWall(false);
-    if (typeof window !== 'undefined' && window.location.hash === '#video-wall') {
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash === '#video-wall' || window.location.hash === '#video-wall-resmi')
+    ) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     }
     onExitVideoWall?.();
@@ -141,6 +163,10 @@ export function RekapHarianPosPage({
     return (
       <RekapHarianPosVideoWall
         computed={computed}
+        liveLogs={passengerLogs}
+        operation={operation}
+        shiftConfig={shiftConfig}
+        initialViewMode={videoWallMode}
         onExit={handleExitVideoWall}
         onRefreshLogs={onRefreshLogs}
         onAutoRolloverDate={handleAutoRolloverDate}
@@ -192,9 +218,11 @@ export function RekapHarianPosPage({
         <section className="no-print bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-lg sm:text-xl font-extrabold text-[#2B1D18] dark:text-slate-100 tracking-tight">
-                Rekap Harian per Pos
-              </h2>
+              <ScrollWordRevealTitle
+                as="h2"
+                text="Rekap Harian per Pos"
+                className="text-lg sm:text-xl font-extrabold text-[#2B1D18] dark:text-slate-100 tracking-tight"
+              />
               {computed.usingDemoData && (
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-extrabold tracking-wide uppercase bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
                   DATA UJI COBA
@@ -238,11 +266,19 @@ export function RekapHarianPosPage({
             </button>
             <button
               type="button"
-              onClick={handleOpenVideoWall}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#2B1D18] dark:bg-[#C23B26] hover:bg-stone-800 dark:hover:bg-[#A9311E] text-white transition-colors shadow-2xs cursor-pointer"
+              onClick={() => handleOpenVideoWall('summary')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#2B1D18] dark:bg-slate-800 hover:bg-stone-800 dark:hover:bg-slate-700 text-white transition-colors shadow-2xs cursor-pointer"
             >
-              <MonitorPlay className="w-3.5 h-3.5 text-amber-300 dark:text-white" />
+              <MonitorPlay className="w-3.5 h-3.5 text-amber-300" />
               <span>Mode video wall</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenVideoWall('official')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#C23B26] hover:bg-[#A9311E] text-white transition-colors shadow-2xs cursor-pointer"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-amber-200" />
+              <span>Video Wall Resmi</span>
             </button>
           </div>
         </section>
@@ -320,7 +356,10 @@ export function RekapHarianPosPage({
         {/* 4. RINGKASAN (3 KARTU DI ATAS GRAFIK) */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-3 rekap-print-summary">
           {/* Kartu 1: Pos sudah input */}
-          <div className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 shadow-2xs flex flex-col justify-between rekap-print-card">
+          <AnimatedCard
+            index={0}
+            className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 shadow-2xs hover:shadow-md transition-shadow flex flex-col justify-between rekap-print-card"
+          >
             <div className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-slate-400">
               Pos Sudah Input
             </div>
@@ -343,12 +382,15 @@ export function RekapHarianPosPage({
                 ? `${computed.summary.pendingCount} pos belum input pada ${computed.labelSelected.toLowerCase()}`
                 : 'Seluruh pos sudah mengisi laporan'}
             </div>
-          </div>
+          </AnimatedCard>
 
           {/* Kartu 2: Total penumpang (Stasiun + Terminal) */}
-          <div className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 shadow-2xs flex flex-col justify-between rekap-print-card">
+          <AnimatedCard
+            index={1}
+            className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 shadow-2xs hover:shadow-md transition-shadow flex flex-col justify-between rekap-print-card"
+          >
             <div className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-slate-400">
-              Total Penumpang (Stasiun + Terminal)
+              Total Penumpang (Stasiun + Terminal + Pelabuhan)
             </div>
             <div className="mt-2 flex items-baseline justify-between gap-2">
               <span className="text-2xl sm:text-[28px] font-extrabold text-[#2B1D18] dark:text-white tabular-nums leading-none">
@@ -363,10 +405,13 @@ export function RekapHarianPosPage({
                 ? `Selisih dihitung dari ${computed.summary.passengersComparableCount} pos yang memiliki data di kedua hari`
                 : 'Menunggu kelengkapan data 2 hari untuk pembanding'}
             </div>
-          </div>
+          </AnimatedCard>
 
           {/* Kartu 3: Total kendaraan tol */}
-          <div className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 shadow-2xs flex flex-col justify-between rekap-print-card">
+          <AnimatedCard
+            index={2}
+            className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 shadow-2xs hover:shadow-md transition-shadow flex flex-col justify-between rekap-print-card"
+          >
             <div className="text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-slate-400">
               Total Kendaraan Tol
             </div>
@@ -381,7 +426,7 @@ export function RekapHarianPosPage({
             <div className="mt-1.5 text-[11px] text-stone-500 dark:text-slate-400">
               PT Astra Infra Toll Road · satuan kendaraan
             </div>
-          </div>
+          </AnimatedCard>
         </section>
 
         {/* Empty state bersih bila tanggal terpilih & H-1 sama-sama tidak punya laporan */}
@@ -411,9 +456,11 @@ export function RekapHarianPosPage({
             <section className="bg-white/95 dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3 rekap-print-chart">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100">
-                    Grafik Perbandingan {computed.labelPrevious} vs {computed.labelSelected} per Pos
-                  </h3>
+                  <ScrollWordRevealTitle
+                    as="h3"
+                    text={`Grafik Perbandingan ${computed.labelPrevious} vs ${computed.labelSelected} per Pos`}
+                    className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100"
+                  />
                   <p className="text-[11px] text-stone-500 dark:text-slate-400">
                     Arahkan kursor atau ketuk batang grafik untuk melihat angka detail per pos.
                   </p>
@@ -441,7 +488,7 @@ export function RekapHarianPosPage({
                   {/* Zona Skala Penumpang (Stasiun + Terminal) */}
                   <div className="flex-1 flex flex-col">
                     <div className="flex items-center justify-between text-[10px] font-semibold text-stone-500 dark:text-slate-400 mb-1.5 px-1">
-                      <span>Skala Penumpang (Stasiun &amp; Terminal)</span>
+                      <span>Skala Penumpang (Stasiun, Terminal &amp; Pelabuhan)</span>
                       <span className="font-mono tabular-nums">
                         Maks {formatNumberId(passengerAxisMax)} pnp
                       </span>
@@ -576,6 +623,14 @@ export function RekapHarianPosPage({
                           <div className="text-[11px] text-stone-500 dark:text-slate-400">
                             {row.pos.location}
                           </div>
+                          {row.pos.moda === 'Pelabuhan' &&
+                            row.asdpRoda2Selected !== null &&
+                            row.asdpRoda2Selected !== undefined && (
+                              <div className="text-[10px] font-mono font-semibold text-cyan-700 dark:text-cyan-400 mt-0.5">
+                                R2: {formatNumberId(row.asdpRoda2Selected)} · R≥4:{' '}
+                                {formatNumberId(row.asdpRoda4Selected ?? 0)}
+                              </div>
+                            )}
                         </td>
 
                         <td className="py-2.5 px-3 align-top">
@@ -630,7 +685,7 @@ export function RekapHarianPosPage({
 
               <div className="px-4 py-2.5 bg-stone-50/70 dark:bg-[#16161B] border-t border-[#EADFD7] dark:border-slate-800 text-[11px] text-stone-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  Satuan: <strong>penumpang</strong> untuk Stasiun dan Terminal;{' '}
+                  Satuan: <strong>penumpang</strong> untuk Stasiun, Terminal, dan Pelabuhan (ASDP);{' '}
                   <strong>kendaraan</strong> untuk Jalan Tol (PT Astra Infra Toll Road).
                 </span>
                 <span>

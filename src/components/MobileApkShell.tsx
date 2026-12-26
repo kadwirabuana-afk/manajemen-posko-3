@@ -26,6 +26,7 @@ import {
   Map as MapIcon,
   MapPin,
   MessageCircle,
+  MonitorPlay,
   MoonStar,
   Network,
   Plane,
@@ -143,6 +144,7 @@ import {PassengerExcelReportModal} from './PassengerExcelReportModal';
 import {NataruComparisonTab} from './NataruComparisonTab';
 import {RekapHarianPosPage} from './RekapHarianPosPage';
 import {UserManagementPanel, type UserPrivateContactInfo} from './UserManagementPanel';
+import type {NipAccountProfile} from '../types/nipAuth';
 import {ProfilePhotoCaptureBox} from './UserOnboardingGates';
 import {OrgStructurePanel, type SaveOrgOfficialInput} from './OrgStructurePanel';
 import {SimastenBkdLink} from './SimastenBkdLink';
@@ -275,6 +277,8 @@ interface MobileApkShellProps {
   onEditOperation?: (op: Operation) => void;
   onDuplicateOperation?: (op: Operation) => Promise<void>;
   onDeleteOperation?: (op: Operation) => void;
+  onActivateOperationToday?: (op: Operation) => Promise<void>;
+  onActivateAllPoskos?: (op: Operation) => Promise<void>;
   onQuickInitialize: () => void;
   onImportBantenPoskos?: () => Promise<void>;
   importingPresets?: boolean;
@@ -296,6 +300,13 @@ interface MobileApkShellProps {
   onToggleUserDisabled?: (targetUser: UserBadge, disable: boolean) => Promise<void>;
   onResetUser?: (targetUser: UserBadge) => Promise<void>;
   onDeleteUser?: (targetUser: UserBadge) => void;
+  nipAccounts?: NipAccountProfile[];
+  nipAccountsLoading?: boolean;
+  onApproveNipAccount?: (id: string) => Promise<void>;
+  onRejectNipAccount?: (id: string, reason?: string) => Promise<void>;
+  onDeleteNipAccount?: (id: string) => Promise<void>;
+  onRefreshNipAccounts?: () => Promise<void>;
+  onOpenVideoWall?: () => void;
   profName: string;
   setProfName: (v: string) => void;
   profPangkat: string;
@@ -351,6 +362,7 @@ interface MobileApkShellProps {
   onDeleteBroadcast?: (broadcastId: string) => Promise<void>;
   onMarkBroadcastRead?: (broadcastId: string) => Promise<void>;
   onOpenLeadershipReport?: () => void;
+  onOpenKoordinasiReport?: () => void;
   onSwitchToDesktopMap?: () => void;
   sfxMuted?: boolean;
   onToggleSfxMute?: () => void;
@@ -517,6 +529,8 @@ export function MobileApkShell({
   onEditOperation,
   onDuplicateOperation,
   onDeleteOperation,
+  onActivateOperationToday,
+  onActivateAllPoskos,
   onQuickInitialize,
   onImportBantenPoskos,
   importingPresets = false,
@@ -524,6 +538,13 @@ export function MobileApkShell({
   onToggleUserDisabled,
   onResetUser,
   onDeleteUser,
+  nipAccounts,
+  nipAccountsLoading = false,
+  onApproveNipAccount,
+  onRejectNipAccount,
+  onDeleteNipAccount,
+  onRefreshNipAccounts,
+  onOpenVideoWall,
   profName,
   setProfName,
   profPangkat,
@@ -559,6 +580,7 @@ export function MobileApkShell({
   onDeleteBroadcast,
   onMarkBroadcastRead,
   onOpenLeadershipReport,
+  onOpenKoordinasiReport,
   onSwitchToDesktopMap,
   sfxMuted = false,
   onToggleSfxMute,
@@ -1619,8 +1641,10 @@ export function MobileApkShell({
   const macetCount = lalinRecap.macet;
   const padatCount = lalinRecap.padat;
   const pendingUserCount = useMemo(
-    () => allUsers.filter((u) => u.dutyCategory === 'Menunggu Penetapan').length,
-    [allUsers]
+    () =>
+      allUsers.filter((u) => u.dutyCategory === 'Menunggu Penetapan').length +
+      (nipAccounts ? nipAccounts.filter((a) => a.status === 'pending').length : 0),
+    [allUsers, nipAccounts]
   );
 
   const userAssignedRoles = useMemo<OfficerTaskRole[]>(() => {
@@ -2088,6 +2112,18 @@ export function MobileApkShell({
                     </button>
                   )}
                   <BantenRadioTriggerButton variant="desktop" />
+                  {effectiveIsAdmin && onOpenVideoWall && (
+                    <button
+                      type="button"
+                      onClick={onOpenVideoWall}
+                      title="Buka Mode Video Wall"
+                      aria-label="Buka Mode Video Wall"
+                      className="min-h-[38px] min-w-[38px] px-2.5 rounded-full border border-[#EADFD7] dark:border-slate-700 bg-white/85 dark:bg-[#24242C] text-[#2B1D18] dark:text-slate-100 hover:bg-stone-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1 text-[11px] font-bold shrink-0 cursor-pointer"
+                    >
+                      <MonitorPlay className="w-3.5 h-3.5 text-[#C23B26] dark:text-[#FF785E]" />
+                      <span className="hidden sm:inline">Video Wall</span>
+                    </button>
+                  )}
                   {onSwitchToDesktopMap && !isExternalOfficer && (
                     <button
                       type="button"
@@ -2171,6 +2207,57 @@ export function MobileApkShell({
                 </div>
               </div>
             </section>
+
+            {/* Diagnostic Banner when active operation has poskos hidden by schedule/inactive status */}
+            {effectiveIsAdmin &&
+              activeOperation?.status === 'active' &&
+              poskos.length > 0 &&
+              scheduleActivePoskos.length === 0 &&
+              (() => {
+                const today = getTodayDateString();
+                const effDates = getOperationEffectiveDates(activeOperation);
+                const missingToday = effDates.length === 0 || !effDates.includes(today);
+                const inactiveOnly = poskos.every((p) => p.isActive === false);
+                return (
+                  <div className="rounded-[20px] border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 p-3.5 space-y-2.5 text-xs text-amber-950 dark:text-amber-100">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold">
+                          {poskos.length} Titik Posko Belum Tampil di Peta
+                        </div>
+                        <p className="text-[11px] text-amber-800 dark:text-amber-200/90 leading-snug">
+                          {missingToday
+                            ? `Kegiatan "${activeOperation.name}" aktif, tetapi hari ini (${today}) berada di luar tanggal efektif (${formatEffectiveDatesSummary(effDates, activeOperation.startDate, activeOperation.endDate)}).`
+                            : inactiveOnly
+                              ? `Seluruh ${poskos.length} posko pada kegiatan ini masih berstatus nonaktif.`
+                              : `Tanggal penugasan petugas (SPT) pada posko kegiatan ini belum mencakup hari ini (${today}).`}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {missingToday && onActivateOperationToday && (
+                        <button
+                          type="button"
+                          onClick={() => void onActivateOperationToday(activeOperation)}
+                          className="min-h-[38px] px-3 py-1.5 text-[11px] font-bold text-white bg-amber-700 hover:bg-amber-800 rounded-xl cursor-pointer"
+                        >
+                          Sertakan Hari Ini ({today})
+                        </button>
+                      )}
+                      {!missingToday && inactiveOnly && onActivateAllPoskos && (
+                        <button
+                          type="button"
+                          onClick={() => void onActivateAllPoskos(activeOperation)}
+                          className="min-h-[38px] px-3 py-1.5 text-[11px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl cursor-pointer"
+                        >
+                          Aktifkan Semua Posko ({poskos.length})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
             {/* Unread Siaga Broadcast Alert Strip */}
             {!isExternalOfficer && unreadBroadcasts.length > 0 && (
@@ -3084,6 +3171,16 @@ export function MobileApkShell({
 
                 {effectiveIsAdmin && (
                   <div className="space-y-3">
+                    {onOpenKoordinasiReport && (
+                      <button
+                        type="button"
+                        onClick={onOpenKoordinasiReport}
+                        className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-[#1D4E89] hover:bg-[#163D6C] text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4 text-sky-200" />
+                        <span>Laporan Posko Koordinasi (Multi-Hari HTML/PDF)</span>
+                      </button>
+                    )}
                     {onOpenLeadershipReport && (
                       <button
                         type="button"
@@ -3246,6 +3343,16 @@ export function MobileApkShell({
                           </button>
                         )}
                       </div>
+                      {effectiveIsAdmin && onOpenVideoWall && (
+                        <button
+                          type="button"
+                          onClick={onOpenVideoWall}
+                          className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold text-white bg-[#2B1D18] dark:bg-sky-700 hover:bg-stone-800 dark:hover:bg-sky-600 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <MonitorPlay className="w-4 h-4 text-amber-300 dark:text-white" />
+                          <span>Mode Video Wall Posko</span>
+                        </button>
+                      )}
                       {onImportBantenPoskos && (
                         <button
                           type="button"
@@ -3294,25 +3401,37 @@ export function MobileApkShell({
                 )}
 
                 <section className="space-y-2.5">
-                  <div className="flex items-center justify-between px-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                     <h3 className="text-xs font-bold text-[#7C5C50] dark:text-slate-400">
                       Laporan Penumpang ({passengerLogs.length})
                     </h3>
-                    {passengerLogs.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          exportPassengerLogsToCsv(
-                            passengerLogs,
-                            activeOperation?.name || 'dishub-banten'
-                          )
-                        }
-                        className="min-h-[36px] inline-flex items-center gap-1 text-xs font-bold text-[#C23B26] dark:text-[#FF785E] cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Unduh CSV</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-3">
+                      {onOpenKoordinasiReport && (
+                        <button
+                          type="button"
+                          onClick={onOpenKoordinasiReport}
+                          className="min-h-[36px] inline-flex items-center gap-1 text-xs font-bold text-[#1D4E89] dark:text-sky-300 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Format Posko</span>
+                        </button>
+                      )}
+                      {passengerLogs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportPassengerLogsToCsv(
+                              passengerLogs,
+                              activeOperation?.name || 'dishub-banten'
+                            )
+                          }
+                          className="min-h-[36px] inline-flex items-center gap-1 text-xs font-bold text-[#C23B26] dark:text-[#FF785E] cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Unduh CSV</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {passengerLogs.length === 0 ? (
@@ -3605,6 +3724,17 @@ export function MobileApkShell({
                 onDeleteBroadcast={onDeleteBroadcast}
                 onMarkAsRead={onMarkBroadcastRead}
               />
+            )}
+
+            {effectiveIsAdmin && onOpenKoordinasiReport && (
+              <button
+                type="button"
+                onClick={onOpenKoordinasiReport}
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#1D4E89] hover:bg-[#163D6C] text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <FileText className="w-4 h-4 text-sky-200" />
+                <span>Laporan Posko Koordinasi (Multi-Hari HTML/PDF)</span>
+              </button>
             )}
 
             {effectiveIsAdmin && onOpenLeadershipReport && (
@@ -4820,21 +4950,34 @@ export function MobileApkShell({
                 users={allUsers}
                 privateInfoByUid={userPrivateInfoByUid}
                 poskos={poskos}
+                assignments={assignments}
+                activeOperationName={activeOperation?.name}
                 currentUserUid={userUid}
                 isLoading={dataLoading}
-                canManageUsers={isBootstrappedAdmin}
+                canManageUsers={effectiveIsAdmin}
+                canManageAdmins={isBootstrappedAdmin}
                 customEmployees={customEmployees}
                 employeeMasters={employeeMasters}
                 onAddCustomEmployee={onAddCustomEmployee}
                 onDeleteCustomEmployee={onDeleteCustomEmployee}
                 onUpdateMasterEmployee={onUpdateMasterEmployee}
                 onUpdateUserRole={onUpdateUserRole}
-                onToggleDisable={onToggleUserDisabled}
-                onResetUser={onResetUser}
-                onDeleteUser={async (u) => {
-                  setUserMgmtOpen(false);
-                  onDeleteUser?.(u);
-                }}
+                onToggleDisable={isBootstrappedAdmin ? onToggleUserDisabled : undefined}
+                onResetUser={isBootstrappedAdmin ? onResetUser : undefined}
+                onDeleteUser={
+                  effectiveIsAdmin && onDeleteUser
+                    ? async (u) => {
+                        setUserMgmtOpen(false);
+                        onDeleteUser(u);
+                      }
+                    : undefined
+                }
+                nipAccounts={nipAccounts}
+                nipAccountsLoading={nipAccountsLoading}
+                onApproveNipAccount={onApproveNipAccount}
+                onRejectNipAccount={onRejectNipAccount}
+                onDeleteNipAccount={onDeleteNipAccount}
+                onRefreshNipAccounts={onRefreshNipAccounts}
               />
             </div>
           </div>
@@ -5167,6 +5310,7 @@ function MobileNataruWithRekapSwitcher({
       {subView === 'rekap_pos' ? (
         <RekapHarianPosPage
           passengerLogs={passengerLogs}
+          operation={operations.find((o) => o.id === selectedOperationId) || null}
           onRefreshLogs={onRefreshPassengerLogs}
         />
       ) : (

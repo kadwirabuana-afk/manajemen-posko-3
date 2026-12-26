@@ -80,9 +80,9 @@ function getTrainPaletteStyle(
   }
   if (train.serviceType === 'KRL_COMMUTER') {
     return {
-      cabBg: 'rgba(220,38,38,0.48)',
-      badgeBg: focusHighlighted ? 'rgba(180,83,9,0.9)' : 'rgba(153,27,27,0.58)',
-      stripeColor: 'rgba(250,204,21,0.85)',
+      cabBg: 'rgba(220,38,38,0.9)',
+      badgeBg: focusHighlighted ? 'rgba(180,83,9,0.95)' : 'rgba(153,27,27,0.92)',
+      stripeColor: 'rgba(250,204,21,0.95)',
       vectorColor: '#FACC15',
       lightDot: '#DC2626',
       kindChip: null,
@@ -90,9 +90,9 @@ function getTrainPaletteStyle(
     };
   }
   return {
-    cabBg: 'rgba(2,132,199,0.48)',
-    badgeBg: focusHighlighted ? 'rgba(180,83,9,0.9)' : 'rgba(7,89,133,0.58)',
-    stripeColor: 'rgba(255,255,255,0.85)',
+    cabBg: 'rgba(2,132,199,0.9)',
+    badgeBg: focusHighlighted ? 'rgba(180,83,9,0.95)' : 'rgba(7,89,133,0.92)',
+    stripeColor: 'rgba(255,255,255,0.95)',
     vectorColor: '#38BDF8',
     lightDot: '#EA580C',
     kindChip: null,

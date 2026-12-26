@@ -1,4 +1,11 @@
-import type {PassengerHubType, PassengerLog} from '../types/posko';
+import type {PassengerHubType, PassengerLog, PoskoAssignment} from '../types/posko';
+import {normalizePersonNameBase} from './employeeDirectory';
+import {
+  getAssignmentRoles,
+  isAssignmentScheduledOnDate,
+  isDataCollectionRole,
+  normalizeEffectiveDatesList,
+} from './validation';
 
 export type RekapPosModa = Extract<PassengerHubType, 'Stasiun' | 'Terminal' | 'Toll' | 'Pelabuhan' | 'Bandara'>;
 
@@ -176,6 +183,31 @@ export const REKAP_POS_REGISTRY: RekapPosRegistryItem[] = [
     ],
     aggregateUnmatchedByModa: true,
   },
+  {
+    id: 'pelabuhan-merak-asdp',
+    moda: 'Pelabuhan',
+    name: 'Pelabuhan ASDP Merak',
+    shortName: 'ASDP Merak',
+    location: 'Kota Cilegon',
+    shift1Officer: 'Petugas Posko ASDP Merak',
+    shift1Agency: 'Dishub Provinsi Banten',
+    shift2Officer: 'Petugas PT ASDP',
+    shift2Agency: 'PT ASDP Indonesia Ferry',
+    unit: 'penumpang',
+    matchAliases: [
+      'pelabuhan penyeberangan merak',
+      'pelabuhan penyeberangan asdp merak',
+      'pelabuhan merak',
+      'pelabuhan asdp merak',
+      'asdp merak',
+      'asdp indonesia ferry',
+      'pt asdp',
+      'penyeberangan merak',
+      'merak bakauheni',
+      'bakauheni merak',
+    ],
+    aggregateUnmatchedByModa: true,
+  },
 ];
 
 const SHORT_MONTHS_ID = [
@@ -300,38 +332,104 @@ export interface ActiveShiftOfficerInfo {
   isPendingSchedule: boolean;
 }
 
+function isShiftTwoLabel(shiftLabel: string | undefined | null): boolean {
+  const s = (shiftLabel || '').toLowerCase();
+  return /shift\s*2|shift\s*ii|malam|20[.:]00|21[.:]00/.test(s);
+}
+
 /**
- * Menentukan Petugas Penginput berdasarkan jam input terakhir (WIB):
- * - Shift I = 08.00–19.59 (petugas Dishub Provinsi Banten)
- * - Shift II = 20.00–07.59 (petugas instansi pengelola pos)
- * Jika belum ada input pada tanggal terpilih, tampilkan petugas Shift I beserta keterangan jadwal kedua shift.
+ * Menentukan nama Petugas Data yang ditampilkan pada tabel Rekap Harian per Pos:
+ * 1. Prioritas utama: nama petugas penginput asli (`reporterName`) dari laporan tanggal terpilih.
+ * 2. Jika belum ada input pada tanggal terpilih: nama petugas dengan peran Pengolah Data /
+ *    Pendataan Penumpang dari data penugasan (`assignments`) aktif yang cocok dengan pos.
+ * 3. Jika belum ada data penugasan sama sekali: tampilkan keterangan "Belum ada petugas data".
  */
 export function resolvePosInputOfficer(
   pos: RekapPosRegistryItem,
-  lastInputAt: Date | null
+  lastInputAt: Date | null,
+  reporters: string[] = [],
+  assignedDataOfficers: PoskoAssignment[] = [],
+  fallbackReporters: string[] = [],
+  fallbackSubtitle?: string
 ): ActiveShiftOfficerInfo {
-  if (!lastInputAt) {
+  const cleanReporters = Array.from(
+    new Set(reporters.map((r) => (r || '').trim()).filter(Boolean))
+  );
+
+  if (cleanReporters.length > 0) {
+    const shiftNumber: 1 | 2 | null = lastInputAt
+      ? getWibParts(lastInputAt).hour >= 8 && getWibParts(lastInputAt).hour < 20
+        ? 1
+        : 2
+      : null;
     return {
-      shiftNumber: null,
-      officerName: pos.shift1Officer,
-      subtitle: `Shift 1 (08.00–20.00): ${pos.shift1Agency} · Shift 2 (20.00–08.00): ${pos.shift2Officer} (${pos.shift2Agency})`,
-      isPendingSchedule: true,
-    };
-  }
-  const {hour} = getWibParts(lastInputAt);
-  if (hour >= 8 && hour < 20) {
-    return {
-      shiftNumber: 1,
-      officerName: pos.shift1Officer,
-      subtitle: `Shift 1 · ${pos.shift1Agency}`,
+      shiftNumber,
+      officerName: cleanReporters.join(', '),
+      subtitle:
+        shiftNumber === 1
+          ? 'Petugas Data · Shift 1 (08.00–20.00)'
+          : shiftNumber === 2
+            ? 'Petugas Data · Shift 2 (20.00–08.00)'
+            : 'Petugas Data Penginput',
       isPendingSchedule: false,
     };
   }
+
+  if (assignedDataOfficers.length > 0) {
+    const s1Names: string[] = [];
+    const s2Names: string[] = [];
+    const seen = new Set<string>();
+    const s1Seen = new Set<string>();
+    const s2Seen = new Set<string>();
+    for (const a of assignedDataOfficers) {
+      const name = (a.officerName || '').trim();
+      if (!name) continue;
+      if (!seen.has(name)) seen.add(name);
+      if (isShiftTwoLabel(a.shift)) {
+        if (!s2Seen.has(name)) {
+          s2Seen.add(name);
+          s2Names.push(name);
+        }
+      } else if (!s1Seen.has(name)) {
+        s1Seen.add(name);
+        s1Names.push(name);
+      }
+    }
+    const orderedNames = [...s1Names, ...s2Names.filter((n) => !s1Seen.has(n))];
+    if (orderedNames.length > 0) {
+      const subtitle =
+        s1Names.length > 0 && s2Names.length > 0
+          ? 'Petugas Data · Shift 1 & 2'
+          : s2Names.length > 0
+            ? 'Petugas Data · Shift 2 (20.00–08.00)'
+            : 'Petugas Data · Shift 1 (08.00–20.00)';
+      return {
+        shiftNumber: s1Names.length > 0 ? 1 : 2,
+        officerName: orderedNames.join(', '),
+        subtitle,
+        isPendingSchedule: true,
+      };
+    }
+  }
+
+  const cleanFallback = Array.from(
+    new Set(fallbackReporters.map((r) => (r || '').trim()).filter(Boolean))
+  );
+  if (cleanFallback.length > 0) {
+    return {
+      shiftNumber: null,
+      officerName: cleanFallback.join(', '),
+      subtitle: fallbackSubtitle || 'Penginput laporan sebelumnya',
+      isPendingSchedule: true,
+    };
+  }
+
+  // Fallback jika belum ada input dan belum ada penugasan Petugas Data di pos ini
   return {
-    shiftNumber: 2,
-    officerName: pos.shift2Officer,
-    subtitle: `Shift 2 · ${pos.shift2Agency}`,
-    isPendingSchedule: false,
+    shiftNumber: null,
+    officerName: 'Belum ada petugas data',
+    subtitle: fallbackSubtitle || pos.location || 'Menunggu penugasan Petugas Data',
+    isPendingSchedule: true,
   };
 }
 
@@ -410,6 +508,54 @@ export function matchLogToRegistryPos(
   return null;
 }
 
+export function matchAssignmentToRegistryPos(
+  assignment: PoskoAssignment,
+  registry: RekapPosRegistryItem[]
+): RekapPosRegistryItem | null {
+  const poskoNorm = normalizeLabel(assignment.poskoName);
+  const idNorm = normalizeLabel(assignment.poskoId);
+  const hubCat = assignment.hubCategory;
+
+  const matchesHubCategory = (pos: RekapPosRegistryItem): boolean => {
+    if (!hubCat || hubCat === 'Jalur Lalu Lintas') return true;
+    return hubCat === pos.moda;
+  };
+
+  for (const pos of registry) {
+    if (!matchesHubCategory(pos)) continue;
+    if (idNorm && idNorm === pos.id) return pos;
+    const candidates = [normalizeLabel(pos.name), ...pos.matchAliases.map(normalizeLabel)];
+    if (
+      candidates.some(
+        (alias) => alias && (poskoNorm === alias || poskoNorm.includes(alias))
+      )
+    ) {
+      return pos;
+    }
+  }
+
+  for (const pos of registry) {
+    if (idNorm && idNorm === pos.id) return pos;
+    const candidates = [normalizeLabel(pos.name), ...pos.matchAliases.map(normalizeLabel)];
+    if (
+      candidates.some(
+        (alias) => alias && (poskoNorm === alias || poskoNorm.includes(alias))
+      )
+    ) {
+      return pos;
+    }
+  }
+
+  const fallbackByModa = registry.filter(
+    (pos) => pos.moda === hubCat && pos.aggregateUnmatchedByModa
+  );
+  if (fallbackByModa.length === 1) {
+    return fallbackByModa[0];
+  }
+
+  return null;
+}
+
 export interface RekapPosRow {
   pos: RekapPosRegistryItem;
   totalH1: number | null;
@@ -419,6 +565,8 @@ export interface RekapPosRow {
   lastInputAt: Date | null;
   officerInfo: ActiveShiftOfficerInfo;
   isDemoData: boolean;
+  asdpRoda2Selected?: number | null;
+  asdpRoda4Selected?: number | null;
 }
 
 export interface RekapHarianSummary {
@@ -427,9 +575,9 @@ export interface RekapHarianSummary {
   upCount: number;
   downCount: number;
   pendingCount: number;
-  /** Total penumpang Stasiun + Terminal pada tanggal terpilih (null jika belum ada input) */
+  /** Total penumpang Stasiun + Terminal + Pelabuhan pada tanggal terpilih (null jika belum ada input) */
   totalPassengersSelected: number | null;
-  /** Selisih % penumpang hanya untuk pos Stasiun+Terminal yang punya data di kedua hari */
+  /** Selisih % penumpang hanya untuk pos Stasiun+Terminal+Pelabuhan yang punya data di kedua hari */
   passengersDeltaPct: number | null;
   passengersComparableCount: number;
   /** Total kendaraan Toll pada tanggal terpilih (null jika belum ada input) */
@@ -457,6 +605,7 @@ export function computeRekapHarianPerPos(params: {
   registry?: RekapPosRegistryItem[];
   liveLogs: PassengerLog[];
   demoLogs?: PassengerLog[];
+  assignments?: PoskoAssignment[];
 }): RekapHarianComputed {
   const {
     selectedDate,
@@ -464,6 +613,7 @@ export function computeRekapHarianPerPos(params: {
     registry = REKAP_POS_REGISTRY,
     liveLogs,
     demoLogs = [],
+    assignments = [],
   } = params;
 
   const previousDate = shiftIsoDate(selectedDate, -1);
@@ -471,11 +621,35 @@ export function computeRekapHarianPerPos(params: {
   const labelSelected = isSelectedToday ? 'Hari ini' : formatShortDateId(selectedDate);
   const labelPrevious = isSelectedToday ? 'Kemarin' : formatShortDateId(previousDate);
 
+  // Kelompokkan penugasan Petugas Data (Pengolah Data / Pendataan Penumpang) per pos.
+  // HANYA petugas yang tanggal penugasannya mencakup `selectedDate` yang dianggap bertugas hari itu.
+  const dateMatchedOfficersByPos = new Map<string, PoskoAssignment[]>();
+  const otherDateOfficersByPos = new Map<string, PoskoAssignment[]>();
+  for (const a of assignments) {
+    if (!a || a.isActive === false) continue;
+    const roles = getAssignmentRoles(a);
+    if (!roles.some(isDataCollectionRole)) continue;
+    const matchedPos = matchAssignmentToRegistryPos(a, registry);
+    if (!matchedPos) continue;
+    if (isAssignmentScheduledOnDate(a, selectedDate)) {
+      const dateList = dateMatchedOfficersByPos.get(matchedPos.id) || [];
+      dateList.push(a);
+      dateMatchedOfficersByPos.set(matchedPos.id, dateList);
+    } else {
+      const otherList = otherDateOfficersByPos.get(matchedPos.id) || [];
+      otherList.push(a);
+      otherDateOfficersByPos.set(matchedPos.id, otherList);
+    }
+  }
+
   type Bucket = {
     sum: number;
     count: number;
     lastInputAt: Date | null;
+    reporters: string[];
     isDemo: boolean;
+    asdpRoda2Sum: number;
+    asdpRoda4Sum: number;
   };
 
   const liveMap = new Map<string, Bucket>();
@@ -495,7 +669,10 @@ export function computeRekapHarianPerPos(params: {
         sum: 0,
         count: 0,
         lastInputAt: null,
+        reporters: [],
         isDemo,
+        asdpRoda2Sum: 0,
+        asdpRoda4Sum: 0,
       };
       const metricVal = extractLogMetricValue(log, matched.unit);
       const ts = extractLogTimestamp(log);
@@ -503,14 +680,40 @@ export function computeRekapHarianPerPos(params: {
       if (ts && (!nextLast || ts.getTime() > nextLast.getTime())) {
         nextLast = ts;
       }
+      const nextReporters = [...prev.reporters];
+      const reporter = (log.reporterName || '').trim();
+      if (reporter && !nextReporters.includes(reporter)) {
+        nextReporters.push(reporter);
+      }
       target.set(key, {
         sum: prev.sum + metricVal,
         count: prev.count + 1,
         lastInputAt: nextLast,
+        reporters: nextReporters,
         isDemo,
+        asdpRoda2Sum: prev.asdpRoda2Sum + Number(log.asdpRoda2 || 0),
+        asdpRoda4Sum: prev.asdpRoda4Sum + Number(log.asdpRoda4 || 0),
       });
     }
   };
+
+  const latestReporterByPos = new Map<string, {name: string; date: string; tsMs: number}>();
+  for (const log of liveLogs) {
+    const reporter = (log.reporterName || '').trim();
+    if (!reporter) continue;
+    const matched = matchLogToRegistryPos(log, registry);
+    if (!matched) continue;
+    const ts = extractLogTimestamp(log);
+    const tsMs = ts ? ts.getTime() : 0;
+    const prev = latestReporterByPos.get(matched.id);
+    if (
+      !prev ||
+      log.logDate > prev.date ||
+      (log.logDate === prev.date && tsMs >= prev.tsMs)
+    ) {
+      latestReporterByPos.set(matched.id, {name: reporter, date: log.logDate, tsMs});
+    }
+  }
 
   accumulateInto(liveMap, liveLogs, false);
   accumulateInto(demoMap, demoLogs, true);
@@ -543,6 +746,38 @@ export function computeRekapHarianPerPos(params: {
   let tollComparableSelected = 0;
   let tollComparableH1 = 0;
   let tollComparableCount = 0;
+
+  // Catat nama petugas yang sudah melapor atau memang bertugas pada `selectedDate` di pos tertentu,
+  // agar fallback kemarin/terakhir tidak menampilkan nama yang sama di dua pos sekaligus.
+  const claimedNamesOnSelectedDate = new Map<string, string>();
+  const registerClaim = (rawName: string, posId: string) => {
+    const base = normalizePersonNameBase(rawName) || rawName.trim().toLowerCase();
+    if (base && !claimedNamesOnSelectedDate.has(base)) {
+      claimedNamesOnSelectedDate.set(base, posId);
+    }
+  };
+  for (const pos of registry) {
+    const bSel = pickBucket(pos.id, selectedDate);
+    if (bSel) {
+      for (const rep of bSel.reporters) registerClaim(rep, pos.id);
+    }
+    const datedOfficers = dateMatchedOfficersByPos.get(pos.id) ?? [];
+    for (const off of datedOfficers) {
+      if (off.officerName) registerClaim(off.officerName, pos.id);
+    }
+  }
+
+  const getScheduleHintForOffDatePos = (posId: string): string | undefined => {
+    const offList = otherDateOfficersByPos.get(posId) ?? [];
+    if (offList.length === 0) return undefined;
+    const allDates = offList.flatMap((a) => normalizeEffectiveDatesList(a.assignedDates));
+    if (allDates.length === 0) return undefined;
+    const sorted = Array.from(new Set(allDates)).sort();
+    const nextStart = sorted.find((d) => d > selectedDate);
+    if (nextStart) return `Jadwal pos mulai ${formatShortDateId(nextStart)}`;
+    const lastPast = sorted[sorted.length - 1];
+    return lastPast ? `Jadwal berakhir ${formatShortDateId(lastPast)}` : undefined;
+  };
 
   const rows: RekapPosRow[] = registry.map((pos) => {
     const bSelected = pickBucket(pos.id, selectedDate);
@@ -608,7 +843,38 @@ export function computeRekapHarianPerPos(params: {
     }
 
     const lastInputAt = bSelected?.lastInputAt ?? null;
-    const officerInfo = resolvePosInputOfficer(pos, lastInputAt);
+    const assignedDataOfficers = dateMatchedOfficersByPos.get(pos.id) ?? [];
+    const scheduleHint = getScheduleHintForOffDatePos(pos.id);
+    const prevReporters = bPrev?.reporters ?? [];
+    const latestRep = latestReporterByPos.get(pos.id);
+    const rawFallbackReporters =
+      prevReporters.length > 0
+        ? prevReporters
+        : latestRep
+          ? [latestRep.name]
+          : [];
+    const filteredFallbackReporters = rawFallbackReporters.filter((name) => {
+      const base = normalizePersonNameBase(name) || name.trim().toLowerCase();
+      if (!base) return false;
+      const claimedPosId = claimedNamesOnSelectedDate.get(base);
+      return !claimedPosId || claimedPosId === pos.id;
+    });
+    const fallbackSubtitle =
+      filteredFallbackReporters.length > 0
+        ? prevReporters.length > 0
+          ? `Penginput ${labelPrevious.toLowerCase()} · menunggu input ${labelSelected.toLowerCase()}`
+          : latestRep
+            ? `Penginput terakhir (${formatShortDateId(latestRep.date)})`
+            : undefined
+        : scheduleHint;
+    const officerInfo = resolvePosInputOfficer(
+      pos,
+      lastInputAt,
+      bSelected?.reporters ?? [],
+      assignedDataOfficers,
+      filteredFallbackReporters,
+      fallbackSubtitle
+    );
 
     return {
       pos,
@@ -619,6 +885,8 @@ export function computeRekapHarianPerPos(params: {
       lastInputAt,
       officerInfo,
       isDemoData: Boolean(bSelected?.isDemo || bPrev?.isDemo),
+      asdpRoda2Selected: pos.moda === 'Pelabuhan' && bSelected ? bSelected.asdpRoda2Sum : null,
+      asdpRoda4Selected: pos.moda === 'Pelabuhan' && bSelected ? bSelected.asdpRoda4Sum : null,
     };
   });
 

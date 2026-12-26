@@ -698,3 +698,28 @@ export function matchDishubEmployeeByNameAndNip(
 
   return null;
 }
+
+/**
+ * Matches a complete (18-digit) NIP/NI PPPK against DISHUB_BANTEN_EMPLOYEES
+ * plus any custom employees added by Admin and structural officials.
+ * Truncated (< 18 digits) or unregistered IDs never auto-match.
+ */
+export function matchDishubEmployeeByNip(
+  nipInput: string,
+  extraEmployees: CustomDishubEmployee[] = [],
+  orgOfficials: OrgOfficial[] = []
+): DishubEmployeeRecord | null {
+  const normalizedNip = normalizeOfficialIdDigits(nipInput);
+  if (!isFullOfficialIdLength(normalizedNip)) {
+    return null;
+  }
+  const allEmployees = mergeDishubEmployees(extraEmployees, orgOfficials);
+  for (const emp of allEmployees) {
+    const empNip = normalizeOfficialIdDigits(emp.nip);
+    if (isFullOfficialIdLength(empNip) && empNip === normalizedNip) {
+      return emp;
+    }
+  }
+  return null;
+}
+

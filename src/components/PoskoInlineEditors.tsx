@@ -1,15 +1,22 @@
-import React, {useEffect, useRef, useState} from 'react';
-import {AlertTriangle, Check, Edit3, Loader2, MapPin, Pencil, Power, Trash2, X} from 'lucide-react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {AlertTriangle, Calendar, Check, Edit3, Loader2, MapPin, Pencil, Power, Trash2, X} from 'lucide-react';
 import {normalizePoskoType, type Posko, type PoskoAssignment} from '../types/posko';
 import {
   FIELD_LIMITS,
+  findOfficerCrossPosDateConflicts,
   formatAssignmentRolesLabel,
   formatFirestoreFriendlyError,
+  formatShortIndoDateLabel,
+  getAssignmentDateRangeLabel,
   getAssignmentRoles,
   getBantenBoundsWarning,
   getOfficerAttendanceToday,
+  getTodayDateString,
   hasPoskoAttendanceToday,
+  isAssignmentScheduledOnDate,
+  normalizeEffectiveDatesList,
   parseCoordPairPaste,
+  sortAssignmentsBySchedule,
   validatePoskoInlineEdit,
   type PoskoInlineUpdatePayload,
 } from '../lib/validation';
@@ -21,6 +28,9 @@ type InlineFieldKey = 'name' | 'corridor' | 'commanderName' | 'coords';
 interface PoskoInlineRowProps {
   posko: Posko;
   assigned: PoskoAssignment[];
+  allOperationAssignments?: PoskoAssignment[];
+  operationEffectiveDates?: string[];
+  referenceDate?: string;
   attendances: Attendance[];
   isAdmin: boolean;
   onInlineSave: (posko: Posko, updates: PoskoInlineUpdatePayload) => Promise<void>;
@@ -33,6 +43,9 @@ interface PoskoInlineRowProps {
 export function PoskoInlineTableRow({
   posko,
   assigned,
+  allOperationAssignments,
+  operationEffectiveDates,
+  referenceDate,
   attendances,
   isAdmin,
   onInlineSave,
@@ -41,6 +54,18 @@ export function PoskoInlineTableRow({
   onToggleActive,
   onDelete,
 }: PoskoInlineRowProps) {
+  const effectiveRefDate = referenceDate || getTodayDateString();
+  const sortedAssigned = useMemo(() => sortAssignmentsBySchedule(assigned), [assigned]);
+  const crossPosConflicts = useMemo(
+    () =>
+      findOfficerCrossPosDateConflicts(
+        allOperationAssignments && allOperationAssignments.length > 0
+          ? allOperationAssignments
+          : assigned,
+        operationEffectiveDates
+      ),
+    [allOperationAssignments, assigned, operationEffectiveDates]
+  );
   const [editingField, setEditingField] = useState<InlineFieldKey | null>(null);
   const [nameDraft, setNameDraft] = useState(posko.name);
   const [corridorDraft, setCorridorDraft] = useState(posko.corridor);
@@ -403,42 +428,94 @@ export function PoskoInlineTableRow({
           )}
         </td>
 
-        {/* Kolom 4: Petugas Ditugaskan (tetap terjaga) */}
+        {/* Kolom 4: Petugas Ditugaskan (diurutkan per tanggal mulai & shift) */}
         <td className="py-3 px-3">
-          {assigned.length === 0 ? (
+          {sortedAssigned.length === 0 ? (
             <span className="text-xs text-slate-400 dark:text-slate-500">Belum diisi</span>
           ) : (
-            <div className="space-y-0.5 text-xs">
-              {assigned.map((a) => {
+            <div className="space-y-1 text-xs">
+              {sortedAssigned.map((a) => {
                 const isOfficerPresent = Boolean(
                   getOfficerAttendanceToday(posko.id, a.officerName, attendances)
                 );
                 const rolesLabel = formatAssignmentRolesLabel(a);
                 const hasPatrol = getAssignmentRoles(a).includes('Petugas Patroli');
+                const normalizedDates = normalizeEffectiveDatesList(a.assignedDates);
+                const dateLabel = getAssignmentDateRangeLabel(a.assignedDates, effectiveRefDate);
+                const isOnDateToday = isAssignmentScheduledOnDate(a, effectiveRefDate);
+                const isUpcoming =
+                  !isOnDateToday &&
+                  normalizedDates.length > 0 &&
+                  normalizedDates[0] > effectiveRefDate;
+                const conflicts = crossPosConflicts.get(a.id) || [];
                 return (
                   <div
                     key={a.id}
                     className={
                       isOfficerPresent
                         ? 'text-blue-700 dark:text-blue-400 font-semibold'
-                        : 'text-slate-500 dark:text-slate-400'
+                        : isOnDateToday
+                          ? 'text-slate-700 dark:text-slate-300'
+                          : 'text-slate-400 dark:text-slate-500'
                     }
                   >
-                    {a.officerName}
-                    {a.jabatan ? ` - ${a.jabatan}` : ''}{' '}
-                    <span
-                      className={
-                        isOfficerPresent
-                          ? 'text-blue-600 dark:text-blue-300 font-normal'
-                          : 'text-slate-400 dark:text-slate-500'
-                      }
-                    >
-                      ({rolesLabel}
-                      {a.isBko && a.externalInstitution ? ` · ${a.externalInstitution}` : ''}
-                      {hasPatrol && a.patrolCorridorName ? ` · ${a.patrolCorridorName}` : ''}
-                      {' · '}
-                      {isOfficerPresent ? 'Hadir' : 'Belum Hadir'})
-                    </span>
+                    <div>
+                      {a.officerName}
+                      {a.jabatan ? ` - ${a.jabatan}` : ''}{' '}
+                      <span
+                        className={
+                          isOfficerPresent
+                            ? 'text-blue-600 dark:text-blue-300 font-normal'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }
+                      >
+                        ({rolesLabel}
+                        {a.isBko && a.externalInstitution ? ` · ${a.externalInstitution}` : ''}
+                        {hasPatrol && a.patrolCorridorName ? ` · ${a.patrolCorridorName}` : ''}
+                        {' · '}
+                        {isOfficerPresent
+                          ? 'Hadir'
+                          : isUpcoming
+                            ? 'Belum Mulai'
+                            : !isOnDateToday
+                              ? 'Selesai'
+                              : 'Belum Hadir'}
+                        )
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 mt-0.5 font-normal">
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border ${
+                          isUpcoming
+                            ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300'
+                            : !isOnDateToday
+                              ? 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                              : 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        <Calendar className="w-2.5 h-2.5 shrink-0" />
+                        <span>{dateLabel}</span>
+                      </span>
+                      {conflicts.length > 0 && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200"
+                          title={`Tanggal bentrok dengan: ${conflicts
+                            .map((c) =>
+                              c.allDatesOverlap
+                                ? `${c.otherPoskoName} (semua tgl)`
+                                : `${c.otherPoskoName} (${c.overlapDates
+                                    .map((d) => formatShortIndoDateLabel(d))
+                                    .join(', ')})`
+                            )
+                            .join('; ')}`}
+                        >
+                          <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                          <span>
+                            Bentrok di {conflicts.map((c) => c.otherPoskoName).join(', ')}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })}

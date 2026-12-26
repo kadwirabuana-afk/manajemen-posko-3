@@ -13,6 +13,7 @@ import {
   type CanonicalDutyCategory,
   type ChatCategory,
   type CoordSource,
+  type CustomDishubEmployee,
   type DutyCategory,
   type DutyStatus,
   type HolidayType,
@@ -21,6 +22,7 @@ import {
   type OfficerTaskRole,
   type Operation,
   type OperationStatus,
+  type OrgOfficial,
   type PassengerHubType,
   type PassengerLog,
   type Posko,
@@ -34,8 +36,10 @@ import {
 import {
   inspectOfficialEmployeeId,
   isFullOfficialIdLength,
+  matchDishubEmployeeByNip,
   normalizeOfficialIdDigits,
   normalizePersonNameBase,
+  type DishubEmployeeRecord,
 } from './employeeDirectory';
 import {
   MAX_PATROL_CORRIDOR_PROXIMITY_METERS,
@@ -643,6 +647,120 @@ export function isMatchingNormalizedOfficialId(params: {
   return Boolean(params.allowShortExactId && normA.length >= 6 && (!baseA || !baseB));
 }
 
+export interface ActiveOperationTaskMatch {
+  matchedAssignment: PoskoAssignment | null;
+  matchedAssignments: PoskoAssignment[];
+  matchedPosko: Posko | null;
+  matchedEmployee: DishubEmployeeRecord | null;
+  suggestedDutyCategory: CanonicalDutyCategory;
+  suggestedSecondaryDutyCategory: CanonicalDutyCategory | '';
+  suggestedAssignedPoskoIds: string[];
+  suggestedShift: string;
+  suggestedPangkat: string;
+  suggestedExternalInstitution: string;
+  isMatchedInActiveOp: boolean;
+  isBko: boolean;
+}
+
+/**
+ * Matches an officer (by NIP first, then normalized base name) against the active
+ * operation's assignments and the Dishub Banten employee directory so verification
+ * immediately assigns the right operational role and posko position.
+ */
+export function matchOfficerActiveOperationTask(params: {
+  nrp?: string | null;
+  displayName?: string | null;
+  poskos: Posko[];
+  assignments: PoskoAssignment[];
+  customEmployees?: CustomDishubEmployee[];
+  orgOfficials?: OrgOfficial[];
+}): ActiveOperationTaskMatch {
+  const normNrp = normalizeOfficialIdDigits(params.nrp || '');
+  const rawName = (params.displayName || '').trim();
+  const normName = rawName.toLowerCase();
+  const normBaseName = normalizePersonNameBase(rawName);
+
+  const matchedEmployee = normNrp
+    ? matchDishubEmployeeByNip(normNrp, params.customEmployees || [], params.orgOfficials || [])
+    : null;
+  const effectiveName = matchedEmployee?.name || rawName;
+  const effectiveLower = effectiveName.trim().toLowerCase();
+  const effectiveBase = normalizePersonNameBase(effectiveName);
+
+  const matchingAssignments: PoskoAssignment[] = [];
+  for (const a of params.assignments) {
+    if (!a.isActive) continue;
+    const asgNip = normalizeOfficialIdDigits(a.nip || '');
+    const nipMatch =
+      Boolean(normNrp) &&
+      isMatchingNormalizedOfficialId({
+        idA: asgNip,
+        nameA: a.officerName,
+        idB: normNrp,
+        nameB: effectiveName,
+        allowShortExactId: Boolean(a.isBko),
+      });
+    const hasFullNipConflict =
+      isFullOfficialIdLength(normNrp) && isFullOfficialIdLength(asgNip) && normNrp !== asgNip;
+    const nameMatch =
+      !hasFullNipConflict &&
+      ((Boolean(normName) && a.officerName.trim().toLowerCase() === normName) ||
+        (Boolean(effectiveLower) && a.officerName.trim().toLowerCase() === effectiveLower) ||
+        (Boolean(normBaseName) && normalizePersonNameBase(a.officerName) === normBaseName) ||
+        (Boolean(effectiveBase) && normalizePersonNameBase(a.officerName) === effectiveBase));
+    if (nipMatch || nameMatch) {
+      matchingAssignments.push(a);
+    }
+  }
+
+  const matchedAssignment = matchingAssignments[0] || null;
+  const matchedPosko = matchedAssignment
+    ? params.poskos.find((p) => p.id === matchedAssignment.poskoId) || null
+    : null;
+
+  const roleSet = new Set<CanonicalDutyCategory>();
+  const poskoIdSet = new Set<string>();
+  let isBko = false;
+  let externalInst = '';
+  for (const a of matchingAssignments) {
+    if (a.poskoId) poskoIdSet.add(a.poskoId);
+    if (a.isBko) isBko = true;
+    if (!externalInst && a.externalInstitution) externalInst = a.externalInstitution;
+    for (const r of getAssignmentRoles(a)) {
+      const normalized = normalizeDutyCategory(r, 'petugas');
+      if (normalized !== 'Menunggu Penetapan' && normalized !== 'Admin Posko') {
+        roleSet.add(normalized);
+      }
+    }
+  }
+
+  const roles = Array.from(roleSet);
+  const suggestedDutyCategory: CanonicalDutyCategory =
+    roles[0] || (matchedEmployee ? 'Petugas Gatur Lalin' : isBko ? 'Petugas BKO' : 'Petugas Gatur Lalin');
+  const suggestedSecondaryDutyCategory: CanonicalDutyCategory | '' =
+    roles[1] && roles[1] !== suggestedDutyCategory ? roles[1] : '';
+
+  const suggestedPangkat =
+    matchedAssignment?.jabatan?.trim() ||
+    matchedEmployee?.jabatan?.trim() ||
+    (isBko ? 'Petugas BKO' : matchedEmployee ? 'Pegawai Dishub Banten' : 'Petugas Posko');
+
+  return {
+    matchedAssignment,
+    matchedAssignments: matchingAssignments,
+    matchedPosko,
+    matchedEmployee,
+    suggestedDutyCategory,
+    suggestedSecondaryDutyCategory,
+    suggestedAssignedPoskoIds: Array.from(poskoIdSet).slice(0, 20),
+    suggestedShift: matchedAssignment?.shift || '',
+    suggestedPangkat,
+    suggestedExternalInstitution: externalInst,
+    isMatchedInActiveOp: Boolean(matchedAssignment),
+    isBko,
+  };
+}
+
 export function resolveOfficerAssignedPoskoAndShift(params: {
   userBadge: UserBadge | null;
   poskos: Posko[];
@@ -1071,8 +1189,7 @@ export function normalizeEffectiveDatesList(
     new Set(dates.map((d) => (typeof d === 'string' ? d.trim() : '')).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
   ).sort();
   if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
-    const filtered = unique.filter((d) => d >= startDate && d <= endDate);
-    if (filtered.length > 0) return filtered.slice(0, 62);
+    return unique.filter((d) => d >= startDate && d <= endDate).slice(0, 62);
   }
   return unique.slice(0, 62);
 }
@@ -2204,15 +2321,25 @@ export function validatePoskoInlineEdit(input: {
 export function formatFirestoreFriendlyError(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : String(err || '');
   let extracted = raw;
+  let emailVerifiedFlag: boolean | null = null;
   try {
-    const parsed = JSON.parse(raw) as {error?: string};
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      authInfo?: {emailVerified?: boolean | null};
+    };
     if (parsed?.error) extracted = parsed.error;
+    if (typeof parsed?.authInfo?.emailVerified === 'boolean') {
+      emailVerifiedFlag = parsed.authInfo.emailVerified;
+    }
   } catch {
     // Plain message
   }
   const lower = extracted.toLowerCase();
   if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
-    return 'Izin penyimpanan ditolak. Pastikan akun memiliki hak akses Admin terverifikasi dan isian valid.';
+    if (emailVerifiedFlag === false) {
+      return 'Email akun Google Anda belum terverifikasi. Keluar lalu masuk kembali menggunakan akun Google yang aktif.';
+    }
+    return 'Izin penyimpanan ditolak oleh sistem keamanan database. Kemungkinan penyebab: status akun dinonaktifkan, masa tugas BKO sudah berakhir, data posko/shift tidak sesuai, atau sesi login perlu diperbarui. Coba muat ulang aplikasi atau hubungi Admin Posko.';
   }
   if (lower.includes('network') || lower.includes('offline') || lower.includes('unavailable')) {
     return 'Koneksi ke server terganggu. Periksa jaringan internet lalu coba simpan kembali.';
@@ -2486,6 +2613,159 @@ export function getActiveScheduleDateAndShift(params: {
   };
 }
 
+export function isAssignmentScheduledOnDate(
+  assignment: Pick<PoskoAssignment, 'isActive' | 'assignedDates'>,
+  dateYmd: string
+): boolean {
+  if (assignment.isActive === false) return false;
+  if (!Array.isArray(assignment.assignedDates) || assignment.assignedDates.length === 0) {
+    return true;
+  }
+  const target = (dateYmd || '').trim();
+  if (!target) return true;
+  return assignment.assignedDates.some((d) => typeof d === 'string' && d.trim() === target);
+}
+
+export function getAssignmentDateRangeLabel(
+  assignedDates?: string[] | null,
+  referenceDate?: string
+): string {
+  const clean = normalizeEffectiveDatesList(assignedDates);
+  if (clean.length === 0) return 'Semua tanggal';
+  if (clean.length === 1) {
+    const label = formatShortIndoDateLabel(clean[0]);
+    if (referenceDate && clean[0] > referenceDate) return `Mulai ${label}`;
+    return label;
+  }
+  const first = clean[0];
+  const last = clean[clean.length - 1];
+  const fullSpan = buildDateRangeList(first, last, 62);
+  const firstLabel = formatShortIndoDateLabel(first);
+  const lastLabel = formatShortIndoDateLabel(last);
+  const core =
+    fullSpan.length === clean.length
+      ? `${firstLabel} – ${lastLabel}`
+      : `${firstLabel} – ${lastLabel} (${clean.length} hr)`;
+  if (referenceDate && first > referenceDate) {
+    return `Mulai ${firstLabel} (${core})`;
+  }
+  return core;
+}
+
+export function sortAssignmentsBySchedule<
+  T extends Pick<PoskoAssignment, 'assignedDates' | 'shift' | 'officerName'>
+>(items: T[], shiftConfig?: Partial<ShiftScheduleConfig> | null): T[] {
+  return [...items].sort((a, b) => {
+    const aDates = normalizeEffectiveDatesList(a.assignedDates);
+    const bDates = normalizeEffectiveDatesList(b.assignedDates);
+    const aStart = aDates[0] || '';
+    const bStart = bDates[0] || '';
+    if (aStart !== bStart) {
+      if (!aStart) return -1;
+      if (!bStart) return 1;
+      return aStart.localeCompare(bStart);
+    }
+    const aShift = parseAssignmentShiftIndices(a.shift, shiftConfig);
+    const bShift = parseAssignmentShiftIndices(b.shift, shiftConfig);
+    const aRank = aShift.has(1) ? 1 : aShift.has(2) ? 2 : 3;
+    const bRank = bShift.has(1) ? 1 : bShift.has(2) ? 2 : 3;
+    if (aRank !== bRank) return aRank - bRank;
+    return (a.officerName || '').localeCompare(b.officerName || '', 'id');
+  });
+}
+
+export interface OfficerCrossPosConflict {
+  otherPoskoId: string;
+  otherPoskoName: string;
+  overlapDates: string[];
+  allDatesOverlap: boolean;
+}
+
+function buildOfficerIdentityKey(
+  assignment: Pick<PoskoAssignment, 'nip' | 'officerName'>
+): string {
+  const normDigits = normalizeOfficialIdDigits(assignment.nip || '');
+  if (isFullOfficialIdLength(normDigits)) return `id:${normDigits}`;
+  const baseName = normalizePersonNameBase(assignment.officerName || '');
+  if (baseName) return `name:${baseName}`;
+  return `raw:${(assignment.officerName || '').trim().toLowerCase()}`;
+}
+
+export function findOfficerCrossPosDateConflicts(
+  assignments: PoskoAssignment[],
+  operationEffectiveDates?: string[]
+): Map<string, OfficerCrossPosConflict[]> {
+  const result = new Map<string, OfficerCrossPosConflict[]>();
+  const active = assignments.filter((a) => a && a.isActive !== false && a.poskoId);
+  const byOfficer = new Map<string, PoskoAssignment[]>();
+  for (const a of active) {
+    const key = buildOfficerIdentityKey(a);
+    if (!key || key === 'raw:') continue;
+    const list = byOfficer.get(key) || [];
+    list.push(a);
+    byOfficer.set(key, list);
+  }
+
+  const fallbackDates = normalizeEffectiveDatesList(operationEffectiveDates);
+
+  for (const group of byOfficer.values()) {
+    if (group.length < 2) continue;
+    const distinctPoskos = new Set(group.map((g) => g.poskoId));
+    if (distinctPoskos.size < 2) continue;
+
+    for (let i = 0; i < group.length; i++) {
+      const a = group[i];
+      const aExplicit = normalizeEffectiveDatesList(a.assignedDates);
+      const aDates = aExplicit.length > 0 ? aExplicit : fallbackDates;
+      const aDateSet = new Set(aDates);
+      const aNip = normalizeOfficialIdDigits(a.nip || '');
+      const conflictsByPos = new Map<string, OfficerCrossPosConflict>();
+
+      for (let j = 0; j < group.length; j++) {
+        if (i === j) continue;
+        const b = group[j];
+        if (b.poskoId === a.poskoId) continue;
+        const bNip = normalizeOfficialIdDigits(b.nip || '');
+        if (isFullOfficialIdLength(aNip) && isFullOfficialIdLength(bNip) && aNip !== bNip) {
+          continue;
+        }
+        const bExplicit = normalizeEffectiveDatesList(b.assignedDates);
+        const bDates = bExplicit.length > 0 ? bExplicit : fallbackDates;
+
+        let overlapDates: string[] = [];
+        let allDatesOverlap = false;
+        if (aDates.length === 0 || bDates.length === 0) {
+          // Minimal salah satu belum dibatasi tanggal -> berpotensi bentrok seluruh periode
+          allDatesOverlap = true;
+        } else {
+          overlapDates = bDates.filter((d) => aDateSet.has(d));
+          if (overlapDates.length === 0) continue;
+        }
+
+        const existing = conflictsByPos.get(b.poskoId);
+        if (existing) {
+          const mergedSet = new Set([...existing.overlapDates, ...overlapDates]);
+          existing.overlapDates = Array.from(mergedSet).sort();
+          existing.allDatesOverlap = existing.allDatesOverlap || allDatesOverlap;
+        } else {
+          conflictsByPos.set(b.poskoId, {
+            otherPoskoId: b.poskoId,
+            otherPoskoName: b.poskoName || b.poskoId,
+            overlapDates: Array.from(new Set(overlapDates)).sort(),
+            allDatesOverlap,
+          });
+        }
+      }
+
+      if (conflictsByPos.size > 0) {
+        result.set(a.id, Array.from(conflictsByPos.values()));
+      }
+    }
+  }
+
+  return result;
+}
+
 export function doesAssignmentMatchActiveSchedule(
   assignment: PoskoAssignment,
   schedule: ActiveScheduleDateAndShift
@@ -2499,8 +2779,7 @@ export function doesAssignmentMatchActiveSchedule(
     return false;
   }
 
-  const assignedDates = normalizeEffectiveDatesList(assignment.assignedDates);
-  if (assignedDates.length > 0 && !assignedDates.includes(schedule.operationalDate)) {
+  if (!isAssignmentScheduledOnDate(assignment, schedule.operationalDate)) {
     return false;
   }
 
@@ -2581,15 +2860,18 @@ export function isPoskoActiveForSptSchedule(params: {
     return false;
   }
 
-  const poskoAssignments = (params.assignments || []).filter(
-    (a) => a.poskoId === posko.id && a.isActive !== false
-  );
-  if (poskoAssignments.length > 0) {
-    const hasTodaySptAssignment = poskoAssignments.some((a) => {
-      const assignedDates = normalizeEffectiveDatesList(a.assignedDates);
-      return assignedDates.length === 0 || assignedDates.includes(schedule.operationalDate);
-    });
-    if (!hasTodaySptAssignment) return false;
+  // Untuk Pos Pam / Pos Yan / Pos Terpadu / POS PJL yang sudah memiliki penugasan SPT bertanggal,
+  // tampilkan hanya bila ada minimal 1 petugas yang jadwal tanggalnya mencakup tanggal operasional aktif.
+  if (Array.isArray(params.assignments) && !isPassengerLocationType(posko.type)) {
+    const poskoActiveAssignments = params.assignments.filter(
+      (a) => a.poskoId === posko.id && a.isActive !== false
+    );
+    if (poskoActiveAssignments.length > 0) {
+      const hasAnyOnDate = poskoActiveAssignments.some((a) =>
+        isAssignmentScheduledOnDate(a, schedule.operationalDate)
+      );
+      if (!hasAnyOnDate) return false;
+    }
   }
 
   return true;

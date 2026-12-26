@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Check, Copy, FileText, Printer, X} from 'lucide-react';
+import {Check, Copy, FileCode2, FileText, Printer, X} from 'lucide-react';
 import type {
   Attendance,
   Operation,
@@ -23,6 +23,7 @@ interface DailyLeadershipReportModalProps {
   attendances: Attendance[];
   passengerLogs: PassengerLog[];
   bantenTraffic: BantenTrafficSnapshot;
+  onOpenKoordinasiReport?: () => void;
 }
 
 export function DailyLeadershipReportModal({
@@ -34,6 +35,7 @@ export function DailyLeadershipReportModal({
   attendances,
   passengerLogs,
   bantenTraffic,
+  onOpenKoordinasiReport,
 }: DailyLeadershipReportModalProps) {
   const [reportDate, setReportDate] = useState(getTodayDateString());
   const [copied, setCopied] = useState(false);
@@ -109,6 +111,16 @@ export function DailyLeadershipReportModal({
               onChange={(e) => setReportDate(e.target.value)}
               className="px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#18181D] border border-[#EADFD7] dark:border-[#3A3A47] rounded-xl text-[#2B1D18] dark:text-stone-100"
             />
+            {onOpenKoordinasiReport && (
+              <button
+                type="button"
+                onClick={onOpenKoordinasiReport}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#1D4E89] hover:bg-[#163D6C] rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                <FileCode2 className="w-4 h-4" />
+                Format Multi-Hari HTML
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleCopyWhatsApp()}

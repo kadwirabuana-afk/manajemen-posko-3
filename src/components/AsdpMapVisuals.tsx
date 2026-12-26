@@ -92,17 +92,17 @@ function getVesselColors(vessel: Pick<ActiveAsdpVessel, 'serviceType' | 'status'
   const isEksekutif = vessel.serviceType === 'EKSEKUTIF';
   if (isEksekutif) {
     return {
-      bg: 'rgba(67,56,202,0.46)',
-      border: 'rgba(250,204,21,0.75)',
-      badgeBg: 'rgba(49,46,129,0.5)',
-      accent: 'rgba(254,240,138,0.85)',
+      bg: 'rgba(67,56,202,0.9)',
+      border: 'rgba(250,204,21,0.95)',
+      badgeBg: 'rgba(49,46,129,0.92)',
+      accent: 'rgba(254,240,138,0.95)',
     };
   }
   return {
-    bg: 'rgba(2,132,199,0.46)',
-    border: 'rgba(255,255,255,0.72)',
-    badgeBg: 'rgba(3,105,161,0.5)',
-    accent: 'rgba(224,242,254,0.85)',
+    bg: 'rgba(2,132,199,0.9)',
+    border: 'rgba(255,255,255,0.95)',
+    badgeBg: 'rgba(3,105,161,0.92)',
+    accent: 'rgba(224,242,254,0.95)',
   };
 }
 

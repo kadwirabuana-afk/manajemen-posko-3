@@ -1,5 +1,19 @@
-import React, {useEffect, useState} from 'react';
-import {BookOpen, Bus, Lock, MapPin, Plane, Route, ShieldAlert, Ship, Train, X} from 'lucide-react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Bus,
+  Edit3,
+  History,
+  Lock,
+  MapPin,
+  Plane,
+  Route,
+  ShieldAlert,
+  Ship,
+  Train,
+  X,
+} from 'lucide-react';
 import {InputGuidelinesModal} from './InputGuidelinesModal';
 import {
   BANTEN_HUB_PRESETS,
@@ -61,6 +75,9 @@ interface PassengerModalProps {
   defaultShift?: string;
   editingLog?: PassengerLog | null;
   initialSmartMode?: SmartImportInputMode | null;
+  existingLogs?: PassengerLog[];
+  currentUserUid?: string;
+  onSwitchToEdit?: (log: PassengerLog) => void;
   onSave: (payload: PassengerLogFormPayload, isEdit: boolean) => Promise<void>;
   onSaveBatch?: (payloads: PassengerLogFormPayload[]) => Promise<void>;
 }
@@ -93,6 +110,9 @@ export function PassengerModal({
   defaultShift,
   editingLog,
   initialSmartMode = null,
+  existingLogs = [],
+  currentUserUid = '',
+  onSwitchToEdit,
   onSave,
   onSaveBatch,
 }: PassengerModalProps) {
@@ -102,18 +122,37 @@ export function PassengerModal({
   const [linkedPoskoName, setLinkedPoskoName] = useState('Pendataan Simpul Mandiri');
   const [logDate, setLogDate] = useState(getTodayDateString());
   const [shift, setShift] = useState<ShiftKerja>(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
-  const [arrivals, setArrivals] = useState<number>(0);
-  const [departures, setDepartures] = useState<number>(0);
-  const [vehiclesIn, setVehiclesIn] = useState<number>(0);
-  const [vehiclesOut, setVehiclesOut] = useState<number>(0);
-  const [asdpRoda2, setAsdpRoda2] = useState<number>(0);
-  const [asdpRoda4, setAsdpRoda4] = useState<number>(0);
+  const [arrivals, setArrivals] = useState<string>('');
+  const [departures, setDepartures] = useState<string>('');
+  const [vehiclesIn, setVehiclesIn] = useState<string>('');
+  const [vehiclesOut, setVehiclesOut] = useState<string>('');
+  const [asdpRoda2, setAsdpRoda2] = useState<string>('');
+  const [asdpRoda4, setAsdpRoda4] = useState<string>('');
   const [reporterName, setReporterName] = useState(defaultReporterName);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [smartImportExpanded, setSmartImportExpanded] = useState<boolean>(Boolean(initialSmartMode));
   const [inputGuideOpen, setInputGuideOpen] = useState(false);
+
+  const toNumericInputString = (val: number | undefined | null): string => {
+    if (val === undefined || val === null || !Number.isFinite(val) || val <= 0) return '';
+    return String(Math.round(val));
+  };
+
+  const sanitizeDigitInput = (raw: string, max: number): string => {
+    const digits = raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+    if (digits === '') return '';
+    const num = Number(digits);
+    if (!Number.isFinite(num)) return '';
+    return String(Math.min(max, Math.max(0, Math.round(num))));
+  };
+
+  const parseNumericInput = (raw: string): number => {
+    if (!raw.trim()) return 0;
+    const num = Number(raw);
+    return Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
+  };
 
   const isRestrictedOfficer = !isAdmin;
 
@@ -151,18 +190,22 @@ export function PassengerModal({
       );
       setLogDate(editingLog.logDate);
       setShift(editingLog.shift);
-      setArrivals(editingLog.arrivals);
-      setDepartures(editingLog.departures);
+      setArrivals(toNumericInputString(editingLog.arrivals));
+      setDepartures(toNumericInputString(editingLog.departures));
 
       const hasExplicitVeh =
         editingLog.vehiclesIn !== undefined || editingLog.vehiclesOut !== undefined;
-      setVehiclesIn(hasExplicitVeh ? (editingLog.vehiclesIn ?? 0) : editingLog.vehicleCount);
-      setVehiclesOut(hasExplicitVeh ? (editingLog.vehiclesOut ?? 0) : 0);
+      setVehiclesIn(
+        hasExplicitVeh
+          ? toNumericInputString(editingLog.vehiclesIn)
+          : toNumericInputString(editingLog.vehicleCount)
+      );
+      setVehiclesOut(hasExplicitVeh ? toNumericInputString(editingLog.vehiclesOut) : '');
 
       const hasExplicitAsdp =
         editingLog.asdpRoda2 !== undefined || editingLog.asdpRoda4 !== undefined;
-      setAsdpRoda2(editingLog.asdpRoda2 ?? 0);
-      setAsdpRoda4(hasExplicitAsdp ? (editingLog.asdpRoda4 ?? 0) : editingLog.vehicleCount);
+      setAsdpRoda2(hasExplicitAsdp ? toNumericInputString(editingLog.asdpRoda2) : '');
+      setAsdpRoda4(hasExplicitAsdp ? toNumericInputString(editingLog.asdpRoda4) : '');
 
       setReporterName(editingLog.reporterName);
       setNotes(editingLog.notes);
@@ -181,12 +224,12 @@ export function PassengerModal({
       }
       setLogDate(getTodayDateString());
       setShift(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
-      setArrivals(0);
-      setDepartures(0);
-      setVehiclesIn(0);
-      setVehiclesOut(0);
-      setAsdpRoda2(0);
-      setAsdpRoda4(0);
+      setArrivals('');
+      setDepartures('');
+      setVehiclesIn('');
+      setVehiclesOut('');
+      setAsdpRoda2('');
+      setAsdpRoda4('');
       setReporterName(defaultReporterName || '');
       setNotes('');
     } else {
@@ -196,12 +239,12 @@ export function PassengerModal({
       setLinkedPoskoName('Pendataan Simpul Mandiri');
       setLogDate(getTodayDateString());
       setShift(defaultShift || shiftOptions[0] || getCurrentShiftDefault());
-      setArrivals(0);
-      setDepartures(0);
-      setVehiclesIn(0);
-      setVehiclesOut(0);
-      setAsdpRoda2(0);
-      setAsdpRoda4(0);
+      setArrivals('');
+      setDepartures('');
+      setVehiclesIn('');
+      setVehiclesOut('');
+      setAsdpRoda2('');
+      setAsdpRoda4('');
       setReporterName(defaultReporterName || '');
       setNotes('');
     }
@@ -209,7 +252,110 @@ export function PassengerModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, editingLog?.id, initialSmartMode]);
 
+  const effectiveLocationPoskoId = isRestrictedOfficer
+    ? (assignedPoskos.find((p) => p.id === linkedPoskoId) || assignedPoskos[0] || null)?.id || ''
+    : linkedPoskoId;
+  const effectiveLocationNameNorm = (
+    isRestrictedOfficer
+      ? (assignedPoskos.find((p) => p.id === linkedPoskoId) || assignedPoskos[0] || null)?.name || ''
+      : hubName
+  )
+    .trim()
+    .toLowerCase();
+
+  const matchesCurrentLocation = (log: PassengerLog) => {
+    if (
+      effectiveLocationPoskoId &&
+      effectiveLocationPoskoId !== 'simpul-mandiri' &&
+      log.poskoId === effectiveLocationPoskoId
+    ) {
+      return true;
+    }
+    if (!effectiveLocationNameNorm) return false;
+    const logHubNorm = (log.hubName || '').trim().toLowerCase();
+    const logPoskoNorm = (log.poskoName || '').trim().toLowerCase();
+    return (
+      logHubNorm === effectiveLocationNameNorm ||
+      logPoskoNorm === effectiveLocationNameNorm ||
+      (effectiveLocationNameNorm.length >= 4 &&
+        (logHubNorm.includes(effectiveLocationNameNorm) ||
+          effectiveLocationNameNorm.includes(logHubNorm)))
+    );
+  };
+
+  const {
+    logsSameLocationAndDate,
+    recentLogsForLocation,
+    duplicateShiftLog,
+  } = useMemo(() => {
+    if (!isOpen || existingLogs.length === 0) {
+      return {
+        logsSameLocationAndDate: [] as PassengerLog[],
+        recentLogsForLocation: [] as PassengerLog[],
+        duplicateShiftLog: null as PassengerLog | null,
+      };
+    }
+    const sorted = [...existingLogs].sort((a, b) => {
+      if (a.logDate !== b.logDate) return b.logDate.localeCompare(a.logDate);
+      return (a.shift || '').localeCompare(b.shift || '');
+    });
+    const hasLocFilter =
+      Boolean(effectiveLocationNameNorm) ||
+      (Boolean(effectiveLocationPoskoId) && effectiveLocationPoskoId !== 'simpul-mandiri');
+    const byLoc = hasLocFilter ? sorted.filter(matchesCurrentLocation) : sorted;
+    const sameLocAndDate = byLoc.filter(
+      (l) => l.logDate === logDate && l.id !== editingLog?.id
+    );
+    const sameDateAll = sorted.filter(
+      (l) => l.logDate === logDate && l.id !== editingLog?.id
+    );
+    const exactShift =
+      !editingLog && hasLocFilter
+        ? sameLocAndDate.find(
+            (l) => (l.shift || '').trim().toLowerCase() === (shift || '').trim().toLowerCase()
+          ) || null
+        : null;
+
+    return {
+      logsSameLocationAndDate: hasLocFilter ? sameLocAndDate : sameDateAll.slice(0, 6),
+      recentLogsForLocation: byLoc.filter((l) => l.id !== editingLog?.id).slice(0, 5),
+      duplicateShiftLog: exactShift,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isOpen,
+    existingLogs,
+    effectiveLocationPoskoId,
+    effectiveLocationNameNorm,
+    logDate,
+    shift,
+    editingLog?.id,
+  ]);
+
   if (!isOpen) return null;
+
+  const canEditExistingLog = (log: PassengerLog) => {
+    if (isAdmin) return true;
+    return (
+      Boolean(currentUserUid) &&
+      log.recordedByUid === currentUserUid &&
+      assignedPoskos.some((p) => p.id === log.poskoId)
+    );
+  };
+
+  const formatExistingMetricSummary = (log: PassengerLog) => {
+    if (log.hubType === 'Toll') {
+      return `Keluar ${log.arrivals.toLocaleString('id-ID')} · Masuk ${log.departures.toLocaleString('id-ID')} · Total ${log.totalPassengers.toLocaleString('id-ID')} kend.`;
+    }
+    if (log.hubType === 'Pelabuhan') {
+      const r2 = log.asdpRoda2 ?? 0;
+      const r4 = log.asdpRoda4 ?? 0;
+      return `PK ${log.arrivals.toLocaleString('id-ID')} · Dlm Kend ${log.departures.toLocaleString('id-ID')} (Total ${log.totalPassengers.toLocaleString('id-ID')} jiwa) · R2 ${r2.toLocaleString('id-ID')} · R≥4 ${r4.toLocaleString('id-ID')}`;
+    }
+    const vIn = log.vehiclesIn ?? 0;
+    const vOut = log.vehiclesOut ?? 0;
+    return `Turun ${log.arrivals.toLocaleString('id-ID')} · Naik ${log.departures.toLocaleString('id-ID')} (Total ${log.totalPassengers.toLocaleString('id-ID')} jiwa) · Armada ${vIn}/${vOut}`;
+  };
 
   const hasAssignedLocations = assignedPoskos.length > 0;
   const selectedAssignedPosko = isRestrictedOfficer
@@ -226,12 +372,12 @@ export function PassengerModal({
   const isBlockedByAssignment =
     isRestrictedOfficer && (!hasAssignedLocations || editingOutsideAssignment);
 
-  const safeArrivals = Math.max(0, Math.round(Number(arrivals) || 0));
-  const safeDepartures = Math.max(0, Math.round(Number(departures) || 0));
-  const safeVehIn = Math.max(0, Math.round(Number(vehiclesIn) || 0));
-  const safeVehOut = Math.max(0, Math.round(Number(vehiclesOut) || 0));
-  const safeRoda2 = Math.max(0, Math.round(Number(asdpRoda2) || 0));
-  const safeRoda4 = Math.max(0, Math.round(Number(asdpRoda4) || 0));
+  const safeArrivals = parseNumericInput(arrivals);
+  const safeDepartures = parseNumericInput(departures);
+  const safeVehIn = parseNumericInput(vehiclesIn);
+  const safeVehOut = parseNumericInput(vehiclesOut);
+  const safeRoda2 = parseNumericInput(asdpRoda2);
+  const safeRoda4 = parseNumericInput(asdpRoda4);
 
   const totalPassengers = safeArrivals + safeDepartures;
   const computedVehicleCount =
@@ -400,12 +546,12 @@ export function PassengerModal({
     setLinkedPoskoName(payload.poskoName);
     setLogDate(payload.logDate);
     setShift(payload.shift);
-    setArrivals(payload.arrivals);
-    setDepartures(payload.departures);
-    setVehiclesIn(payload.vehiclesIn ?? 0);
-    setVehiclesOut(payload.vehiclesOut ?? 0);
-    setAsdpRoda2(payload.asdpRoda2 ?? 0);
-    setAsdpRoda4(payload.asdpRoda4 ?? 0);
+    setArrivals(toNumericInputString(payload.arrivals));
+    setDepartures(toNumericInputString(payload.departures));
+    setVehiclesIn(toNumericInputString(payload.vehiclesIn));
+    setVehiclesOut(toNumericInputString(payload.vehiclesOut));
+    setAsdpRoda2(toNumericInputString(payload.asdpRoda2));
+    setAsdpRoda4(toNumericInputString(payload.asdpRoda4));
     if (payload.reporterName) {
       setReporterName(payload.reporterName);
     }
@@ -445,10 +591,12 @@ export function PassengerModal({
         <div className="flex items-center justify-between px-4 sm:px-6 pb-3.5 pt-safe sm:py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1E1E24] shrink-0">
           <div className="min-w-0 pr-2">
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-              {editingLog ? 'Perbarui Data Penumpang' : 'Pengisian Data Penumpang'}
+              {editingLog ? 'Koreksi Data Penumpang' : 'Pengisian Data Penumpang'}
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
-              Format input sesuai standar rekap resmi Dishub Provinsi Banten (per Shift).
+              {editingLog
+                ? `Mengoreksi laporan ${editingLog.hubName} (${editingLog.logDate} · ${editingLog.shift}).`
+                : 'Format input sesuai standar rekap resmi Dishub Provinsi Banten (per Shift).'}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -506,6 +654,21 @@ export function PassengerModal({
                   <p>
                     Anda hanya dapat mengisi data untuk titik lokasi tempat Anda ditugaskan (
                     {assignedPoskos.length} lokasi).
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {editingLog && !editingOutsideAssignment && (
+              <div className="p-3 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/70 rounded-xl text-xs text-indigo-950 dark:text-indigo-200 flex items-start gap-2.5">
+                <Edit3 className="w-4 h-4 text-indigo-700 dark:text-indigo-400 mt-0.5 shrink-0" />
+                <div className="space-y-0.5">
+                  <div className="font-bold">Mode Koreksi Data</div>
+                  <p>
+                    Anda sedang memperbarui laporan tersimpan milik{' '}
+                    <strong>{editingLog.reporterName || 'Petugas'}</strong> untuk{' '}
+                    <strong>{editingLog.hubName}</strong> ({editingLog.logDate} · {editingLog.shift}).
+                    Data lain tidak akan tertimpa.
                   </p>
                 </div>
               </div>
@@ -761,6 +924,115 @@ export function PassengerModal({
               </div>
             </div>
 
+            {/* Duplicate Shift Warning */}
+            {duplicateShiftLog && (
+              <div className="p-3.5 bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 rounded-xl text-xs text-amber-950 dark:text-amber-100 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-bold">
+                      Data untuk {duplicateShiftLog.hubName} · {duplicateShiftLog.logDate} ·{' '}
+                      {duplicateShiftLog.shift} sudah ada!
+                    </div>
+                    <p className="text-[11px] leading-snug text-amber-900 dark:text-amber-200">
+                      {formatExistingMetricSummary(duplicateShiftLog)} (oleh{' '}
+                      {duplicateShiftLog.reporterName || 'Petugas'}). Untuk mencegah data ganda/tertimpa,
+                      silakan koreksi data lama bila Anda ingin memperbaiki angka.
+                    </p>
+                  </div>
+                </div>
+                {onSwitchToEdit && canEditExistingLog(duplicateShiftLog) && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onSwitchToEdit(duplicateShiftLog)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Koreksi Data Lama</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Existing Entered Data Panel (prevents overwriting / duplicate input) */}
+            {existingLogs.length > 0 && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-[#16161B] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    <History className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                    <span>
+                      {logsSameLocationAndDate.length > 0
+                        ? `Data Sudah Diinput (${logDate})`
+                        : recentLogsForLocation.length > 0
+                          ? 'Riwayat Input Sebelumnya di Lokasi Ini'
+                          : 'Belum Ada Data Diinput'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    {(logsSameLocationAndDate.length > 0
+                      ? logsSameLocationAndDate
+                      : recentLogsForLocation
+                    ).length}{' '}
+                    data
+                  </span>
+                </div>
+
+                {logsSameLocationAndDate.length === 0 && recentLogsForLocation.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Belum ada laporan tersimpan untuk lokasi dan tanggal yang dipilih.
+                  </p>
+                ) : (
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                    {(logsSameLocationAndDate.length > 0
+                      ? logsSameLocationAndDate
+                      : recentLogsForLocation
+                    ).map((item) => {
+                      const editable = onSwitchToEdit && canEditExistingLog(item);
+                      const isSameDateAndShift =
+                        item.logDate === logDate &&
+                        (item.shift || '').trim().toLowerCase() === (shift || '').trim().toLowerCase();
+                      return (
+                        <div
+                          key={item.id}
+                          className={`rounded-lg border px-2.5 py-2 flex items-start justify-between gap-2 ${
+                            isSameDateAndShift
+                              ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700'
+                              : 'bg-white dark:bg-[#24242C] border-slate-200 dark:border-slate-700/70'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5 text-[11px]">
+                            <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {item.hubName} · <span className="font-mono">{item.logDate}</span> ·{' '}
+                              {item.shift}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-700 dark:text-slate-300">
+                              {formatExistingMetricSummary(item)}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              Oleh: {item.reporterName || 'Petugas'}
+                              {item.notes ? ` · ${item.notes}` : ''}
+                            </div>
+                          </div>
+                          {editable && (
+                            <button
+                              type="button"
+                              onClick={() => onSwitchToEdit(item)}
+                              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-50 dark:bg-sky-950/70 hover:bg-sky-100 dark:hover:bg-sky-900 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[10px] font-bold cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Koreksi</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Hub-Specific Official Format Inputs */}
             {(hubType === 'Terminal' || hubType === 'Bandara') && (
               <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -775,12 +1047,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-veh-in"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.vehicleMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={vehiclesIn}
-                        onChange={(e) => setVehiclesIn(Number(e.target.value))}
+                        onChange={(e) => setVehiclesIn(sanitizeDigitInput(e.target.value, FIELD_LIMITS.vehicleMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -790,12 +1062,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-veh-out"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.vehicleMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={vehiclesOut}
-                        onChange={(e) => setVehiclesOut(Number(e.target.value))}
+                        onChange={(e) => setVehiclesOut(sanitizeDigitInput(e.target.value, FIELD_LIMITS.vehicleMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -813,12 +1085,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-arrivals"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.passengerMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={arrivals}
-                        onChange={(e) => setArrivals(Number(e.target.value))}
+                        onChange={(e) => setArrivals(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -828,12 +1100,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-departures"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.passengerMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={departures}
-                        onChange={(e) => setDepartures(Number(e.target.value))}
+                        onChange={(e) => setDepartures(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -855,12 +1127,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-veh-in"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.vehicleMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={vehiclesIn}
-                        onChange={(e) => setVehiclesIn(Number(e.target.value))}
+                        onChange={(e) => setVehiclesIn(sanitizeDigitInput(e.target.value, FIELD_LIMITS.vehicleMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -870,12 +1142,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-veh-out"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.vehicleMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={vehiclesOut}
-                        onChange={(e) => setVehiclesOut(Number(e.target.value))}
+                        onChange={(e) => setVehiclesOut(sanitizeDigitInput(e.target.value, FIELD_LIMITS.vehicleMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -893,12 +1165,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-departures"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.passengerMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={departures}
-                        onChange={(e) => setDepartures(Number(e.target.value))}
+                        onChange={(e) => setDepartures(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -908,12 +1180,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-arrivals"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.passengerMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={arrivals}
-                        onChange={(e) => setArrivals(Number(e.target.value))}
+                        onChange={(e) => setArrivals(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -934,12 +1206,12 @@ export function PassengerModal({
                     </label>
                     <input
                       id="pax-arrivals"
-                      type="number"
-                      min={0}
-                      max={FIELD_LIMITS.passengerMax}
-                      required
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      placeholder="Isi angka"
                       value={arrivals}
-                      onChange={(e) => setArrivals(Number(e.target.value))}
+                      onChange={(e) => setArrivals(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                       className={numInputCls}
                     />
                   </div>
@@ -949,12 +1221,12 @@ export function PassengerModal({
                     </label>
                     <input
                       id="pax-departures"
-                      type="number"
-                      min={0}
-                      max={FIELD_LIMITS.passengerMax}
-                      required
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      placeholder="Isi angka"
                       value={departures}
-                      onChange={(e) => setDepartures(Number(e.target.value))}
+                      onChange={(e) => setDepartures(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                       className={numInputCls}
                     />
                   </div>
@@ -964,6 +1236,16 @@ export function PassengerModal({
 
             {hubType === 'Pelabuhan' && (
               <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                {editingLog &&
+                  editingLog.asdpRoda2 === undefined &&
+                  editingLog.asdpRoda4 === undefined &&
+                  (editingLog.vehicleCount || 0) > 0 && (
+                    <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200">
+                      Data lama ini menyimpan total kendaraan gabungan{' '}
+                      <strong>{editingLog.vehicleCount.toLocaleString('id-ID')} unit</strong> tanpa
+                      pemisahan R2/R≥4. Silakan isi rincian Roda - 2 dan Roda ≥ 4 secara manual.
+                    </div>
+                  )}
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
                     1. Pejalan Kaki dan Dalam Kendaraan (ASDP)
@@ -975,12 +1257,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-arrivals"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.passengerMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={arrivals}
-                        onChange={(e) => setArrivals(Number(e.target.value))}
+                        onChange={(e) => setArrivals(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -990,12 +1272,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-departures"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.passengerMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={departures}
-                        onChange={(e) => setDepartures(Number(e.target.value))}
+                        onChange={(e) => setDepartures(sanitizeDigitInput(e.target.value, FIELD_LIMITS.passengerMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -1013,12 +1295,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-asdp-r2"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.vehicleMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={asdpRoda2}
-                        onChange={(e) => setAsdpRoda2(Number(e.target.value))}
+                        onChange={(e) => setAsdpRoda2(sanitizeDigitInput(e.target.value, FIELD_LIMITS.vehicleMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -1028,12 +1310,12 @@ export function PassengerModal({
                       </label>
                       <input
                         id="pax-asdp-r4"
-                        type="number"
-                        min={0}
-                        max={FIELD_LIMITS.vehicleMax}
-                        required
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        placeholder="Isi angka"
                         value={asdpRoda4}
-                        onChange={(e) => setAsdpRoda4(Number(e.target.value))}
+                        onChange={(e) => setAsdpRoda4(sanitizeDigitInput(e.target.value, FIELD_LIMITS.vehicleMax))}
                         className={numInputCls}
                       />
                     </div>
@@ -1104,7 +1386,13 @@ export function PassengerModal({
               disabled={isSubmitting}
               className="flex-1 sm:flex-initial min-h-[44px] px-5 py-2 text-sm font-semibold text-white bg-[#E55039] hover:bg-[#D1412A] disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isSubmitting ? 'Menyimpan...' : 'Simpan Data Penumpang'}
+              {isSubmitting
+                ? 'Menyimpan...'
+                : editingLog
+                  ? 'Simpan Koreksi Data'
+                  : duplicateShiftLog
+                    ? 'Simpan Sebagai Data Baru'
+                    : 'Simpan Data Penumpang'}
             </button>
           </div>
         </form>

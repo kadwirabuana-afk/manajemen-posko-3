@@ -18,6 +18,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import {AnimatedCard, ScrollWordRevealTitle} from './MotionEffects';
 import {
   NATARU_AUDIT_NOTES,
   NATARU_DAYS,
@@ -82,6 +83,7 @@ const DEFAULT_FILTERS: NataruComparisonFilters = {
   startDayIndex: 0,
   endDayIndex: 8,
   operationId: 'ALL',
+  compareMatchedDaysOnly: true,
 };
 
 export function NataruComparisonTab({
@@ -491,9 +493,11 @@ export function NataruComparisonTab({
               <BarChart3 className="w-3.5 h-3.5 text-[#E55039]" />
               <span>Dasbor Perbandingan Read-Only · Provinsi Banten</span>
             </div>
-            <h2 className="text-lg sm:text-xl font-extrabold text-[#2B1D18] dark:text-slate-100 tracking-tight">
-              Data Penumpang dan Jalur Lintas Tol Nataru 2026
-            </h2>
+            <ScrollWordRevealTitle
+              as="h2"
+              text="Data Penumpang dan Jalur Lintas Tol Nataru 2026"
+              className="text-lg sm:text-xl font-extrabold text-[#2B1D18] dark:text-slate-100 tracking-tight"
+            />
             <p className="text-xs text-[#6B574E] dark:text-slate-400 leading-relaxed">
               Pembandingan otomatis <span className="font-semibold text-[#5C768D] dark:text-slate-200">DATA 2025 (24 Des 2025 – 1 Jan 2026)</span> terhadap input live{' '}
               <span className="font-semibold text-[#E55039]">Tahun Ini (24 Des 2026 – 1 Jan 2027)</span> berdasarkan Hari ke-N &amp; titik simpul peta Posko.
@@ -903,7 +907,10 @@ export function NataruComparisonTab({
       {/* Summary KPI Cards (4 Cards) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* KPI 1: Total 2025 */}
-        <div className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-1.5">
+        <AnimatedCard
+          index={0}
+          className="bg-white dark:bg-[#1E1E24] border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs hover:shadow-md transition-shadow space-y-1.5"
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C768D] dark:text-slate-400">
               Total 2025 (Pembanding)
@@ -916,11 +923,12 @@ export function NataruComparisonTab({
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
             {result.selectedDays.length} hari · {result.activeNodes.length} simpul/kategori
           </div>
-        </div>
+        </AnimatedCard>
 
         {/* KPI 2: Total Tahun Ini */}
-        <div
-          className={`border rounded-2xl p-4 shadow-xs space-y-1.5 ${
+        <AnimatedCard
+          index={1}
+          className={`border rounded-2xl p-4 shadow-xs hover:shadow-md transition-shadow space-y-1.5 ${
             result.kpi.has2026Data
               ? 'bg-white dark:bg-[#1E1E24] border-orange-200 dark:border-orange-900/60'
               : 'bg-slate-50 dark:bg-[#1A1A20] border-slate-200 dark:border-slate-800'
@@ -948,11 +956,12 @@ export function NataruComparisonTab({
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
             {result.kpi.filledDays2026}/{result.kpi.totalSelectedDays} hari terisi · {result.total2026LogsMatched} laporan
           </div>
-        </div>
+        </AnimatedCard>
 
         {/* KPI 3: Selisih */}
-        <div
-          className={`border rounded-2xl p-4 shadow-xs space-y-1.5 ${
+        <AnimatedCard
+          index={2}
+          className={`border rounded-2xl p-4 shadow-xs hover:shadow-md transition-shadow space-y-1.5 ${
             result.kpi.selisih === null
               ? 'bg-slate-50 dark:bg-[#1A1A20] border-slate-200 dark:border-slate-800'
               : result.kpi.selisih > 0
@@ -987,11 +996,12 @@ export function NataruComparisonTab({
                   ? 'Volume lebih rendah dari 2025'
                   : 'Sama persis dengan 2025'}
           </div>
-        </div>
+        </AnimatedCard>
 
         {/* KPI 4: Persen Perubahan */}
-        <div
-          className={`border rounded-2xl p-4 shadow-xs space-y-1.5 ${
+        <AnimatedCard
+          index={3}
+          className={`border rounded-2xl p-4 shadow-xs hover:shadow-md transition-shadow space-y-1.5 ${
             !result.kpi.has2026Data
               ? 'bg-slate-50 dark:bg-[#1A1A20] border-slate-200 dark:border-slate-800'
               : result.kpi.pct !== null && result.kpi.pct > 0
@@ -1033,16 +1043,18 @@ export function NataruComparisonTab({
               ? 'Tidak dihitung -100%'
               : 'Rumus: (2026 − 2025) / 2025 × 100%'}
           </div>
-        </div>
+        </AnimatedCard>
       </section>
 
       {/* CHART 1: LINE CHART TREN HARIAN */}
       <section className="bg-white dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100">
-              1. Grafik Garis: Tren Harian 2025 vs Tahun Ini
-            </h3>
+            <ScrollWordRevealTitle
+              as="h3"
+              text="1. Grafik Garis: Tren Harian 2025 vs Tahun Ini"
+              className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100"
+            />
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Hari ke-N dibandingkan langsung (24 Des s.d. 1 Jan) · Ketuk/arahkan titik untuk angka persis.
             </p>
@@ -1234,9 +1246,11 @@ export function NataruComparisonTab({
       <section className="bg-white dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100">
-              2. Grafik Batang Berkelompok: 2025 vs Tahun Ini per Simpul
-            </h3>
+            <ScrollWordRevealTitle
+              as="h3"
+              text="2. Grafik Batang Berkelompok: 2025 vs Tahun Ini per Simpul"
+              className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100"
+            />
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Membandingkan volume tiap simpul sesuai filter aktif ({result.nodeSeries.length} simpul).
             </p>
@@ -1424,9 +1438,11 @@ export function NataruComparisonTab({
         <section className="bg-white dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100">
-                3. Grafik Batang Selisih (+ Naik / − Turun)
-              </h3>
+              <ScrollWordRevealTitle
+                as="h3"
+                text="3. Grafik Batang Selisih (+ Naik / − Turun)"
+                className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100"
+              />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Hijau = naik dari 2025, Merah = turun dari 2025, Kosong = belum ada data 2026.
               </p>
@@ -1605,9 +1621,11 @@ export function NataruComparisonTab({
         <section className="bg-white dark:bg-[#1E1E24] border border-[#EADFD7] dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100">
-                4. Perbandingan Shift I vs Shift II (2025 vs Tahun Ini)
-              </h3>
+              <ScrollWordRevealTitle
+                as="h3"
+                text="4. Perbandingan Shift I vs Shift II (2025 vs Tahun Ini)"
+                className="text-sm sm:text-base font-bold text-[#2B1D18] dark:text-slate-100"
+              />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Shift I (09:00–21:00) dibanding Shift II (21:00–09:00) pada simpul &amp; periode terpilih.
               </p>
@@ -1812,14 +1830,41 @@ export function NataruComparisonTab({
       >
         <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm sm:text-base font-extrabold text-[#2B1D18] dark:text-slate-100">
-              Tabel Rekapitulasi Nataru 2025 vs Tahun Ini (2026)
-            </h3>
+            <ScrollWordRevealTitle
+              as="h3"
+              text="Tabel Rekapitulasi Nataru 2025 vs Tahun Ini (2026)"
+              className="text-sm sm:text-base font-extrabold text-[#2B1D18] dark:text-slate-100"
+            />
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Periode: {periodLabel} · Indikator: {metricLabel} · Kelompok I s.d. IV dengan total terhitung ulang dari baris harian.
+              Periode: {periodLabel} · Indikator: {metricLabel} ·{' '}
+              {result.isMatchedDaysBasis
+                ? 'Pembanding 2025 dihitung hanya pada hari yang sudah terisi (apple-to-apple).'
+                : 'Total terhitung ulang dari seluruh baris harian.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 print:hidden">
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <button
+              type="button"
+              onClick={() =>
+                setFilters((p) => ({
+                  ...p,
+                  compareMatchedDaysOnly: p.compareMatchedDaysOnly === false ? true : false,
+                }))
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border cursor-pointer transition-colors ${
+                filters.compareMatchedDaysOnly !== false
+                  ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 border-sky-300 dark:border-sky-700'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+              }`}
+              title="Bandingkan 2026 hanya dengan hari yang sama di 2025 agar angka % akurat"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {filters.compareMatchedDaysOnly !== false
+                  ? 'Basis: Hari Terisi'
+                  : 'Basis: Seluruh Periode'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => void handleDownloadExcel()}
@@ -1928,8 +1973,14 @@ export function NataruComparisonTab({
                           {r.no}
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {r.node.name2025}
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 flex flex-wrap items-center gap-1.5">
+                            <span>{r.node.name2025}</span>
+                            {r.matchedDaysCount !== undefined &&
+                              r.matchedDaysCount < result.selectedDays.length && (
+                                <span className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/70 border border-sky-200 dark:border-sky-800 text-[10px] font-bold text-sky-800 dark:text-sky-300">
+                                  vs {r.matchedDaysCount} hr 2025
+                                </span>
+                              )}
                           </div>
                           <div className="text-[10.5px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
                             {r.mapMatch.presetCode ? (
@@ -2025,38 +2076,93 @@ export function NataruComparisonTab({
                     );
                   })}
 
-                  {/* Group Subtotal Row */}
-                  <tr className="bg-amber-50/80 dark:bg-amber-950/30 font-bold border-t border-amber-200 dark:border-amber-900/60">
-                    <td className="py-2.5 px-2.5" />
-                    <td className="py-2.5 px-3 text-slate-900 dark:text-slate-100">
-                      TOTAL {grp.roman}. {grp.groupId.toUpperCase()}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {formatExact(grp.subtotal.y2025.masuk)}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {formatExact(grp.subtotal.y2025.keluar)}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-950 dark:text-white">
-                      {formatExact(grp.subtotal.y2025.jumlah)}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {grp.subtotal.y2026.hasData ? formatExact(grp.subtotal.y2026.masuk) : 'belum ada data'}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {grp.subtotal.y2026.hasData ? formatExact(grp.subtotal.y2026.keluar) : 'belum ada data'}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-[#C23B26] dark:text-[#FF785E]">
-                      {grp.subtotal.y2026.hasData ? formatExact(grp.subtotal.y2026.jumlah) : 'belum ada data'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {formatDiffExact(grp.subtotal.selisih)}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-center font-mono tabular-nums">
-                      {grp.subtotal.pctDisplay}
-                    </td>
-                    <td className="py-2.5 px-3 text-[11px]">{grp.subtotal.keterangan}</td>
-                  </tr>
+                  {/* Group Subtotal Row(s) — keep ASDP Penumpang (jiwa) and Kendaraan (unit) separated */}
+                  {grp.asdpSplit ? (
+                    <>
+                      <tr className="bg-amber-50/80 dark:bg-amber-950/30 font-bold border-t border-amber-200 dark:border-amber-900/60">
+                        <td className="py-2 px-2.5" />
+                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100">
+                          TOTAL IV. ASDP — Penumpang (jiwa)
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-950 dark:text-white">
+                          {formatExact(grp.asdpSplit.passengers.y2025)}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-[#C23B26] dark:text-[#FF785E]">
+                          {grp.asdpSplit.passengers.hasData26
+                            ? formatExact(grp.asdpSplit.passengers.y2026)
+                            : 'belum ada data'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {formatDiffExact(grp.asdpSplit.passengers.selisih)}
+                        </td>
+                        <td className="py-2 px-2.5 text-center font-mono tabular-nums">
+                          {grp.asdpSplit.passengers.pctDisplay}
+                        </td>
+                        <td className="py-2 px-3 text-[11px]">{grp.asdpSplit.passengers.keterangan}</td>
+                      </tr>
+                      <tr className="bg-cyan-50/70 dark:bg-cyan-950/30 font-bold border-t border-cyan-200 dark:border-cyan-900/60">
+                        <td className="py-2 px-2.5" />
+                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100">
+                          TOTAL IV. ASDP — Kendaraan R2 + R≥4 (unit)
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-950 dark:text-white">
+                          {formatExact(grp.asdpSplit.vehicles.y2025)}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">-</td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums text-[#C23B26] dark:text-[#FF785E]">
+                          {grp.asdpSplit.vehicles.hasData26
+                            ? formatExact(grp.asdpSplit.vehicles.y2026)
+                            : 'belum ada data'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                          {formatDiffExact(grp.asdpSplit.vehicles.selisih)}
+                        </td>
+                        <td className="py-2 px-2.5 text-center font-mono tabular-nums">
+                          {grp.asdpSplit.vehicles.pctDisplay}
+                        </td>
+                        <td className="py-2 px-3 text-[11px]">{grp.asdpSplit.vehicles.keterangan}</td>
+                      </tr>
+                    </>
+                  ) : (
+                    <tr className="bg-amber-50/80 dark:bg-amber-950/30 font-bold border-t border-amber-200 dark:border-amber-900/60">
+                      <td className="py-2.5 px-2.5" />
+                      <td className="py-2.5 px-3 text-slate-900 dark:text-slate-100">
+                        TOTAL {grp.roman}. {grp.groupId.toUpperCase()}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {formatExact(grp.subtotal.y2025.masuk)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {formatExact(grp.subtotal.y2025.keluar)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-950 dark:text-white">
+                        {formatExact(grp.subtotal.y2025.jumlah)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {grp.subtotal.y2026.hasData ? formatExact(grp.subtotal.y2026.masuk) : 'belum ada data'}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {grp.subtotal.y2026.hasData ? formatExact(grp.subtotal.y2026.keluar) : 'belum ada data'}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-[#C23B26] dark:text-[#FF785E]">
+                        {grp.subtotal.y2026.hasData ? formatExact(grp.subtotal.y2026.jumlah) : 'belum ada data'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatDiffExact(grp.subtotal.selisih)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-center font-mono tabular-nums">
+                        {grp.subtotal.pctDisplay}
+                      </td>
+                      <td className="py-2.5 px-3 text-[11px]">{grp.subtotal.keterangan}</td>
+                    </tr>
+                  )}
                 </React.Fragment>
               ))}
 

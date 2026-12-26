@@ -27,6 +27,7 @@ import {
 import {generateSafeId, validateOrgOfficialPayload} from '../lib/validation';
 import type {EmployeeMaster} from '../services/employeeSync';
 import {EmployeeAutocompleteInput} from './EmployeeAutocompleteInput';
+import {AnimatedCard, ScrollWordRevealTitle} from './MotionEffects';
 
 export interface SaveOrgOfficialInput {
   id: string;
@@ -420,16 +421,21 @@ export function OrgStructurePanel({
   return (
     <div className={compact ? 'space-y-4' : 'space-y-5'}>
       {/* Header */}
-      <div className="rounded-2xl border border-[#EADFD7] dark:border-[#323038] bg-white dark:bg-[#1C1B1E] p-4 sm:p-5 shadow-xs">
+      <AnimatedCard
+        hoverable={false}
+        className="rounded-2xl border border-[#EADFD7] dark:border-[#323038] bg-white dark:bg-[#1C1B1E] p-4 sm:p-5 shadow-xs"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#C23B26] text-white flex items-center justify-center shrink-0">
               <Network className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-[#2B1D18] dark:text-stone-100">
-                Struktur Organisasi Dinas Perhubungan Provinsi Banten
-              </h2>
+              <ScrollWordRevealTitle
+                as="h2"
+                text="Struktur Organisasi Dinas Perhubungan Provinsi Banten"
+                className="text-base sm:text-lg font-extrabold text-[#2B1D18] dark:text-stone-100"
+              />
               <p className="text-xs text-[#6B574E] dark:text-stone-400 mt-0.5">
                 Data master terpusat ({totalCount} posisi struktural
                 {vacantCount > 0 ? `, ${vacantCount} belum terisi` : ''}).{' '}
@@ -533,7 +539,7 @@ export function OrgStructurePanel({
             </div>
           </div>
         </div>
-      </div>
+      </AnimatedCard>
 
       {/* Hierarchical Org Chart View */}
       {selectedUnitFilter === 'ALL' && !searchQuery.trim() && !onlyVacant ? (

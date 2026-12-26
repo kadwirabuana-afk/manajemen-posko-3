@@ -1,5 +1,16 @@
-import React, {useEffect, useState} from 'react';
-import {Check, Crosshair, LocateFixed, Plus, ShieldAlert, Trash2, Users, X} from 'lucide-react';
+import React, {useEffect, useMemo, useState} from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  Crosshair,
+  LocateFixed,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import {
   ACTIVITY_TASK_ROLES,
   BANTEN_HUB_PRESETS,
@@ -32,16 +43,19 @@ import {
   buildDateRangeList,
   clampLat,
   clampLng,
+  findOfficerCrossPosDateConflicts,
   formatAssignmentRolesLabel,
   formatEffectiveDatesSummary,
   formatShortIndoDateLabel,
   generateSafeId,
+  getAssignmentDateRangeLabel,
   getAssignmentRoles,
   getOperationEffectiveDates,
   getTodayDateString,
   normalizeEffectiveDatesList,
   parseFlexibleDateListInput,
   sanitizeText,
+  sortAssignmentsBySchedule,
   validateOperationPayload,
   validatePoskoPayload,
 } from '../lib/validation';
@@ -103,6 +117,7 @@ interface PoskoModalProps {
   editingOperation?: Operation | null;
   editingPosko?: Posko | null;
   existingAssignments?: PoskoAssignment[];
+  allOperationAssignments?: PoskoAssignment[];
   pickedMapCoords: {lat: number; lng: number} | null;
   onRequestMapPick: () => void;
   onSavePosko: (
@@ -149,6 +164,7 @@ export function PoskoModal({
   editingOperation,
   editingPosko,
   existingAssignments = [],
+  allOperationAssignments = [],
   pickedMapCoords,
   onRequestMapPick,
   onSavePosko,
@@ -184,6 +200,8 @@ export function PoskoModal({
   const [draftExternalInstitution, setDraftExternalInstitution] = useState('');
   const [draftHub, setDraftHub] = useState<HubCategory>('Jalur Lalu Lintas');
   const [draftShift, setDraftShift] = useState<ShiftKerja>(shiftOptions[0] || SHIFT_OPTIONS[0]);
+  const [draftAssignedDates, setDraftAssignedDates] = useState<string[]>([]);
+  const [editingOfficerDatesId, setEditingOfficerDatesId] = useState<string | null>(null);
   const [draftPatrolCorridorId, setDraftPatrolCorridorId] = useState<string>('');
   const [draftPatrolCorridorCustom, setDraftPatrolCorridorCustom] = useState<string>('');
 
@@ -203,6 +221,59 @@ export function PoskoModal({
   const isDataHub = isPassengerLocationType(type);
   const draftHasPatrol = draftRoles.includes('Petugas Patroli');
   const draftHasBko = draftRoles.includes('Petugas BKO');
+  const todayYmd = getTodayDateString();
+
+  const parentOperation = useMemo(
+    () =>
+      operations.find((o) => o.id === (operationId || activeOperationId)) || null,
+    [operations, operationId, activeOperationId]
+  );
+
+  const opEffectiveDates = useMemo(
+    () => getOperationEffectiveDates(parentOperation),
+    [parentOperation]
+  );
+
+  const sortedAssignments = useMemo(
+    () => sortAssignmentsBySchedule(assignments),
+    [assignments]
+  );
+
+  const modalCrossPosConflicts = useMemo(() => {
+    const currentPoskoId = editingPosko?.id || '__draft_posko__';
+    const currentPoskoName = name.trim() || editingPosko?.name || 'Posko ini';
+    const otherAssignments = allOperationAssignments.filter(
+      (a) => a.poskoId !== currentPoskoId && a.isActive !== false
+    );
+    const localAsPoskoAssignments: PoskoAssignment[] = assignments.map((d) => ({
+      id: d.id,
+      operationId: operationId || activeOperationId,
+      poskoId: currentPoskoId,
+      poskoName: currentPoskoName,
+      officerName: d.officerName,
+      nip: d.nip || '',
+      officerRole: d.officerRole,
+      officerRoles: d.officerRoles,
+      hubCategory: d.hubCategory,
+      shift: d.shift,
+      assignedDates: d.assignedDates,
+      isActive: true,
+      ownerUid: '',
+    }));
+    return findOfficerCrossPosDateConflicts(
+      [...otherAssignments, ...localAsPoskoAssignments],
+      opEffectiveDates
+    );
+  }, [
+    allOperationAssignments,
+    assignments,
+    editingPosko?.id,
+    editingPosko?.name,
+    name,
+    operationId,
+    activeOperationId,
+    opEffectiveDates,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -215,6 +286,12 @@ export function PoskoModal({
     setDraftUnit('');
     setDraftExternalInstitution('');
     setDraftShift(shiftOptions[0] || SHIFT_OPTIONS[0]);
+    setEditingOfficerDatesId(null);
+    const targetOp =
+      operations.find(
+        (o) => o.id === (editingPosko?.operationId || activeOperationId || operations[0]?.id)
+      ) || null;
+    setDraftAssignedDates(getOperationEffectiveDates(targetOp));
 
     if (editingPosko) {
       setOperationId(editingPosko.operationId);
@@ -392,6 +469,8 @@ export function PoskoModal({
     const isBko = draftRoles.includes('Petugas BKO');
     const cleanInstitution = sanitizeText(draftExternalInstitution, FIELD_LIMITS.institutionMax);
 
+    const cleanDates = normalizeEffectiveDatesList(draftAssignedDates);
+
     return {
       id: generateSafeId('asg'),
       ...(draftEmployeeId && !isBko ? {employeeId: draftEmployeeId} : {}),
@@ -405,8 +484,43 @@ export function PoskoModal({
       ...(isBko ? {isBko: true, externalInstitution: cleanInstitution} : {}),
       hubCategory: draftRoles.includes('Petugas Patroli') ? 'Jalur Lalu Lintas' : draftHub,
       shift: draftShift,
+      ...(cleanDates.length > 0 ? {assignedDates: cleanDates} : {}),
       ...patrolFields,
     };
+  };
+
+  const toggleDraftAssignedDate = (dateStr: string) => {
+    setDraftAssignedDates((prev) =>
+      prev.includes(dateStr)
+        ? prev.filter((d) => d !== dateStr)
+        : [...prev, dateStr].sort()
+    );
+  };
+
+  const toggleOfficerAssignedDate = (officerId: string, dateStr: string) => {
+    setAssignments((prev) =>
+      prev.map((item) => {
+        if (item.id !== officerId) return item;
+        const base =
+          Array.isArray(item.assignedDates) && item.assignedDates.length > 0
+            ? item.assignedDates
+            : opEffectiveDates;
+        const next = base.includes(dateStr)
+          ? base.filter((d) => d !== dateStr)
+          : [...base, dateStr].sort();
+        return {...item, assignedDates: normalizeEffectiveDatesList(next)};
+      })
+    );
+  };
+
+  const setOfficerAssignedDatesAll = (officerId: string, dates: string[]) => {
+    setAssignments((prev) =>
+      prev.map((item) =>
+        item.id === officerId
+          ? {...item, assignedDates: normalizeEffectiveDatesList(dates)}
+          : item
+      )
+    );
   };
 
   const handleAddOfficerDraft = () => {
@@ -440,7 +554,13 @@ export function PoskoModal({
 
     if (mode === 'operation') {
       const isEditOp = Boolean(editingOperation);
-      const cleanEffectiveDates = normalizeEffectiveDatesList(effectiveDates, startDate, endDate);
+      const normalizedExplicit = normalizeEffectiveDatesList(effectiveDates, startDate, endDate);
+      const cleanEffectiveDates =
+        normalizedExplicit.length > 0
+          ? normalizedExplicit
+          : effectiveDates.length > 0
+            ? buildDateRangeList(startDate, endDate, 62)
+            : [];
       const payload: OperationFormPayload = {
         id: editingOperation ? editingOperation.id : generateSafeId('ops'),
         name: sanitizeText(opName, FIELD_LIMITS.opNameMax),
@@ -740,6 +860,41 @@ export function PoskoModal({
                         })}
                       </div>
                     )}
+                  </div>
+                );
+              })()}
+              {opStatus === 'active' && (() => {
+                const today = getTodayDateString();
+                const currentEffective =
+                  effectiveDates.length > 0
+                    ? effectiveDates
+                    : buildDateRangeList(startDate, endDate, 62);
+                if (currentEffective.includes(today)) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/70 flex flex-wrap items-center justify-between gap-2.5 text-xs text-amber-950 dark:text-amber-100">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-bold">
+                        Hari ini ({formatShortIndoDateLabel(today)}) belum masuk tanggal efektif
+                      </div>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-200/90 leading-snug">
+                        Titik posko hanya tampil pada tanggal efektif yang aktif. Tambahkan hari ini agar titik posko langsung tampil di peta.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextStart = startDate && startDate < today ? startDate : today;
+                        const nextEnd = endDate && endDate > today ? endDate : today;
+                        setStartDate(nextStart);
+                        setEndDate(nextEnd);
+                        setEffectiveDates((prev) =>
+                          Array.from(new Set([...prev, today])).sort()
+                        );
+                      }}
+                      className="px-3 py-1.5 text-[11px] font-bold text-white bg-amber-700 hover:bg-amber-800 rounded-lg shrink-0 cursor-pointer"
+                    >
+                      Sertakan Hari Ini
+                    </button>
                   </div>
                 );
               })()}
@@ -1237,6 +1392,52 @@ export function PoskoModal({
                     </div>
                   </div>
 
+                  {opEffectiveDates.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-[#32323D] space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-slate-700 dark:text-stone-300 inline-flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                          Tanggal Penugasan Petugas ({draftAssignedDates.length}/{opEffectiveDates.length} hari)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDraftAssignedDates([...opEffectiveDates])}
+                            className="text-sky-700 dark:text-sky-300 hover:underline font-medium cursor-pointer"
+                          >
+                            Semua
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDraftAssignedDates([])}
+                            className="text-slate-500 dark:text-stone-400 hover:underline font-medium cursor-pointer"
+                          >
+                            Kosongkan
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {opEffectiveDates.map((dt) => {
+                          const picked = draftAssignedDates.includes(dt);
+                          return (
+                            <button
+                              key={dt}
+                              type="button"
+                              onClick={() => toggleDraftAssignedDate(dt)}
+                              className={`px-2 py-1 rounded text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                picked
+                                  ? 'bg-sky-700 text-white border-sky-700'
+                                  : 'bg-white dark:bg-[#1B1B22] text-slate-600 dark:text-stone-300 border-slate-300 dark:border-[#3A3A47] hover:bg-slate-100 dark:hover:bg-[#2A2A35]'
+                              }`}
+                            >
+                              {formatShortIndoDateLabel(dt)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {draftHasPatrol && (
                     <div className="pt-2 border-t border-slate-200 dark:border-[#32323D] space-y-2">
                       <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
@@ -1274,62 +1475,158 @@ export function PoskoModal({
                   )}
                 </div>
 
-                {assignments.length > 0 && (
-                  <div className="border border-slate-200 dark:border-[#32323D] rounded-lg divide-y divide-slate-200 dark:divide-[#2C2C36] max-h-48 overflow-y-auto">
-                    {assignments.map((asg, index) => {
+                {sortedAssignments.length > 0 && (
+                  <div className="border border-slate-200 dark:border-[#32323D] rounded-lg divide-y divide-slate-200 dark:divide-[#2C2C36] max-h-64 overflow-y-auto">
+                    {sortedAssignments.map((asg, index) => {
                       const rolesLabel = formatAssignmentRolesLabel(asg);
                       const hasPatrol = getAssignmentRoles(asg).includes('Petugas Patroli');
+                      const dateLabel = getAssignmentDateRangeLabel(asg.assignedDates, todayYmd);
+                      const conflicts = modalCrossPosConflicts.get(asg.id) || [];
+                      const isEditingDates = editingOfficerDatesId === asg.id;
+                      const currentDates =
+                        Array.isArray(asg.assignedDates) && asg.assignedDates.length > 0
+                          ? asg.assignedDates
+                          : opEffectiveDates;
                       return (
                         <div
                           key={asg.id}
-                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-white dark:bg-[#1B1B22]"
+                          className="px-3 py-2 space-y-1.5 text-xs bg-white dark:bg-[#1B1B22]"
                         >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 dark:text-stone-100 truncate">
-                              {index + 1}. {asg.officerName}
-                              {asg.jabatan ? (
-                                <span className="font-normal text-slate-600 dark:text-stone-300">
-                                  {' '}
-                                  - {asg.jabatan}
-                                </span>
-                              ) : null}
-                              {(() => {
-                                const idMeta = inspectOfficialEmployeeId(asg.nip || '');
-                                if (!idMeta.normalizedId) return null;
-                                return (
-                                  <span className="font-mono font-normal text-slate-500 dark:text-stone-400">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-stone-100 truncate">
+                                {index + 1}. {asg.officerName}
+                                {asg.jabatan ? (
+                                  <span className="font-normal text-slate-600 dark:text-stone-300">
                                     {' '}
-                                    · {idMeta.idKind === 'PPPK' ? 'NI PPPK' : 'NIP'}{' '}
-                                    {idMeta.normalizedId}
+                                    - {asg.jabatan}
                                   </span>
-                                );
-                              })()}
-                            </div>
-                            <div className="text-slate-600 dark:text-stone-400">
-                              <span className="font-medium text-[#C23B26] dark:text-[#FF785E]">
-                                {rolesLabel}
-                              </span>
-                              {asg.isBko && asg.externalInstitution ? (
-                                <span className="font-medium text-violet-700 dark:text-violet-300">
-                                  {' '}
-                                  · Instansi: {asg.externalInstitution}
+                                ) : null}
+                                {(() => {
+                                  const idMeta = inspectOfficialEmployeeId(asg.nip || '');
+                                  if (!idMeta.normalizedId) return null;
+                                  return (
+                                    <span className="font-mono font-normal text-slate-500 dark:text-stone-400">
+                                      {' '}
+                                      · {idMeta.idKind === 'PPPK' ? 'NI PPPK' : 'NIP'}{' '}
+                                      {idMeta.normalizedId}
+                                    </span>
+                                  );
+                                })()}
+                              </div>
+                              <div className="text-slate-600 dark:text-stone-400">
+                                <span className="font-medium text-[#C23B26] dark:text-[#FF785E]">
+                                  {rolesLabel}
                                 </span>
-                              ) : null}
-                              {' · '}
-                              {hasPatrol
-                                ? `Koridor: ${asg.patrolCorridorName || corridor || 'Posko Induk'}`
-                                : asg.hubCategory}{' '}
-                              · {asg.shift}
+                                {asg.isBko && asg.externalInstitution ? (
+                                  <span className="font-medium text-violet-700 dark:text-violet-300">
+                                    {' '}
+                                    · Instansi: {asg.externalInstitution}
+                                  </span>
+                                ) : null}
+                                {' · '}
+                                {hasPatrol
+                                  ? `Koridor: ${asg.patrolCorridorName || corridor || 'Posko Induk'}`
+                                  : asg.hubCategory}{' '}
+                                · {asg.shift}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200">
+                                  <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                  <span>{dateLabel}</span>
+                                </span>
+                                {conflicts.length > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200">
+                                    <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                    <span>
+                                      Bentrok tgl dengan{' '}
+                                      {conflicts
+                                        .map((c) =>
+                                          c.allDatesOverlap
+                                            ? `${c.otherPoskoName} (semua tgl)`
+                                            : `${c.otherPoskoName} (${c.overlapDates
+                                                .slice(0, 3)
+                                                .map((d) => formatShortIndoDateLabel(d))
+                                                .join(', ')}${c.overlapDates.length > 3 ? '…' : ''})`
+                                        )
+                                        .join('; ')}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {opEffectiveDates.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingOfficerDatesId(isEditingDates ? null : asg.id)
+                                  }
+                                  title="Atur tanggal mulai/selesai petugas"
+                                  aria-label={`Atur tanggal ${asg.officerName}`}
+                                  className={`p-1 rounded cursor-pointer ${
+                                    isEditingDates
+                                      ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300'
+                                      : 'text-slate-400 hover:text-sky-700 dark:hover:text-sky-300'
+                                  }`}
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveOfficerDraft(asg.id)}
+                                aria-label={`Hapus ${asg.officerName}`}
+                                className="p-1 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveOfficerDraft(asg.id)}
-                            aria-label={`Hapus ${asg.officerName}`}
-                            className="p-1 text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded shrink-0 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {isEditingDates && opEffectiveDates.length > 0 && (
+                            <div className="pt-1.5 border-t border-slate-100 dark:border-[#2C2C36] space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-stone-400">
+                                <span>Pilih tanggal tugas {asg.officerName}:</span>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setOfficerAssignedDatesAll(asg.id, [...opEffectiveDates])
+                                    }
+                                    className="text-sky-700 dark:text-sky-300 hover:underline font-medium cursor-pointer"
+                                  >
+                                    Semua
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingOfficerDatesId(null)}
+                                    className="text-slate-600 dark:text-stone-300 hover:underline font-medium cursor-pointer"
+                                  >
+                                    Selesai
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {opEffectiveDates.map((dt) => {
+                                  const picked = currentDates.includes(dt);
+                                  return (
+                                    <button
+                                      key={dt}
+                                      type="button"
+                                      onClick={() => toggleOfficerAssignedDate(asg.id, dt)}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                        picked
+                                          ? 'bg-sky-700 text-white border-sky-700'
+                                          : 'bg-white dark:bg-[#16161B] text-slate-600 dark:text-stone-300 border-slate-300 dark:border-[#3A3A47]'
+                                      }`}
+                                    >
+                                      {formatShortIndoDateLabel(dt)}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

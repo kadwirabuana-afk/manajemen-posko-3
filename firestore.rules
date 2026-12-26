@@ -50,7 +50,8 @@ service cloud.firestore {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && (
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.dutyCategory in roles
+          ('dutyCategory' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.dutyCategory in roles)
           || (
             'secondaryDutyCategory' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
             && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.secondaryDutyCategory in roles
@@ -99,6 +100,10 @@ service cloud.firestore {
         'Admin Posko',
         'Koordinator Admin'
       ]);
+    }
+
+    function isAdminPosko() {
+      return isAdmin() || hasAdminRoleInUserDoc();
     }
 
     // Any approved active operational role (excludes Menunggu Penetapan)
@@ -158,11 +163,12 @@ service cloud.firestore {
 
     function isBkoNotExpired(userData) {
       return !(
-          userData.dutyCategory in ['Petugas BKO', 'Petugas Luar Dishub']
+          ('dutyCategory' in userData && userData.dutyCategory in ['Petugas BKO', 'Petugas Luar Dishub'])
           || ('secondaryDutyCategory' in userData && userData.secondaryDutyCategory in ['Petugas BKO', 'Petugas Luar Dishub'])
         )
         || !('bkoExpiresAt' in userData)
         || userData.bkoExpiresAt == null
+        || !(userData.bkoExpiresAt is timestamp)
         || request.time <= userData.bkoExpiresAt;
     }
 
@@ -268,7 +274,7 @@ service cloud.firestore {
     }
 
     function isValidShift(val) {
-      return val is string && val.size() >= 5 && val.size() <= 50;
+      return val is string && val.size() >= 1 && val.size() <= 80;
     }
 
     function isValidTimeHHMM(val) {
@@ -334,6 +340,39 @@ service cloud.firestore {
         && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 200000))
         && (!('profileCompleted' in data) || data.profileCompleted is bool)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNipDirectoryEntry(data) {
+      return data.keys().hasAll([
+          'nip', 'displayName', 'pangkat', 'kesatuan', 'employmentType',
+          'dutyCategory', 'secondaryDutyCategory', 'assignedPoskoIds',
+          'assignedPoskoNames', 'assignedShift', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nip', 'displayName', 'pangkat', 'kesatuan', 'employmentType',
+          'externalInstitution', 'dutyCategory', 'secondaryDutyCategory',
+          'assignedPoskoIds', 'assignedPoskoNames', 'assignedShift', 'updatedAt'
+        ])
+        && data.nip is string && data.nip.matches('^[0-9]{18}$')
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.pangkat is string && data.pangkat.size() <= 50
+        && isValidKesatuan(data.kesatuan)
+        && data.employmentType is string && data.employmentType in ['dishub_banten', 'eksternal']
+        && (!('externalInstitution' in data) || (data.externalInstitution is string && data.externalInstitution.size() <= 100))
+        && isValidDutyCategory(data.dutyCategory)
+        && !(data.dutyCategory in ['Menunggu Penetapan', 'Admin Posko', 'Koordinator Admin'])
+        && (
+          data.secondaryDutyCategory == ''
+          || (
+            isValidDutyCategory(data.secondaryDutyCategory)
+            && !(data.secondaryDutyCategory in ['Menunggu Penetapan', 'Admin Posko', 'Koordinator Admin'])
+          )
+        )
+        && data.assignedPoskoIds is list && data.assignedPoskoIds.size() <= 20
+        && (data.assignedPoskoIds.size() == 0 || isValidId(data.assignedPoskoIds[0]))
+        && data.assignedPoskoNames is list && data.assignedPoskoNames.size() <= 20
+        && data.assignedShift is string && data.assignedShift.size() <= 60
         && data.updatedAt is timestamp;
     }
 
@@ -959,12 +998,13 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isBootstrappedAdmin();
     }
 
-    // User Operational Badges (Admin determines role & dutyCategory for new users)
+    // User Operational Badges (Admin / Admin Posko determines role & dutyCategory for new users)
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isPengolahDataOfficer());
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdminPosko() || isPengolahDataOfficer());
       allow list: if isBootstrappedAdmin()
         || (isSignedIn() && resource.data.uid == request.auth.uid)
         || isPengolahDataOfficer()
+        || hasAdminRoleInUserDoc()
         || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
 
       allow create: if isValidId(userId)
@@ -993,46 +1033,64 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          // Tier 1A: Root / Bootstrapped Admin full management
+          (isBootstrappedAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'nrp', 'pangkat', 'kesatuan', 'dutyCategory',
             'secondaryDutyCategory', 'assignedPoskoIds', 'bkoStartDate', 'bkoEndDate', 'bkoExpiresAt',
             'role', 'employmentType', 'externalInstitution', 'identitySubmitted',
             'isDisabled', 'photoDataUrl', 'profileCompleted', 'updatedAt'
           ])) ||
+          // Tier 1B: Admin Posko can verify & assign non-admin officers (cannot grant Admin or disable accounts)
+          (
+            isAdminPosko()
+            && existing().role == 'petugas'
+            && incoming().role == 'petugas'
+            && !(existing().dutyCategory in ['Admin Posko', 'Koordinator Admin'])
+            && !(incoming().dutyCategory in ['Admin Posko', 'Koordinator Admin'])
+            && (!('secondaryDutyCategory' in incoming()) || !(incoming().secondaryDutyCategory in ['Admin Posko', 'Koordinator Admin']))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'nrp', 'pangkat', 'kesatuan', 'dutyCategory',
+              'secondaryDutyCategory', 'assignedPoskoIds', 'bkoStartDate', 'bkoEndDate', 'bkoExpiresAt',
+              'employmentType', 'externalInstitution', 'identitySubmitted',
+              'photoDataUrl', 'profileCompleted', 'updatedAt'
+            ])
+          ) ||
           (
             isOwner(userId)
             && existing().role == 'petugas'
             && incoming().role == existing().role
             && (
+              // Tier 2A: Pending user submits ONLY NIP & selfie photo (stays in Petugas Baru until Admin Posko verifies)
               (
                 existing().dutyCategory == 'Menunggu Penetapan'
                 && incoming().dutyCategory == 'Menunggu Penetapan'
                 && (!('profileCompleted' in incoming()) || incoming().profileCompleted == false)
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'displayName', 'nrp', 'employmentType', 'externalInstitution', 'identitySubmitted', 'updatedAt'
+                  'displayName', 'nrp', 'photoDataUrl', 'employmentType',
+                  'externalInstitution', 'identitySubmitted', 'updatedAt'
                 ])
               ) ||
+              // Tier 2A-Auto: Pending user whose 18-digit NIP matches Admin-synced /nipDirectory/{nip} is auto-verified with exact non-admin role & posko
               (
                 existing().dutyCategory == 'Menunggu Penetapan'
-                && incoming().dutyCategory in [
-                  'Pengolah Data',
-                  'Petugas Gatur Lalin',
-                  'Petugas PJL',
-                  'Koordinator Pos',
-                  'Petugas Patroli',
-                  'Petugas Pengawasan',
-                  'Driver Kendaraan',
-                  'Pengatur Lalu Lintas',
-                  'Pendataan Penumpang'
-                ]
-                && incoming().employmentType == 'dishub_banten'
-                && incoming().identitySubmitted == true
-                && incoming().nrp.size() >= 8
-                && (!('profileCompleted' in incoming()) || incoming().profileCompleted == false)
+                && incoming().nrp.matches('^[0-9]{18}$')
+                && exists(/databases/$(database)/documents/nipDirectory/$(incoming().nrp))
+                && incoming().nrp == get(/databases/$(database)/documents/nipDirectory/$(incoming().nrp)).data.nip
+                && incoming().displayName == get(/databases/$(database)/documents/nipDirectory/$(incoming().nrp)).data.displayName
+                && incoming().dutyCategory == get(/databases/$(database)/documents/nipDirectory/$(incoming().nrp)).data.dutyCategory
+                && !(incoming().dutyCategory in ['Menunggu Penetapan', 'Admin Posko', 'Koordinator Admin'])
+                && 'secondaryDutyCategory' in incoming()
+                && incoming().secondaryDutyCategory == get(/databases/$(database)/documents/nipDirectory/$(incoming().nrp)).data.secondaryDutyCategory
+                && 'assignedPoskoIds' in incoming()
+                && incoming().assignedPoskoIds == get(/databases/$(database)/documents/nipDirectory/$(incoming().nrp)).data.assignedPoskoIds
                 && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'displayName', 'nrp', 'dutyCategory', 'employmentType', 'externalInstitution', 'identitySubmitted', 'updatedAt'
+                  'displayName', 'nrp', 'pangkat', 'kesatuan', 'dutyCategory',
+                  'secondaryDutyCategory', 'assignedPoskoIds', 'employmentType',
+                  'externalInstitution', 'identitySubmitted', 'photoDataUrl',
+                  'profileCompleted', 'updatedAt'
                 ])
               ) ||
+              // Tier 2B: Verified owner updates profile fields without changing role or dutyCategory
               (
                 existing().dutyCategory != 'Menunggu Penetapan'
                 && incoming().dutyCategory == existing().dutyCategory
@@ -1045,7 +1103,15 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId) && (
+        (isBootstrappedAdmin() && userId != request.auth.uid) ||
+        (
+          isAdminPosko()
+          && userId != request.auth.uid
+          && existing().role == 'petugas'
+          && (!('dutyCategory' in existing()) || !(existing().dutyCategory in ['Admin Posko', 'Koordinator Admin']))
+        )
+      );
 
       // Isolated PII Subcollection
       match /private/{docId} {
@@ -1064,7 +1130,18 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
-        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && (
+          isOwner(userId) ||
+          isAdmin() ||
+          (
+            isAdminPosko()
+            && userId != request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId))
+            && get(/databases/$(database)/documents/users/$(userId)).data.role == 'petugas'
+            && (!('dutyCategory' in get(/databases/$(database)/documents/users/$(userId)).data)
+              || !(get(/databases/$(database)/documents/users/$(userId)).data.dutyCategory in ['Admin Posko', 'Koordinator Admin']))
+          )
+        );
       }
     }
 
@@ -1178,7 +1255,7 @@ service cloud.firestore {
     // Daily Passenger Logs (Stasiun, Terminal, Pelabuhan, Bandara — Verified Officers Only, Blocked for Public)
     match /passengerLogs/{logId} {
       allow get: if isValidId(logId) && isVerifiedUser() && (
-        isAdmin() ||
+        isAdminPosko() ||
         existing().isPublished == true ||
         existing().recordedByUid == request.auth.uid
       );
@@ -1201,7 +1278,7 @@ service cloud.firestore {
         && isActiveUser()
         && exists(/databases/$(database)/documents/operations/$(incoming().operationId))
         && (
-          isAdmin() ||
+          isAdminPosko() ||
           isPassengerDataOfficer() ||
           isAssignedSimpulDataPosko(incoming().poskoId, incoming().operationId, incoming().hubType)
         );
@@ -1217,7 +1294,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isActiveUser()
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (isAdminPosko() && incoming().diff(existing()).affectedKeys().hasOnly([
             'poskoId', 'poskoName', 'hubType', 'hubName', 'logDate', 'shift',
             'arrivals', 'departures', 'totalPassengers', 'vehicleCount',
             'vehiclesIn', 'vehiclesOut', 'asdpRoda2', 'asdpRoda4',
@@ -1239,7 +1316,7 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(logId) && isVerifiedUser() && (
-        isAdmin() ||
+        isAdminPosko() ||
         (
           isActiveUser()
           && existing().recordedByUid == request.auth.uid
@@ -1254,7 +1331,7 @@ service cloud.firestore {
     // Attendance Collection (Real-Time Camera Geotag Check-In & Coordinate Tracking)
     match /attendances/{attendanceId} {
       allow get: if isValidId(attendanceId) && (
-        isAdmin() ||
+        isAdminPosko() ||
         isPengolahDataOfficer() ||
         isKoordinatorPosFor(existing().poskoId) ||
         (isSignedIn() && (existing().userId == request.auth.uid || existing().recordedByUid == request.auth.uid))
@@ -1262,6 +1339,7 @@ service cloud.firestore {
 
       allow list: if isBootstrappedAdmin()
         || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || hasAdminRoleInUserDoc()
         || isPengolahDataOfficer()
         || isKoordinatorPosFor(resource.data.poskoId)
         || (isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.recordedByUid == request.auth.uid));
@@ -1747,6 +1825,21 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(tripId) && isVerifiedUser() && isAdmin();
+    }
+
+    // Admin-synced NIP directory for automatic non-admin verification on Google first-login (no PII, no public list)
+    match /nipDirectory/{nip} {
+      allow get: if isVerifiedUser() && nip.matches('^[0-9]{18}$');
+      allow list: if isAdmin();
+
+      allow create, update: if isVerifiedUser()
+        && isAdmin()
+        && nip.matches('^[0-9]{18}$')
+        && isValidNipDirectoryEntry(incoming())
+        && incoming().nip == nip
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser() && isAdmin() && nip.matches('^[0-9]{18}$');
     }
 
     // CollectionGroup rule for Admin listing all structural NIP records

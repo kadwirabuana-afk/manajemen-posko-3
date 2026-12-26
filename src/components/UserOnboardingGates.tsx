@@ -27,6 +27,7 @@ import {
 import {
   inspectOfficialEmployeeId,
   matchDishubEmployeeByNameAndNip,
+  matchDishubEmployeeByNip,
   normalizeOfficialIdDigits,
 } from '../lib/employeeDirectory';
 import {FIELD_LIMITS, renderProfilePhotoToDataUrl} from '../lib/validation';
@@ -409,6 +410,7 @@ export function IdentityVerificationGate({
   email,
   initialName,
   initialNip,
+  initialPhotoDataUrl = '',
   orgOfficials = [],
   customEmployees = [],
   quickVerificationMode = false,
@@ -422,12 +424,14 @@ export function IdentityVerificationGate({
   email: string;
   initialName: string;
   initialNip: string;
+  initialPhotoDataUrl?: string;
   orgOfficials?: OrgOfficial[];
   customEmployees?: CustomDishubEmployee[];
   quickVerificationMode?: boolean;
   onSubmitIdentity: (payload: {
     displayName: string;
     nrp: string;
+    photoDataUrl?: string;
   }) => Promise<void>;
   onQuickVerifyProceed?: (payload: {displayName: string; nrp: string}) => Promise<void> | void;
   onExitQuickMode?: () => void;
@@ -436,6 +440,7 @@ export function IdentityVerificationGate({
 }) {
   const [displayName, setDisplayName] = useState(initialName || '');
   const [nrp, setNrp] = useState(() => normalizeOfficialIdDigits(initialNip || ''));
+  const [photoDataUrl, setPhotoDataUrl] = useState(initialPhotoDataUrl || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [quickResult, setQuickResult] = useState<{
@@ -446,22 +451,27 @@ export function IdentityVerificationGate({
     unit?: string;
   } | null>(null);
 
+  const liveNipMatch = !quickVerificationMode
+    ? matchDishubEmployeeByNip(nrp, customEmployees, orgOfficials)
+    : null;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const cleanName = displayName.trim();
     const cleanNip = normalizeOfficialIdDigits(nrp);
-    if (cleanName.length < 2) {
-      setError('Nama lengkap (tanpa gelar) wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (cleanNip.length < 3) {
-      setError('Nomor NIP (tanpa spasi) atau ID petugas wajib diisi.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      if (quickVerificationMode) {
+
+    if (quickVerificationMode) {
+      const cleanName = displayName.trim();
+      if (cleanName.length < 2) {
+        setError('Nama lengkap (tanpa gelar) wajib diisi minimal 2 karakter.');
+        return;
+      }
+      if (cleanNip.length < 3) {
+        setError('Nomor NIP (tanpa spasi) atau ID petugas wajib diisi.');
+        return;
+      }
+      setSubmitting(true);
+      try {
         const matched = matchDishubEmployeeByNameAndNip(
           cleanName,
           cleanNip,
@@ -475,13 +485,39 @@ export function IdentityVerificationGate({
           jabatan: matched?.jabatan,
           unit: matched?.unit,
         });
+        await onSubmitIdentity({
+          displayName: cleanName,
+          nrp: cleanNip,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Gagal memverifikasi identitas petugas.');
+      } finally {
+        setSubmitting(false);
       }
+      return;
+    }
+
+    if (cleanNip.length < 3) {
+      setError('Nomor NIP / NI PPPK / ID Petugas (angka) wajib diisi.');
+      return;
+    }
+    if (!photoDataUrl) {
+      setError('Foto diri wajib diambil melalui kamera atau dipilih dari perangkat.');
+      return;
+    }
+
+    const resolvedName =
+      liveNipMatch?.name || displayName.trim() || initialName.trim() || 'Petugas Dishub Banten';
+
+    setSubmitting(true);
+    try {
       await onSubmitIdentity({
-        displayName: cleanName,
+        displayName: resolvedName,
         nrp: cleanNip,
+        photoDataUrl,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memverifikasi identitas petugas.');
+      setError(err instanceof Error ? err.message : 'Gagal mengirim data verifikasi petugas.');
     } finally {
       setSubmitting(false);
     }
@@ -504,11 +540,22 @@ export function IdentityVerificationGate({
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
             {quickVerificationMode
               ? 'Pengisian Data untuk Verifikasi Petugas'
-              : 'Verifikasi Otomatis Nama & NIP'}
+              : 'Lengkapi NIP & Foto Diri'}
           </h1>
           <p className="text-xs text-white/90 max-w-md mx-auto">
-            Cukup isi <strong>Nama (tanpa gelar)</strong> dan <strong>NIP (tanpa spasi)</strong>{' '}
-            untuk verifikasi database Pegawai &amp; Struktural Dishub Banten.
+            {quickVerificationMode ? (
+              <>
+                Cukup isi <strong>Nama (tanpa gelar)</strong> dan <strong>NIP (tanpa spasi)</strong>{' '}
+                untuk verifikasi database Pegawai &amp; Struktural Dishub Banten.
+              </>
+            ) : (
+              <>
+                Setelah login, cukup isi <strong>NIP</strong> dan <strong>Foto Diri</strong>.
+                Jika NIP cocok dengan direktori pegawai, akun{' '}
+                <strong>langsung terverifikasi otomatis</strong> beserta peran &amp; posisi posko
+                aktif Anda.
+              </>
+            )}
           </p>
         </div>
       </header>
@@ -516,7 +563,7 @@ export function IdentityVerificationGate({
       <main className="w-full max-w-lg mx-auto px-4 sm:px-5 -mt-6 flex-1 flex flex-col justify-center pb-8">
         <form onSubmit={(e) => void handleSubmit(e)} className="dishub-apk-card p-5 sm:p-6 space-y-4">
           <div className="rounded-2xl bg-[#FBF7F4] dark:bg-stone-900 border border-[#E5D4C8] dark:border-stone-700 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-            <span className="text-stone-600 dark:text-stone-400">
+            <span className="text-stone-600 dark:text-stone-400 shrink-0">
               {quickVerificationMode ? 'Mode Akses:' : 'Akun Google:'}
             </span>
             <span className="font-semibold text-[#1C1917] dark:text-stone-100 truncate">
@@ -544,7 +591,7 @@ export function IdentityVerificationGate({
                   <div className="font-bold">
                     {quickResult.matched
                       ? 'Data Cocok dengan Database Dishub Banten'
-                      : 'Data Dicatat (Menunggu Verifikasi Admin)'}
+                      : 'Data Dicatat (Menunggu Verifikasi Admin Posko)'}
                   </div>
                   <div className="font-semibold truncate">{quickResult.name}</div>
                   {quickResult.jabatan && (
@@ -554,9 +601,8 @@ export function IdentityVerificationGate({
                     </div>
                   )}
                   <div className="text-[11px] opacity-90 leading-relaxed pt-1">
-                    {quickResult.matched
-                      ? 'Silakan lanjutkan masuk dengan Google untuk mengaktifkan sesi kerja resmi Anda.'
-                      : 'Jika Anda pegawai baru atau petugas instansi mitra/BKO, lanjutkan masuk dengan Google agar Admin dapat menetapkan akses Anda.'}
+                    Silakan lanjutkan masuk dengan Google, lalu unggah foto diri untuk diverifikasi
+                    Admin Posko.
                   </div>
                 </div>
               </div>
@@ -578,7 +624,7 @@ export function IdentityVerificationGate({
             </div>
           )}
 
-          {orgOfficials.length > 0 && (
+          {quickVerificationMode && orgOfficials.length > 0 && (
             <EmployeeDirectorySelect
               variant="mobile"
               hideNip
@@ -593,36 +639,35 @@ export function IdentityVerificationGate({
             />
           )}
 
-          <div className="space-y-1.5">
-            <label htmlFor="idv-name" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
-              Nama Lengkap (Tanpa Gelar) <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
-            </label>
-            <input
-              id="idv-name"
-              type="text"
-              required
-              maxLength={FIELD_LIMITS.nameMax}
-              value={displayName}
-              onChange={(e) => {
-                setDisplayName(e.target.value);
-                setQuickResult(null);
-              }}
-              placeholder="Contoh: DIKI WIRABUANA atau AANG ASEP SAEPUDIN"
-              className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
-            />
-            <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-snug">
-              Tulis nama tanpa gelar depan/belakang (contoh: tanpa <em>H.</em>, <em>Drs.</em>,{' '}
-              <em>S.E.</em>, <em>M.Si</em>).
-            </p>
-          </div>
+          {quickVerificationMode && (
+            <div className="space-y-1.5">
+              <label htmlFor="idv-name" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                Nama Lengkap (Tanpa Gelar) <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
+              </label>
+              <input
+                id="idv-name"
+                type="text"
+                required
+                maxLength={FIELD_LIMITS.nameMax}
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  setQuickResult(null);
+                }}
+                placeholder="Contoh: DIKI WIRABUANA atau AANG ASEP SAEPUDIN"
+                className="w-full min-h-[44px] px-3 py-2 text-sm bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
+              />
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label htmlFor="idv-nip" className="block text-xs font-semibold text-stone-700 dark:text-stone-300">
-              Nomor NIP (Tanpa Spasi) <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
+              Nomor NIP / NI PPPK / ID Petugas <span className="text-[#C23B26] dark:text-[#FF8A75]">*</span>
             </label>
             <input
               id="idv-nip"
               type="text"
+              inputMode="numeric"
               required
               maxLength={FIELD_LIMITS.nrpMax}
               value={nrp}
@@ -631,36 +676,50 @@ export function IdentityVerificationGate({
                 setQuickResult(null);
               }}
               placeholder="Contoh: 198106012025211041"
-              className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
+              className="w-full min-h-[46px] px-3.5 py-2.5 text-sm font-mono bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-xl"
             />
-            {(() => {
+            {liveNipMatch ? (
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-[11px] text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span className="min-w-0 truncate">
+                  Terdeteksi: <strong>{liveNipMatch.name}</strong>
+                  {liveNipMatch.jabatan ? ` · ${liveNipMatch.jabatan}` : ''}
+                </span>
+              </div>
+            ) : (() => {
               const idMeta = inspectOfficialEmployeeId(nrp);
               if (idMeta.needsValidation) {
                 return (
                   <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300 leading-snug">
-                    {idMeta.validationNote} — verifikasi otomatis pegawai Dishub membutuhkan 18 digit NIP/NI PPPK.
+                    {idMeta.validationNote} — pegawai Dishub menggunakan 18 digit NIP/NI PPPK. Petugas mitra/BKO tetap dapat melanjutkan dengan ID angka.
                   </p>
                 );
               }
               return (
                 <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-snug">
-                  Tulis 18 digit NIP atau NI PPPK (spasi, titik, tanda kutip, dan awalan label otomatis
-                  dihapus). Petugas luar Dishub dapat mengisi ID petugas angka.
+                  Ketik angka NIP/NI PPPK (spasi &amp; titik otomatis dihapus). Petugas mitra luar/BKO dapat mengisi ID petugas angka.
                 </p>
               );
             })()}
           </div>
 
+          {!quickVerificationMode && (
+            <ProfilePhotoCaptureBox
+              photoDataUrl={photoDataUrl}
+              onChangePhoto={setPhotoDataUrl}
+              required
+            />
+          )}
+
           <div className="rounded-xl bg-sky-50/80 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 p-3 text-[11px] text-sky-950 dark:text-sky-200 space-y-1 leading-relaxed">
             <div className="font-bold flex items-center gap-1.5">
               <BadgeCheck className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
-              <span>Ketentuan Verifikasi Otomatis:</span>
+              <span>Alur Verifikasi Petugas Baru:</span>
             </div>
             <p>
-              Cukup isi <strong>Nama (tanpa gelar)</strong> dan <strong>NIP (tanpa spasi)</strong>.
-              Jika data cocok dengan daftar Pegawai Dishub Banten (termasuk pegawai baru yang
-              ditambahkan Admin), akun Anda langsung aktif otomatis. Jika belum terdaftar atau
-              petugas mitra luar, akun akan diteruskan ke Admin untuk verifikasi.
+              {quickVerificationMode
+                ? 'Cukup isi Nama & NIP untuk memeriksa kecocokan database pegawai Dishub Banten sebelum login Google.'
+                : 'Jika NIP 18 digit Anda cocok dengan direktori pegawai, sistem langsung memverifikasi akun beserta peran dan posisi posko aktif tanpa menunggu Admin Posko. NIP yang belum terdaftar tetap masuk antrean verifikasi Admin Posko.'}
             </p>
           </div>
 
@@ -673,10 +732,10 @@ export function IdentityVerificationGate({
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {submitting
-                  ? 'Memeriksa Data...'
+                  ? 'Mengirim Data...'
                   : quickVerificationMode
                     ? 'Periksa Data Verifikasi'
-                    : 'Verifikasi Nama & NIP'}
+                    : 'Kirim NIP & Foto untuk Verifikasi'}
               </span>
             </button>
             <button
@@ -709,6 +768,7 @@ export function PendingVerificationGate({
   email,
   displayName,
   nrp,
+  photoDataUrl,
   externalInstitution,
   onRefreshStatus,
   onEditIdentity,
@@ -719,6 +779,7 @@ export function PendingVerificationGate({
   email: string;
   displayName: string;
   nrp?: string;
+  photoDataUrl?: string;
   externalInstitution?: string;
   onRefreshStatus: () => Promise<void>;
   onEditIdentity?: () => Promise<void>;
@@ -770,12 +831,20 @@ export function PendingVerificationGate({
       <main className="w-full max-w-lg mx-auto px-5 -mt-6 flex-1 flex flex-col justify-center pb-8">
         <div className="dishub-apk-card p-6 space-y-5">
           <div className="flex items-start gap-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-4">
-            <div className="w-11 h-11 rounded-2xl bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 flex items-center justify-center shrink-0">
-              <Clock className="w-6 h-6" />
-            </div>
+            {photoDataUrl ? (
+              <img
+                src={photoDataUrl}
+                alt={displayName}
+                className="w-14 h-14 rounded-2xl object-cover border-2 border-amber-300 dark:border-amber-700 shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 flex items-center justify-center shrink-0">
+                <Clock className="w-6 h-6" />
+              </div>
+            )}
             <div className="space-y-1 min-w-0">
               <div className="text-xs font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
-                Data Tidak Cocok / Petugas Instansi Luar
+                Terdaftar di Daftar Petugas Baru
               </div>
               <div className="text-sm font-bold text-[#1C1917] dark:text-stone-100 truncate">{displayName}</div>
               {nrp && (
@@ -795,20 +864,19 @@ export function PendingVerificationGate({
 
           <div className="space-y-2 text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
             <p>
-              Nama dan Nomor NIP yang Anda masukkan belum cocok secara otomatis dengan daftar ASN
-              Dishub Provinsi Banten, atau Anda terdaftar sebagai petugas mitra luar (Stasiun,
-              Terminal, Pelabuhan, Tol).
+              NIP dan foto diri Anda sudah dikirim ke <strong>Admin Posko</strong> untuk proses
+              verifikasi petugas baru.
             </p>
             <p>
-              Admin Posko akan memverifikasi akun Anda dan menetapkan peran (termasuk akses{' '}
-              <strong>Petugas BKO</strong> untuk Absensi, Foto Kegiatan, Pengisian Data,
-              &amp; Rekap Data).
+              Begitu akun Anda diverifikasi Admin Posko, sistem akan{' '}
+              <strong>otomatis mencocokkan tugas dan posisi pos</strong> sesuai kegiatan yang
+              sedang aktif.
             </p>
             <div className="rounded-xl bg-[#FBF7F4] dark:bg-stone-900 border border-[#E5D4C8] dark:border-stone-700 p-3 text-[11px] text-[#6B574E] dark:text-stone-300 flex items-start gap-2">
               <ShieldAlert className="w-4 h-4 text-[#C23B26] dark:text-[#FF8A75] shrink-0 mt-0.5" />
               <span>
-                Jika ada salah ketik pada Nama atau NIP pegawai Dishub Banten, ketuk{' '}
-                <strong>Perbaiki Nama / NIP</strong> untuk mencoba pencocokan ulang.
+                Jika ingin mengganti NIP atau mengambil ulang foto diri, ketuk{' '}
+                <strong>Perbaiki NIP / Foto</strong>.
               </span>
             </div>
           </div>
@@ -831,7 +899,7 @@ export function PendingVerificationGate({
                 className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/50 border border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <Edit3 className="w-4 h-4" />
-                <span>{resettingIdentity ? 'Membuka...' : 'Perbaiki Nama / NIP'}</span>
+                <span>{resettingIdentity ? 'Membuka...' : 'Perbaiki NIP / Foto'}</span>
               </button>
             )}
             <button

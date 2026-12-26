@@ -1763,6 +1763,8 @@ function normalizeGridToRawRows(
         dateIdx: findHeaderColumnIndex(headerCells, ['tanggal penugasan', 'tanggal', 'jadwal']),
         notesIdx: findHeaderColumnIndex(headerCells, ['catatan', 'keterangan tambahan', 'notes']),
       };
+      lastActiveDates = '';
+      lastActiveShift = '';
       lastEmittedRow = null;
       continue;
     }

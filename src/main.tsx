@@ -5,6 +5,7 @@ import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import {ErrorBoundary} from './components/ErrorBoundary.tsx';
 import {ThemeProvider} from './components/ThemeContext.tsx';
+import {SmoothScrollProvider} from './components/SmoothScrollProvider.tsx';
 import {initBackgroundServiceWorker} from './lib/swBackground.ts';
 import './index.css';
 
@@ -54,7 +55,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <ThemeProvider>
-        <App />
+        <SmoothScrollProvider>
+          <App />
+        </SmoothScrollProvider>
       </ThemeProvider>
     </ErrorBoundary>
   </StrictMode>

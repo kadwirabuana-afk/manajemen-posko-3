@@ -1,9 +1,12 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {
   OPENWATERS_BANTEN_BBOX_ARRAY,
+  OPENWATERS_BANTEN_BBOX_PARAM,
+  OPENWATERS_REST_VESSELS_URL,
   OPENWATERS_WS_URL,
   getOpenWatersApiKey,
   parseOpenWatersStreamFrame,
+  parseOpenWatersVesselsGeoJson,
   type AisConnectionState,
   type AisDataSourceMode,
   type AisLiveVesselRecord,
@@ -27,7 +30,7 @@ export interface BantenAisFeedState {
 const AIS_STALE_TTL_MS = 12 * 60 * 1000;
 const REST_POLL_INTERVAL_MS = 45 * 1000;
 const FLUSH_THROTTLE_MS = 5000;
-const MAX_AIS_RECORDS = 220;
+const MAX_AIS_RECORDS = 400;
 
 /**
  * Modular Hybrid Open Waters AIS Hook:
@@ -101,6 +104,33 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    const fetchDirectOpenWaters = async (): Promise<AisLiveVesselRecord[]> => {
+      const ctrl = new AbortController();
+      const timeoutId = window.setTimeout(() => ctrl.abort(), 10_000);
+      try {
+        const directUrl = `${OPENWATERS_REST_VESSELS_URL}?bbox=${encodeURIComponent(OPENWATERS_BANTEN_BBOX_PARAM)}`;
+        const headers: Record<string, string> = {
+          Accept: 'application/geo+json, application/json',
+        };
+        if (apiKeyConfigured) {
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+        const directResp = await fetch(directUrl, {
+          cache: 'no-store',
+          signal: ctrl.signal,
+          headers,
+        });
+        if (!directResp.ok) return [];
+        const rawJson = (await directResp.json()) as Record<string, unknown>;
+        const tempMap = new Map<string, AisLiveVesselRecord>();
+        return parseOpenWatersVesselsGeoJson(rawJson, tempMap, Date.now());
+      } catch {
+        return [];
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    };
+
     const fetchRestSnapshot = async (force = false) => {
       if (disposed) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -110,47 +140,69 @@ export function useBantenAis(options: {enabled?: boolean} = {}): BantenAisFeedSt
       }
 
       if (force) setIsRefreshing(true);
+      let serverFallbackNote: string | null = null;
       try {
         const resp = await fetch(force ? '/api/banten-ais?force=1' : '/api/banten-ais', {
           cache: 'no-store',
           headers: {Accept: 'application/json'},
         });
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        const payload = (await resp.json()) as BantenAisApiSyncPayload;
-        if (disposed) return;
-
-        const nowMs = Date.now();
-        if (payload.sourceMode === 'live_ais' && Array.isArray(payload.vessels) && payload.vessels.length > 0) {
-          restFailed = false;
-          for (const rec of payload.vessels) {
-            recordsRef.current.set(rec.mmsi, {
-              ...rec,
-              lastUpdatedMs: nowMs,
-            });
+        if (resp.ok) {
+          const payload = (await resp.json()) as BantenAisApiSyncPayload;
+          if (disposed) return;
+          const nowMs = Date.now();
+          if (
+            payload.sourceMode === 'live_ais' &&
+            Array.isArray(payload.vessels) &&
+            payload.vessels.length > 0
+          ) {
+            restFailed = false;
+            for (const rec of payload.vessels) {
+              recordsRef.current.set(rec.mmsi, {
+                ...rec,
+                lastUpdatedMs: nowMs,
+              });
+            }
+            setConnectionState('connected');
+            setLastMessageIso(payload.fetchedAtIso || new Date(nowMs).toISOString());
+            setErrorNote(null);
+            setRevision((r) => r + 1);
+            return;
           }
-          setConnectionState('connected');
-          setLastMessageIso(payload.fetchedAtIso || new Date(nowMs).toISOString());
-          setErrorNote(null);
-          setRevision((r) => r + 1);
-        } else {
-          restFailed = false;
-          if (recordsRef.current.size === 0) {
-            setConnectionState('fallback');
-            setErrorNote(payload.note || null);
-          }
+          serverFallbackNote = payload.note || null;
         }
       } catch {
-        restFailed = true;
-        if (!disposed && recordsRef.current.size === 0) {
-          setConnectionState('fallback');
-          setErrorNote(
-            'Endpoint Open Waters AIS belum dapat dijangkau — berjalan dalam mode Simulasi Jadwal & Perairan Banten.'
-          );
-        }
+        // Proceed to direct CORS-enabled Open Waters AIS fallback below
       } finally {
         if (force && !disposed) setIsRefreshing(false);
+      }
+
+      if (disposed) return;
+      // Fallback langsung dari browser ke Open Waters AIS (mendukung CORS *) saat /api/banten-ais gagal/rate-limit/statis
+      const directVessels = await fetchDirectOpenWaters();
+      if (disposed) return;
+      if (directVessels.length > 0) {
+        const nowMs = Date.now();
+        restFailed = false;
+        for (const rec of directVessels) {
+          recordsRef.current.set(rec.mmsi, {
+            ...rec,
+            lastUpdatedMs: nowMs,
+          });
+        }
+        setConnectionState('connected');
+        setLastMessageIso(new Date(nowMs).toISOString());
+        setErrorNote(null);
+        setRevision((r) => r + 1);
+        return;
+      }
+
+      restFailed = true;
+      if (recordsRef.current.size === 0) {
+        setConnectionState('fallback');
+        setErrorNote(
+          serverFallbackNote ||
+            'Endpoint Open Waters AIS belum dapat dijangkau — berjalan dalam mode Simulasi Jadwal & Perairan Banten.'
+        );
       }
     };
 

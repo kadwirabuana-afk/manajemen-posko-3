@@ -1362,9 +1362,18 @@ function upsertLiveMarker(
     onDragEnd?: (ll: L.LatLng) => void;
   }
 ) {
+  if (
+    !Number.isFinite(params.lat) ||
+    !Number.isFinite(params.lng) ||
+    Math.abs(params.lat) > 90 ||
+    Math.abs(params.lng) > 180
+  ) {
+    return;
+  }
   nextKeys.add(key);
   const existing = registry.get(key);
-  if (existing && Boolean(existing.draggable) === Boolean(params.draggable)) {
+  const isAttached = existing ? group.hasLayer(existing.marker) : false;
+  if (existing && isAttached && Boolean(existing.draggable) === Boolean(params.draggable)) {
     existing.onClick = params.onClick;
     if (existing.lat !== params.lat || existing.lng !== params.lng) {
       existing.lat = params.lat;
@@ -1394,7 +1403,9 @@ function upsertLiveMarker(
     return;
   }
   if (existing) {
-    group.removeLayer(existing.marker);
+    if (group.hasLayer(existing.marker)) {
+      group.removeLayer(existing.marker);
+    }
     registry.delete(key);
   }
   const marker = L.marker([params.lat, params.lng], {
@@ -1760,7 +1771,7 @@ function PoskoMapInner({
         focusTarget?.lat ?? DEFAULT_CENTER.lat,
         focusTarget?.lng ?? DEFAULT_CENTER.lng,
       ],
-      zoom: focusTarget?.zoom ?? 11,
+      zoom: focusTarget?.zoom ?? (fullBleed ? 10 : 11),
       zoomControl: false,
       attributionControl: true,
       maxZoom: 19,
@@ -1859,6 +1870,27 @@ function PoskoMapInner({
       mapRef.current = null;
       baseTileLayerRef.current = null;
       trafficTileLayerRef.current = null;
+      railLiveMarkersRef.current.clear();
+      asdpLiveMarkersRef.current.clear();
+      flightLiveMarkersRef.current.clear();
+      geofenceLayerGroupRef.current = null;
+      corridorLayerGroupRef.current = null;
+      railTrackLayerGroupRef.current = null;
+      railLiveLayerGroupRef.current = null;
+      alkiTssLayerGroupRef.current = null;
+      asdpRouteLayerGroupRef.current = null;
+      asdpLiveLayerGroupRef.current = null;
+      flightCorridorLayerGroupRef.current = null;
+      flightLiveLayerGroupRef.current = null;
+      weatherLayerGroupRef.current = null;
+      tsunamiLayerGroupRef.current = null;
+      fireLayerGroupRef.current = null;
+      poskoLayerGroupRef.current = null;
+      officerLayerGroupRef.current = null;
+      patrolReportLayerGroupRef.current = null;
+      alertLayerGroupRef.current = null;
+      pickLayerGroupRef.current = null;
+      focusRingLayerGroupRef.current = null;
     };
   }, []);
 
@@ -1977,12 +2009,13 @@ function PoskoMapInner({
     if (!map || focusTarget || hasCenteredOnPoskosRef.current) return;
     if (scheduleVisiblePoskos.length > 0) {
       hasCenteredOnPoskosRef.current = true;
-      map.setView([scheduleVisiblePoskos[0].lat, scheduleVisiblePoskos[0].lng], 11, {
+      const initialZoom = fullBleed ? 10 : 11;
+      map.setView([scheduleVisiblePoskos[0].lat, scheduleVisiblePoskos[0].lng], initialZoom, {
         animate: true,
       });
-      setMapZoom(11);
+      setMapZoom(initialZoom);
     }
-  }, [scheduleVisiblePoskos, focusTarget]);
+  }, [scheduleVisiblePoskos, focusTarget, fullBleed]);
 
   useEffect(() => {
     const map = mapRef.current;

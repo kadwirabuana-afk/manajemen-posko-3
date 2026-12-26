@@ -883,23 +883,37 @@ function extract2026DayBucket(
 
   for (const log of dayLogs) {
     const s2 = isShiftTwo(log.shift);
-    if (s2) hasShift2 = true;
-    else hasShift1 = true;
 
     if (node.group === 'ASDP') {
       const hasExplicitAsdp = log.asdpRoda2 !== undefined || log.asdpRoda4 !== undefined;
-      let val = 0;
       if (node.asdpMetric === 'pax') {
-        val = Math.max(0, log.totalPassengers ?? (log.arrivals || 0) + (log.departures || 0));
-      } else if (node.asdpMetric === 'r2') {
-        val = Math.max(0, log.asdpRoda2 ?? 0);
-      } else {
-        val = Math.max(0, hasExplicitAsdp ? (log.asdpRoda4 ?? 0) : (log.vehicleCount || 0));
+        const val = Math.max(0, log.totalPassengers ?? (log.arrivals || 0) + (log.departures || 0));
+        if (s2) {
+          hasShift2 = true;
+          s2Combined += val;
+        } else {
+          hasShift1 = true;
+          s1Combined += val;
+        }
+      } else if (hasExplicitAsdp) {
+        const val =
+          node.asdpMetric === 'r2'
+            ? Math.max(0, log.asdpRoda2 ?? 0)
+            : Math.max(0, log.asdpRoda4 ?? 0);
+        if (s2) {
+          hasShift2 = true;
+          s2Combined += val;
+        } else {
+          hasShift1 = true;
+          s1Combined += val;
+        }
       }
-      if (s2) s2Combined += val;
-      else s1Combined += val;
+      // If ASDP log has no explicit R2/R4 split, skip rather than fabricating R2=0 and dumping vehicleCount into R4.
       continue;
     }
+
+    if (s2) hasShift2 = true;
+    else hasShift1 = true;
 
     if (node.group === 'Gerbang Tol') {
       // In PassengerModal for Toll: arrivals = Kendaraan Keluar, departures = Kendaraan Masuk
@@ -1053,6 +1067,7 @@ export interface NataruComparisonFilters {
   startDayIndex: number;
   endDayIndex: number;
   operationId: 'ALL' | string;
+  compareMatchedDaysOnly?: boolean;
 }
 
 export interface RecapMetricTriple {
@@ -1071,6 +1086,26 @@ export interface NataruRecapRow {
   pct: number | null;
   pctDisplay: string;
   keterangan: string;
+  matchedDaysCount?: number;
+}
+
+export interface NataruAsdpSplitTotals {
+  passengers: {
+    y2025: number | null;
+    y2026: number | null;
+    hasData26: boolean;
+    selisih: number | null;
+    pctDisplay: string;
+    keterangan: string;
+  };
+  vehicles: {
+    y2025: number | null;
+    y2026: number | null;
+    hasData26: boolean;
+    selisih: number | null;
+    pctDisplay: string;
+    keterangan: string;
+  };
 }
 
 export interface NataruRecapGroup {
@@ -1086,12 +1121,14 @@ export interface NataruRecapGroup {
     pctDisplay: string;
     keterangan: string;
   };
+  asdpSplit?: NataruAsdpSplitTotals;
 }
 
 export interface NataruComparisonResult {
   selectedDays: NataruDayDef[];
   activeNodes: Array<NataruNodeMeta & {mapMatch: MapPoskoMatch}>;
   isCustomPeriodAligned: boolean;
+  isMatchedDaysBasis?: boolean;
   livePeriodSummary: string;
   kpi: {
     total2025: number | null;
@@ -1177,6 +1214,10 @@ function buildComparisonStats(val2025: number | null, val2026: number | null): {
   }
   const pct = (selisih / base2025) * 100;
   const sign = pct > 0 ? '+' : '';
+  const absFormatted = Math.abs(pct).toLocaleString('id-ID', {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const pctDisplay = `${sign}${pct.toLocaleString('id-ID', {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -1184,9 +1225,9 @@ function buildComparisonStats(val2025: number | null, val2026: number | null): {
 
   const keterangan =
     selisih > 0
-      ? `Naik ${pct.toFixed(1)}%`
+      ? `Naik ${absFormatted}%`
       : selisih < 0
-        ? `Turun ${Math.abs(pct).toFixed(1)}%`
+        ? `Turun ${absFormatted}%`
         : 'Tetap (0,0%)';
 
   return {selisih, pct, pctDisplay, keterangan};
@@ -1346,7 +1387,11 @@ export function computeNataruComparison({
     };
   });
 
-  // Shift Totals across selected days & nodes
+  // Shift Totals across selected days & nodes (use matched days when compareMatchedDaysOnly !== false)
+  const useMatchedDays = filters.compareMatchedDaysOnly !== false;
+  const hasAnyFilledDay2026 = dailySeries.some((d) => d.val2026 !== null);
+  const isMatchedDaysBasis = useMatchedDays && hasAnyFilledDay2026;
+
   let shift1_2025: number | null = null;
   let shift2_2025: number | null = null;
   let shift1_2026: number | null = null;
@@ -1356,10 +1401,13 @@ export function computeNataruComparison({
   let filledDays2026 = 0;
 
   for (const d of dailySeries) {
-    kpiTotal2025 = addNullable(kpiTotal2025, d.val2025);
+    const includeDayIn2025 = !isMatchedDaysBasis || d.val2026 !== null;
+    if (includeDayIn2025) {
+      kpiTotal2025 = addNullable(kpiTotal2025, d.val2025);
+      shift1_2025 = addNullable(shift1_2025, d.s1_2025);
+      shift2_2025 = addNullable(shift2_2025, d.s2_2025);
+    }
     kpiTotal2026 = addNullable(kpiTotal2026, d.val2026);
-    shift1_2025 = addNullable(shift1_2025, d.s1_2025);
-    shift2_2025 = addNullable(shift2_2025, d.s2_2025);
     shift1_2026 = addNullable(shift1_2026, d.s1_2026);
     shift2_2026 = addNullable(shift2_2026, d.s2_2026);
     if (d.val2026 !== null) filledDays2026 += 1;
@@ -1372,10 +1420,16 @@ export function computeNataruComparison({
     nodeWith: NataruNodeMeta & {mapMatch: MapPoskoMatch},
     no: number
   ): NataruRecapRow & {selected2025: number | null; selected2026: number | null} => {
-    let m25: number | null = null;
-    let k25: number | null = null;
-    let j25: number | null = null;
-    let sel25: number | null = null;
+    let fullM25: number | null = null;
+    let fullK25: number | null = null;
+    let fullJ25: number | null = null;
+    let fullSel25: number | null = null;
+
+    let matchM25: number | null = null;
+    let matchK25: number | null = null;
+    let matchJ25: number | null = null;
+    let matchSel25: number | null = null;
+    let matchedDaysCount = 0;
 
     let m26: number | null = null;
     let k26: number | null = null;
@@ -1389,10 +1443,10 @@ export function computeNataruComparison({
       const liveDateIso = liveSlotDateByDayIndex.get(day.dayIndex) ?? null;
       const b25 = extract2025DayBucket(nodeWith, day.dayIndex, filters.metricFamily);
       const s25 = summarizeBucket(b25, isAsdp, filters.direction);
-      m25 = addNullable(m25, s25.masuk);
-      k25 = addNullable(k25, s25.keluar);
-      j25 = addNullable(j25, s25.jumlah);
-      sel25 = addNullable(sel25, s25.selectedValue);
+      fullM25 = addNullable(fullM25, s25.masuk);
+      fullK25 = addNullable(fullK25, s25.keluar);
+      fullJ25 = addNullable(fullJ25, s25.jumlah);
+      fullSel25 = addNullable(fullSel25, s25.selectedValue);
 
       const dayLogs26 = liveDateIso
         ? scopedLogs.filter(
@@ -1403,12 +1457,25 @@ export function computeNataruComparison({
         : [];
       const b26 = extract2026DayBucket(nodeWith, dayLogs26, filters.metricFamily);
       const s26 = summarizeBucket(b26, isAsdp, filters.direction);
-      if (b26.hasData) hasData26 = true;
+      if (b26.hasData) {
+        hasData26 = true;
+        matchedDaysCount += 1;
+        matchM25 = addNullable(matchM25, s25.masuk);
+        matchK25 = addNullable(matchK25, s25.keluar);
+        matchJ25 = addNullable(matchJ25, s25.jumlah);
+        matchSel25 = addNullable(matchSel25, s25.selectedValue);
+      }
       m26 = addNullable(m26, s26.masuk);
       k26 = addNullable(k26, s26.keluar);
       j26 = addNullable(j26, s26.jumlah);
       sel26 = addNullable(sel26, s26.selectedValue);
     }
+
+    const useRowMatched = useMatchedDays && hasData26 && matchedDaysCount > 0;
+    const m25 = useRowMatched ? matchM25 : fullM25;
+    const k25 = useRowMatched ? matchK25 : fullK25;
+    const j25 = useRowMatched ? matchJ25 : fullJ25;
+    const sel25 = useRowMatched ? matchSel25 : fullSel25;
 
     const rowTotal25 = filters.direction === 'jumlah' ? j25 : sel25;
     const rowTotal26 = hasData26 ? (filters.direction === 'jumlah' ? j26 : sel26) : null;
@@ -1424,6 +1491,7 @@ export function computeNataruComparison({
       pct: stats.pct,
       pctDisplay: stats.pctDisplay,
       keterangan: stats.keterangan,
+      matchedDaysCount: useRowMatched ? matchedDaysCount : undefined,
       selected2025: sel25,
       selected2026: hasData26 ? sel26 : null,
     };
@@ -1498,6 +1566,46 @@ export function computeNataruComparison({
 
     const subStats = buildComparisonStats(subMetric25, subMetric26);
 
+    let asdpSplit: NataruAsdpSplitTotals | undefined;
+    if (spec.groupId === 'ASDP' && filters.metricFamily === 'semua') {
+      const paxRow = rows.find((r) => r.node.asdpMetric === 'pax');
+      const vehRows = rows.filter((r) => r.node.asdpMetric === 'r2' || r.node.asdpMetric === 'r4');
+      const p25 = paxRow?.y2025.jumlah ?? null;
+      const p26 = paxRow?.y2026.hasData ? paxRow.y2026.jumlah : null;
+      const pStats = buildComparisonStats(p25, p26);
+
+      let v25: number | null = null;
+      let v26: number | null = null;
+      let vHas26 = false;
+      for (const vr of vehRows) {
+        v25 = addNullable(v25, vr.y2025.jumlah);
+        if (vr.y2026.hasData) {
+          vHas26 = true;
+          v26 = addNullable(v26, vr.y2026.jumlah);
+        }
+      }
+      const vStats = buildComparisonStats(v25, vHas26 ? v26 : null);
+
+      asdpSplit = {
+        passengers: {
+          y2025: p25,
+          y2026: p26,
+          hasData26: Boolean(paxRow?.y2026.hasData),
+          selisih: pStats.selisih,
+          pctDisplay: pStats.pctDisplay,
+          keterangan: pStats.keterangan,
+        },
+        vehicles: {
+          y2025: v25,
+          y2026: vHas26 ? v26 : null,
+          hasData26: vHas26,
+          selisih: vStats.selisih,
+          pctDisplay: vStats.pctDisplay,
+          keterangan: vStats.keterangan,
+        },
+      };
+    }
+
     recapGroups.push({
       roman: spec.roman,
       groupId: spec.groupId,
@@ -1511,6 +1619,7 @@ export function computeNataruComparison({
         pctDisplay: subStats.pctDisplay,
         keterangan: subStats.keterangan,
       },
+      asdpSplit,
     });
 
     grandM25 = addNullable(grandM25, subM25);
@@ -1537,6 +1646,7 @@ export function computeNataruComparison({
     selectedDays,
     activeNodes,
     isCustomPeriodAligned: shouldAlignCustomDates,
+    isMatchedDaysBasis,
     livePeriodSummary,
     kpi: {
       total2025: kpiTotal2025,
